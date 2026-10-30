@@ -56,6 +56,13 @@ add_subdirectory("${PS2X_ROOT}" ps2recomp EXCLUDE_FROM_ALL)
 target_sources(ps2_runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/iso9660.cpp")
 target_include_directories(ps2_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
 
+# PS2Recomp is only tested with MSVC, which allows SSE4 intrinsics without flags.
+# GCC/Clang need them enabled on the runtime libraries too, not just the game target.
+if(NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+    target_compile_options(ps2_runtime PRIVATE -msse4.1 -mavx)
+    target_compile_options(ps2_iop PRIVATE -msse4.1 -mavx)
+endif()
+
 file(GLOB DOC_GENERATED_SOURCES CONFIGURE_DEPENDS "${DOC_GENERATED_DIR}/*.cpp")
 
 add_executable(doc_recomp
