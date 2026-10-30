@@ -84,6 +84,16 @@ if(TARGET rlImGui AND NOT ANDROID)
     target_compile_definitions(doc_recomp PRIVATE PS2X_ENABLE_DEBUG_UI=1)
 endif()
 
+# register_functions.cpp is one enormous function (~200k lines) that only runs at
+# startup. Optimising it exhausts compiler memory, so build it alone, unoptimised.
+set(DOC_REGISTRY_CPP "${DOC_GENERATED_DIR}/register_functions.cpp")
+set_source_files_properties("${DOC_REGISTRY_CPP}" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+if(MSVC)
+    set_source_files_properties("${DOC_REGISTRY_CPP}" PROPERTIES COMPILE_OPTIONS "/Od")
+else()
+    set_source_files_properties("${DOC_REGISTRY_CPP}" PROPERTIES COMPILE_OPTIONS "-O0;-g0")
+endif()
+
 if(DOC_UNITY_BUILD)
     set_target_properties(doc_recomp PROPERTIES
         UNITY_BUILD ON
