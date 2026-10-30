@@ -1,0 +1,50 @@
+diff --git a/ps2xRuntime/include/ps2_call_list.h b/ps2xRuntime/include/ps2_call_list.h
+index 94a6fa1..c6c26c3 100644
+--- a/ps2xRuntime/include/ps2_call_list.h
++++ b/ps2xRuntime/include/ps2_call_list.h
+@@ -289,6 +289,7 @@
+     X(sceCdBreak)                             \
+     X(sceCdCallback)                          \
+     X(sceCdChangeThreadPriority)              \
++    X(DelayThread)                            \
+     X(sceCdDelayThread)                       \
+     X(sceCdDiskReady)                         \
+     X(sceCdGetDiskType)                       \
+diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
+index f247ff9..10c8300 100644
+--- a/ps2xRuntime/include/runtime/ee_scheduler.h
++++ b/ps2xRuntime/include/runtime/ee_scheduler.h
+@@ -339,6 +339,9 @@ public:
+     [[noreturn]] void waitVSync(uint64_t afterTick, int fixedResult = -1, std::function<void(R5900Context &)> completion = {});
+     void completeVSync(uint64_t tick);
+     void completeExternalWait(uint32_t type, uint64_t token, int result);
++    // doc-recomp: block the current guest thread for `microseconds`, then resume it with v0 = 0.
++    // Host-side replacement for the SDK DelayThread, whose timer-alarm path never fires here.
++    [[noreturn]] void delayCurrentThread(uint64_t microseconds);
+     [[noreturn]] void waitExternal(EeWaitReason reason, uint32_t type, uint64_t token, std::function<void(R5900Context &)> completion = {});
+ 
+     [[nodiscard]] GuestThread *thread(int id);
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index c5e31c4..4e420a4 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -1392,6 +1392,19 @@ void EeScheduler::completeExternalWait(uint32_t type, uint64_t token, int result
+     blockCurrent(std::move(wait));
+ }
+ 
++[[noreturn]] void EeScheduler::delayCurrentThread(uint64_t microseconds)
++{
++    assertExecutor();
++    static constexpr uint32_t kDelayThreadWaitType = 0x444C5954u; // 'DLYT'
++    static uint64_t s_delayToken = 0;
++    const uint64_t token = ++s_delayToken;
++    const uint64_t cycles = std::max<uint64_t>(1u, microseconds * kEeClockHz / 1000000ull);
++    scheduleEvent(m_eeCycle + cycles,
++                  std::chrono::steady_clock::now() + std::chrono::microseconds(microseconds),
++                  EeEvent{EeEventType::ExternalWake, kDelayThreadWaitType, token});
++    waitExternal(EeWaitReason::External, kDelayThreadWaitType, token);
++}
++
+ GuestThread *EeScheduler::thread(int id)
+ {
+     auto it = m_threads.find(id);

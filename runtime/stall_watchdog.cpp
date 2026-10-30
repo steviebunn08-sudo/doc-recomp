@@ -66,6 +66,35 @@ namespace
                 std::fprintf(stderr, "[stall]  eventflag %3d bits=%08x waiters=%u\n", ef.id, ef.bits, ef.waiters);
         std::fflush(stderr);
     }
+
+    // EE timers T0..T3 (COUNT/MODE/COMP/HOLD) and the interrupt controller.
+    // MODE bits: 0-1 clock, 7 count-enable (CUE), 8 compare-irq (CMPE),
+    // 9 overflow-irq (OVFE), 10 compare flag, 11 overflow flag.
+    void dumpHardware(PS2Runtime &runtime)
+    {
+        auto &mem = runtime.memory();
+        static const uint32_t bases[4] = {0x10000000u, 0x10000800u, 0x10001000u, 0x10001800u};
+        for (int t = 0; t < 4; ++t)
+        {
+            const uint32_t b = bases[t];
+            const uint32_t mode = mem.readIORegister(b + 0x10);
+            std::fprintf(stderr, "[stall]  T%d count=%04x mode=%04x comp=%04x hold=%04x  %s%s%s\n", t,
+                         mem.readIORegister(b + 0x00) & 0xFFFF, mode & 0xFFFF,
+                         mem.readIORegister(b + 0x20) & 0xFFFF,
+                         t < 2 ? (mem.readIORegister(b + 0x30) & 0xFFFF) : 0u,
+                         (mode & 0x80) ? "counting " : "stopped ",
+                         (mode & 0x100) ? "cmp-irq " : "",
+                         (mode & 0x200) ? "ovf-irq" : "");
+        }
+        const uint32_t stat = mem.readIORegister(0x1000F000u);
+        const uint32_t mask = mem.readIORegister(0x1000F010u);
+        std::fprintf(stderr, "[stall]  INTC stat=%04x mask=%04x  (TIM0..3 = bits 9..12: mask %c%c%c%c)  next timer irq in %llu cycles\n",
+                     stat & 0xFFFF, mask & 0xFFFF,
+                     (mask & (1u << 9)) ? '0' : '-', (mask & (1u << 10)) ? '1' : '-',
+                     (mask & (1u << 11)) ? '2' : '-', (mask & (1u << 12)) ? '3' : '-',
+                     (unsigned long long)mem.cyclesUntilNextEeTimerInterrupt());
+        std::fflush(stderr);
+    }
 }
 
 namespace doc_diag
@@ -101,6 +130,7 @@ namespace doc_diag
                                  now - lastDump >= std::chrono::seconds(repeatSeconds)))
                             {
                                 dump(s, secs);
+                                dumpHardware(runtime);
                                 lastDump = now;
                             }
                         }

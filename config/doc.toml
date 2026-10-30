@@ -21,6 +21,8 @@ patch_cache = true
 
 # Functions to stub (only names with runtime syscall/stub handlers)
 stubs = [
+  # doc-recomp: SDK DelayThread -> runtime timed sleep (Timer 1 alarm never fires under PS2Recomp)
+  "DelayThread@0x004092B8",
   "sceGsResetGraph@0x0043F668",
   "sceGsResetPath@0x0043F808",
   "sceGsSetDefDispEnv@0x0043F870",
