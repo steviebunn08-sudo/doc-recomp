@@ -33,6 +33,27 @@ foreach ($tool in "git", "cmake", "python") {
         exit 1
     }
 }
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$vs = $null
+if (Test-Path $vswhere) {
+    $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property displayName
+}
+if (-not $vs) {
+    Write-Host "Visual Studio C++ tools were not found." -ForegroundColor Red
+    Write-Host "Install 'Build Tools for Visual Studio' from https://visualstudio.microsoft.com/downloads/" -ForegroundColor Red
+    Write-Host "and tick 'Desktop development with C++' (or add it to your Visual Studio via Visual Studio Installer > Modify)." -ForegroundColor Red
+    exit 1
+}
+Write-Host "C++ compiler: $vs"
+# A previous run without the C++ tools leaves CMake caches that pin the wrong
+# generator (NMake); remove them so CMake picks Visual Studio this time.
+foreach ($dir in "out\tools", "out\game") {
+    $cache = Join-Path $dir "CMakeCache.txt"
+    if ((Test-Path $cache) -and (Select-String -Path $cache -Pattern "CMAKE_GENERATOR:INTERNAL=NMake" -Quiet)) {
+        Remove-Item -Recurse -Force $dir
+        Write-Host "removed stale $dir from an earlier failed run"
+    }
+}
 if (-not (Test-Path $Iso)) {
     Write-Host "ISO not found: $Iso" -ForegroundColor Red
     exit 1
