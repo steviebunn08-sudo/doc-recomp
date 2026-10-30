@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Linux equivalent of scripts/recomp.ps1: build the function map, then
+# recompile game/SLUS_214.19 into generated/ (never commit generated/).
+# Needs: python3, and ps2_recomp built (see README), or PS2_RECOMP=/path/to/ps2_recomp
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$repo"
+
+recomp="${PS2_RECOMP:-$(find out/tools -type f -name ps2_recomp 2>/dev/null | head -1)}"
+[ -x "$recomp" ] || { echo "ps2_recomp not found; build the tools first or set PS2_RECOMP" >&2; exit 1; }
+[ -f game/SLUS_214.19 ] || { echo "game/SLUS_214.19 not found" >&2; exit 1; }
+
+python3 -I tools/find_functions.py game/SLUS_214.19 config/functions.csv
+rm -rf generated && mkdir generated
+"$recomp" config/doc.toml
+echo "Recompiled output is in generated/ (not tracked by git)."

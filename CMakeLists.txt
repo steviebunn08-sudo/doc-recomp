@@ -1,0 +1,76 @@
+cmake_minimum_required(VERSION 3.21)
+project(doc_recomp CXX C)
+
+# Builds the Dirge of Cerberus executable from:
+#   - PS2Recomp's IOP + runtime libraries (external/PS2Recomp, GPL-3.0)
+#   - the runtime's standard runner entry point
+#   - generated/ (recompiled game code, produced locally by scripts/recomp.*)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(PS2X_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/external/PS2Recomp")
+set(DOC_GENERATED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/generated" CACHE PATH "Recompiler output directory")
+
+option(DOC_UNITY_BUILD "Batch generated files into unity translation units (much faster builds)" ON)
+set(DOC_UNITY_BATCH_SIZE 64 CACHE STRING "Generated files per unity translation unit")
+
+if(NOT EXISTS "${DOC_GENERATED_DIR}/register_functions.cpp")
+    message(FATAL_ERROR
+        "No recompiled code in ${DOC_GENERATED_DIR}. "
+        "Run scripts/recomp.ps1 (Windows) or scripts/recomp.sh (Linux) first.")
+endif()
+
+# Only the runtime-side pieces of PS2Recomp. The standalone tools are built separately.
+set(PS2X_BUILD_RECOMP OFF CACHE BOOL "" FORCE)
+set(PS2X_BUILD_ANALYZER OFF CACHE BOOL "" FORCE)
+set(PS2X_BUILD_TEST OFF CACHE BOOL "" FORCE)
+set(PS2X_BUILD_STUDIO OFF CACHE BOOL "" FORCE)
+set(PS2X_BUILD_RUNTIME ON CACHE BOOL "" FORCE)
+add_subdirectory("${PS2X_ROOT}" ps2recomp EXCLUDE_FROM_ALL)
+
+file(GLOB DOC_GENERATED_SOURCES CONFIGURE_DEPENDS "${DOC_GENERATED_DIR}/*.cpp")
+
+add_executable(doc_recomp
+    "${PS2X_ROOT}/ps2xRuntime/src/main.cpp"
+    ${DOC_GENERATED_SOURCES}
+)
+
+target_include_directories(doc_recomp PRIVATE
+    "${DOC_GENERATED_DIR}"
+    "${PS2X_ROOT}/ps2xRuntime/src/lib"
+    "${PS2X_ROOT}/ps2xRuntime/src/lib/Kernel"
+)
+
+target_link_libraries(doc_recomp PRIVATE ps2_runtime)
+
+if(TARGET rlImGui AND NOT ANDROID)
+    target_sources(doc_recomp PRIVATE "${PS2X_ROOT}/ps2xRuntime/src/lib/ps2_debug_panel.cpp")
+    target_link_libraries(doc_recomp PRIVATE rlImGui imgui)
+    target_compile_definitions(doc_recomp PRIVATE PS2X_ENABLE_DEBUG_UI=1)
+endif()
+
+if(DOC_UNITY_BUILD)
+    set_target_properties(doc_recomp PROPERTIES
+        UNITY_BUILD ON
+        UNITY_BUILD_BATCH_SIZE "${DOC_UNITY_BATCH_SIZE}")
+endif()
+
+target_precompile_headers(doc_recomp PRIVATE
+    "${PS2X_ROOT}/ps2xRuntime/include/ps2_runtime_macros.h"
+    "${PS2X_ROOT}/ps2xRuntime/include/ps2_runtime.h"
+    "${PS2X_ROOT}/ps2xRuntime/include/ps2_syscalls.h"
+    "${PS2X_ROOT}/ps2xRuntime/include/ps2_stubs.h"
+)
+
+if(MSVC)
+    target_compile_options(doc_recomp PRIVATE /FS /bigobj)
+    target_link_options(doc_recomp PRIVATE "/FORCE:MULTIPLE")
+else()
+    target_compile_options(doc_recomp PRIVATE -msse4.1 -mavx)
+    target_link_options(doc_recomp PRIVATE "-Wl,--allow-multiple-definition")
+endif()
+
+if(COMMAND ps2x_stage_ffmpeg_runtime_dlls)
+    ps2x_stage_ffmpeg_runtime_dlls(doc_recomp)
+endif()

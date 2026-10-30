@@ -46,4 +46,4 @@ See [docs/roadmap.md](docs/roadmap.md).
 
 ## Licensing
 
-PS2Recomp is GPL-3.0. The licence for this repo's own code is **not yet decided**; see the note in the roadmap.
+GPL-3.0 (see [LICENSE](LICENSE)). The port builds on PS2Recomp's runtime, which is GPL-3.0, so this project uses the same licence. The licence covers this repo's tooling, config and runtime code only. It grants nothing over the game itself, its executable or its assets, and none of those may be added here.

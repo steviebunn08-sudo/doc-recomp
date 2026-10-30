@@ -15,7 +15,11 @@ Each stage is "done" when it has a checkable result, not just code.
 7. **Verification.** Trace-compare against PCSX2 for divergence hunting.
 8. **Enhancements.** Resolution, frame rate, widescreen, controls. Last.
 
+## Decisions
+
+- **Licence: GPL-3.0** (2026-10-30). We build on PS2Recomp's existing runtime instead of writing our own, so the project takes its GPL-3 licence. Code adapted from PCSX2 (also GPL-3) is therefore fine to use.
+- **Build:** the repo's `CMakeLists.txt` links PS2Recomp's IOP + runtime libraries with `generated/`, so the PS2Recomp submodule stays unmodified. DoC-specific runtime changes go in `runtime/`.
+
 ## Open decisions
 
-- **Licence.** PS2Recomp is GPL-3. Linking its runtime makes this project GPL-3. Writing our own runtime from scratch would leave the choice open. Note that PCSX2 is also GPL-3, so any code adapted from it carries the same requirement.
-- **Graphics API.** Vulkan vs D3D12.
+- **Graphics API.** PS2Recomp's runtime currently draws through raylib/OpenGL. Keep that, or move to Vulkan / D3D12 later.
