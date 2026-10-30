@@ -235,11 +235,32 @@ def main():
             rows.append((s, e))
         return rows, dropped
 
+    def after_return(a):
+        """True if `a` directly follows `jr $ra` + delay slot (allowing nop padding)."""
+        b = a - 4
+        while word(b) == 0 and b > a - 64:
+            b -= 4
+        return word(b - 4) == 0x03E00008 or word(b) == 0x03E00008
+
+    data_words = []  # (list of words) per data section, for pointer scans
+    for st, en, off in data:
+        data_words.append([struct.unpack_from("<I", d, off + o)[0] for o in range(0, en - st - 3, 4)])
+
     # 5. tail calls: a plain `j` that leaves its own function lands on the start
     #    of another one (the recompiler can only dispatch to registered starts)
+    # 6. function pointers (constructor lists, vtables, callbacks) that point
+    #    directly after a return: functions with no stack frame have no prologue,
+    #    so pass 2 misses them. Jump-table case labels can also follow a return,
+    #    but their table neighbours point into the same function, so skip those.
     rows, dropped = build_rows()
     for _ in range(4):
         bounds = sorted(rows)
+        bstarts = [s for s, _ in bounds]
+
+        def owner(a):
+            i = bisect_right(bstarts, a) - 1
+            return bstarts[i] if i >= 0 and a < bounds[i][1] else None
+
         added = 0
         for s, e in bounds:
             for a in range(s, e, 4):
@@ -249,6 +270,16 @@ def main():
                     if not (s <= t < e) and t not in starts and in_code(t) and looks_like_code(t):
                         starts.add(t)
                         added += 1
+        for words in data_words:
+            for i, p in enumerate(words):
+                if p in starts or not in_code(p) or not after_return(p) or not looks_like_code(p):
+                    continue
+                f = owner(p)
+                neighbours = [words[j] for j in (i - 1, i + 1) if 0 <= j < len(words)]
+                if f is not None and any(n != p and owner(n) == f for n in neighbours):
+                    continue  # jump-table case label
+                starts.add(p)
+                added += 1
         if not added:
             break
         rows, dropped = build_rows()
