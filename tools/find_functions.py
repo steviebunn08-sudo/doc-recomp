@@ -222,16 +222,36 @@ def main():
                     break
                 a += 4
 
-    order = sorted(starts)
-    rows, dropped = [], 0
-    for i, s in enumerate(order):
-        sec_end = next(en for st, en, _ in code if st <= s < en)
-        limit = min(order[i + 1] if i + 1 < len(order) else sec_end, sec_end)
-        e = cut(s, limit)
-        if e is None:
-            dropped += 1
-            continue
-        rows.append((s, e))
+    def build_rows():
+        order = sorted(starts)
+        rows, dropped = [], 0
+        for i, s in enumerate(order):
+            sec_end = next(en for st, en, _ in code if st <= s < en)
+            limit = min(order[i + 1] if i + 1 < len(order) else sec_end, sec_end)
+            e = cut(s, limit)
+            if e is None:
+                dropped += 1
+                continue
+            rows.append((s, e))
+        return rows, dropped
+
+    # 5. tail calls: a plain `j` that leaves its own function lands on the start
+    #    of another one (the recompiler can only dispatch to registered starts)
+    rows, dropped = build_rows()
+    for _ in range(4):
+        bounds = sorted(rows)
+        added = 0
+        for s, e in bounds:
+            for a in range(s, e, 4):
+                w = word(a)
+                if is_j(w):
+                    t = jump_target(a, w)
+                    if not (s <= t < e) and t not in starts and in_code(t) and looks_like_code(t):
+                        starts.add(t)
+                        added += 1
+        if not added:
+            break
+        rows, dropped = build_rows()
 
     with open(out_path, "w") as f:
         f.write("name,start,end,size\n")
