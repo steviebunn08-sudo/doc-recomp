@@ -1,0 +1,210 @@
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+index b1bb6d8..9a981b9 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+@@ -1,5 +1,6 @@
+ #include <algorithm>
+ #include <cctype>
++#include "doc_iso.h"
+ 
+ namespace
+ {
+@@ -12,6 +13,7 @@ namespace
+         uint32_t sizeBytes = 0;
+         uint32_t baseLbn = 0;
+         uint32_t sectors = 0;
++        bool fromImage = false; // doc-recomp: file lives in the mounted ISO at its real LBN
+     };
+ 
+     std::unordered_map<std::string, CdFileEntry> g_cdFilesByKey;
+@@ -339,6 +341,24 @@ namespace
+             return true;
+         }
+ 
++        // doc-recomp: serve disc files straight from the mounted ISO (real LBNs)
++        {
++            doc_iso::Entry isoEntry;
++            if (doc_iso::lookup(ps2Path, isoEntry) && !isoEntry.directory)
++            {
++                CdFileEntry entry;
++                entry.hostPath = doc_iso::imagePath();
++                entry.sizeBytes = isoEntry.size;
++                entry.baseLbn = isoEntry.lba;
++                entry.sectors = sectorsForBytes(isoEntry.size);
++                entry.fromImage = true;
++                g_cdFilesByKey.emplace(key, entry);
++                entryOut = entry;
++                g_lastCdError = 0;
++                return true;
++            }
++        }
++
+         const std::filesystem::path root = getCdRootPath();
+         std::filesystem::path path = cdHostPath(ps2Path);
+         std::error_code ec;
+@@ -436,6 +456,10 @@ namespace
+     {
+         for (const auto &[key, entry] : g_cdFilesByKey)
+         {
++            if (entry.fromImage)
++            {
++                continue; // doc-recomp: real LBN, read from the image below
++            }
+             const uint32_t endLbn = entry.baseLbn + entry.sectors;
+             if (lbn < entry.baseLbn || lbn >= endLbn)
+             {
+diff --git a/ps2xRuntime/src/lib/ps2_vfs.cpp b/ps2xRuntime/src/lib/ps2_vfs.cpp
+index aff25e6..2c617a5 100644
+--- a/ps2xRuntime/src/lib/ps2_vfs.cpp
++++ b/ps2xRuntime/src/lib/ps2_vfs.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "runtime/ps2_memory.h"
+ #include "runtime/ps2_rom_device.h"
++#include "doc_iso.h"
+ 
+ #include <algorithm>
+ #include <chrono>
+@@ -13,6 +14,47 @@
+ 
+ namespace
+ {
++    // doc-recomp: read-only view of one file inside the mounted ISO
++    class IsoOpenFile final : public IPS2OpenFile
++    {
++    public:
++        explicit IsoOpenFile(const doc_iso::Entry &entry) : m_entry(entry) {}
++
++        int64_t read(void *destination, size_t size) override
++        {
++            if (!destination && size != 0u)
++                return -1;
++            const uint64_t remaining = m_entry.size > m_pos ? m_entry.size - m_pos : 0u;
++            const size_t bytes = static_cast<size_t>(std::min<uint64_t>(size, remaining));
++            if (bytes != 0u && !doc_iso::read(m_entry, m_pos, destination, bytes))
++                return -1;
++            m_pos += bytes;
++            return static_cast<int64_t>(bytes);
++        }
++
++        int64_t write(const void *, size_t) override { return -1; }
++
++        int64_t seek(int64_t offset, int whence) override
++        {
++            int64_t base = 0;
++            if (whence == SEEK_CUR)
++                base = static_cast<int64_t>(m_pos);
++            else if (whence == SEEK_END)
++                base = static_cast<int64_t>(m_entry.size);
++            else if (whence != SEEK_SET)
++                return -1;
++            const int64_t target = base + offset;
++            if (target < 0)
++                return -1;
++            m_pos = static_cast<uint64_t>(target);
++            return target;
++        }
++
++    private:
++        doc_iso::Entry m_entry;
++        uint64_t m_pos = 0;
++    };
++
+     class HostOpenFile final : public IPS2OpenFile
+     {
+     public:
+@@ -171,6 +213,14 @@ int32_t PS2Vfs::open(std::string_view path, uint32_t flags, const PS2VfsMounts &
+             return -1;
+         file = std::make_unique<MemoryOpenFile>(std::move(bytes));
+     }
++    else if (doc_iso::Entry isoEntry; parsed.device == ps2x::iop::Ps2PathDevice::Cdrom &&
++             doc_iso::lookup(parsed.path, isoEntry) && !isoEntry.directory)
++    {
++        const uint32_t access = flags & PS2_FIO_O_RDWR;
++        if (access != PS2_FIO_O_RDONLY || (flags & (PS2_FIO_O_CREAT | PS2_FIO_O_TRUNC)) != 0u)
++            return -1;
++        file = std::make_unique<IsoOpenFile>(isoEntry);
++    }
+     else
+     {
+         std::filesystem::path hostPath;
+@@ -246,6 +296,15 @@ bool PS2Vfs::stat(std::string_view path, const PS2VfsMounts &mounts, const PS2Ro
+         return true;
+     }
+ 
++    if (doc_iso::Entry isoEntry; parsed.device == ps2x::iop::Ps2PathDevice::Cdrom &&
++                                 doc_iso::lookup(parsed.path, isoEntry))
++    {
++        result.directory = isoEntry.directory;
++        result.size = isoEntry.directory ? 0u : isoEntry.size;
++        result.readOnly = true;
++        return true;
++    }
++
+     std::filesystem::path hostPath;
+     if (!resolveHostPath(path, mounts, hostPath))
+         return false;
+diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
+index 563bcbd..c69da3e 100644
+--- a/ps2xRuntime/src/main.cpp
++++ b/ps2xRuntime/src/main.cpp
+@@ -1,4 +1,5 @@
+ #include "ps2_runtime.h"
++#include "doc_iso.h"
+ #include "games_database.h"
+ #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)
+ #include "ps2_debug_panel.h"
+@@ -13,6 +14,7 @@
+ #include <filesystem>
+ #include <exception>
+ #include <algorithm>
++#include <cctype>
+ #include <cstdlib>
+ 
+ #if defined(__ANDROID__)
+@@ -175,6 +177,31 @@ int main(int argc, char *argv[])
+     {
+         std::filesystem::path pathObj = getExecutablePath(argc, argv);
+ 
++        // doc-recomp: accept the disc image directly. Only the boot executable is
++        // extracted (to ./cache); every other disc read is served from the ISO.
++        std::filesystem::path isoPath;
++        {
++            std::string ext = pathObj.extension().string();
++            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c)
++                           { return static_cast<char>(std::tolower(c)); });
++            if (ext == ".iso")
++            {
++                isoPath = std::filesystem::absolute(pathObj);
++                if (!doc_iso::mount(isoPath))
++                {
++                    std::cerr << "Could not read the disc image: " << isoPath.string() << std::endl;
++                    return 1;
++                }
++                const std::filesystem::path elf = doc_iso::extractBootElf(std::filesystem::current_path() / "cache");
++                if (elf.empty())
++                {
++                    std::cerr << "Could not find the game executable inside " << isoPath.string() << std::endl;
++                    return 1;
++                }
++                pathObj = elf;
++            }
++        }
++
+         std::string filePathStr = pathObj.string();
+         std::string elfName = pathObj.filename().string();
+         std::string normalizedId = normalizeGameId(elfName);
+@@ -226,6 +253,13 @@ int main(int argc, char *argv[])
+             return 1;
+         }
+ 
++        if (!isoPath.empty())
++        {
++            PS2Runtime::IoPaths paths = PS2Runtime::getIoPaths();
++            paths.cdImage = isoPath;
++            PS2Runtime::setIoPaths(paths);
++        }
++
+         runtime.run();
+ 
+ #ifdef _DEBUG

@@ -40,6 +40,25 @@ cmake --build out/tools --config Release
 powershell -ExecutionPolicy Bypass -File scripts\recomp.ps1
 ```
 
+## Running
+
+Point the program at your disc image. It reads the game straight from the ISO,
+so nothing needs extracting except the boot executable, which it copies into a
+`cache` folder on first run.
+
+```powershell
+doc_recomp.exe "C:\path\to\Dirge of Cerberus - Final Fantasy VII (USA).iso"
+```
+
+## Changes to PS2Recomp
+
+PS2Recomp is used unmodified except for the patches in `patches/ps2recomp/`,
+which CMake applies to the submodule at configure time:
+
+- `0001-read-disc-directly-from-iso.patch`: serve `cdrom0:` file opens and
+  `sceCdSearchFile`/`sceCdRead` from the ISO (real sector numbers), and accept
+  an `.iso` path on the command line. The ISO reader itself is `runtime/iso9660.cpp`.
+
 ## Roadmap
 
 See [docs/roadmap.md](docs/roadmap.md).

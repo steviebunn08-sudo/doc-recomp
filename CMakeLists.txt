@@ -21,6 +21,29 @@ if(NOT EXISTS "${DOC_GENERATED_DIR}/register_functions.cpp")
         "Run scripts/recomp.ps1 (Windows) or scripts/recomp.sh (Linux) first.")
 endif()
 
+# Apply our small, tracked changes to PS2Recomp (patches/ps2recomp/*.patch).
+# Each patch is applied once; if it's already in the tree it is left alone.
+find_package(Git REQUIRED)
+file(GLOB DOC_PS2RECOMP_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/patches/ps2recomp/*.patch")
+list(SORT DOC_PS2RECOMP_PATCHES)
+foreach(patch IN LISTS DOC_PS2RECOMP_PATCHES)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${patch}"
+        WORKING_DIRECTORY "${PS2X_ROOT}"
+        RESULT_VARIABLE already_applied OUTPUT_QUIET ERROR_QUIET)
+    if(NOT already_applied EQUAL 0)
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" apply --whitespace=nowarn "${patch}"
+            WORKING_DIRECTORY "${PS2X_ROOT}"
+            RESULT_VARIABLE apply_result)
+        if(NOT apply_result EQUAL 0)
+            message(FATAL_ERROR "Could not apply ${patch} to external/PS2Recomp. "
+                "Is the submodule at the pinned commit? Try: git submodule update --init")
+        endif()
+        message(STATUS "Applied ${patch}")
+    endif()
+endforeach()
+
 # Only the runtime-side pieces of PS2Recomp. The standalone tools are built separately.
 set(PS2X_BUILD_RECOMP OFF CACHE BOOL "" FORCE)
 set(PS2X_BUILD_ANALYZER OFF CACHE BOOL "" FORCE)
@@ -28,6 +51,10 @@ set(PS2X_BUILD_TEST OFF CACHE BOOL "" FORCE)
 set(PS2X_BUILD_STUDIO OFF CACHE BOOL "" FORCE)
 set(PS2X_BUILD_RUNTIME ON CACHE BOOL "" FORCE)
 add_subdirectory("${PS2X_ROOT}" ps2recomp EXCLUDE_FROM_ALL)
+
+# Our runtime additions (direct ISO reading, ...), compiled into PS2Recomp's runtime library.
+target_sources(ps2_runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/iso9660.cpp")
+target_include_directories(ps2_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
 
 file(GLOB DOC_GENERATED_SOURCES CONFIGURE_DEPENDS "${DOC_GENERATED_DIR}/*.cpp")
 
