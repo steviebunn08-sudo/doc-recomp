@@ -34,3 +34,4 @@ build/
 *.user
 .DS_Store
 Thumbs.db
+config/doc.analyzed.toml

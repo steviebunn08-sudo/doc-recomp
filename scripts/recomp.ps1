@@ -1,7 +1,7 @@
-# Runs PS2Recomp's analyzer on the boot executable in game/ to produce
-# config/doc.analyzed.toml, then runs the recompiler with config/doc.toml
-# (or the analyzed config if doc.toml doesn't exist yet). Output: generated/
+# Builds the function map, then recompiles the boot executable in game/.
+# Output: generated/ (never commit it).
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\recomp.ps1
+# Needs: Python 3 on PATH, and the tools built into out\tools (see README).
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -13,26 +13,20 @@ function Find-Tool($name) {
     return $hit.FullName
 }
 
-$analyzer = Find-Tool "ps2_analyzer"
 $recomp = Find-Tool "ps2_recomp"
 
-$elf = Get-ChildItem -Path (Join-Path $repo "game") -Filter "S??S_*" | Select-Object -First 1
-if (-not $elf) { throw "No SLUS_/SLES_ executable in game\. Run scripts\extract_elf.ps1 first." }
+$elf = Join-Path $repo "game\SLUS_214.19"
+if (-not (Test-Path $elf)) { throw "game\SLUS_214.19 not found. Run scripts\extract_elf.ps1 first." }
 
-$analyzed = Join-Path $repo "config\doc.analyzed.toml"
-& $analyzer $elf.FullName $analyzed
-if ($LASTEXITCODE -ne 0) { throw "Analyzer failed." }
-
-$config = Join-Path $repo "config\doc.toml"
-if (-not (Test-Path $config)) {
-    Write-Host "No config\doc.toml yet; using the analyzer output as-is."
-    $config = $analyzed
-}
-
-New-Item -ItemType Directory -Force -Path (Join-Path $repo "generated") | Out-Null
 Push-Location $repo
 try {
-    & $recomp $config
+    python -I tools\find_functions.py game\SLUS_214.19 config\functions.csv
+    if ($LASTEXITCODE -ne 0) { throw "Function finder failed." }
+
+    if (Test-Path generated) { Remove-Item -Recurse -Force generated }
+    New-Item -ItemType Directory -Path generated | Out-Null
+
+    & $recomp config\doc.toml
     if ($LASTEXITCODE -ne 0) { throw "Recompiler failed." }
 }
 finally { Pop-Location }

@@ -15,7 +15,8 @@ You need your own copy of the game. The tools here read the executable from your
 | Path | What it is |
 |---|---|
 | `external/PS2Recomp/` | Recompiler + analyzer (git submodule, pinned) |
-| `config/` | DoC-specific recompiler config: stubs, skips, patches, symbol names |
+| `config/` | DoC recompiler config (`doc.toml`) and function map (`functions.csv`) |
+| `tools/` | Our helper tools, e.g. the function finder for the stripped ELF |
 | `scripts/` | Extract the executable from your ISO, run the analyzer and recompiler |
 | `runtime/` | Our runtime code: memory map, syscalls, IOP HLE, GS/VU, audio, input |
 | `docs/` | Notes and roadmap |
@@ -35,7 +36,7 @@ powershell -ExecutionPolicy Bypass -File scripts\extract_elf.ps1 -Iso "C:\path\t
 cmake -S external/PS2Recomp -B out/tools -DPS2X_BUILD_RUNTIME=OFF -DPS2X_BUILD_STUDIO=OFF -DPS2X_BUILD_TEST=OFF
 cmake --build out/tools --config Release
 
-# 3. Analyze + recompile (writes generated/)
+# 3. Build the function map + recompile (needs Python 3; writes generated/)
 powershell -ExecutionPolicy Bypass -File scripts\recomp.ps1
 ```
 

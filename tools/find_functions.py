@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Build a function map for a stripped PS2 (R5900) ELF.
+
+Writes a CSV in the format PS2Recomp reads via `general.ghidra_output`:
+    name,start,end,size
+
+Why: PS2Recomp's own analyzer lets some functions run on into embedded data
+(tables, packets, strings), which then decode as garbage instructions. This
+script finds function starts from call targets, function pointers in data and
+prologues after returns, then cuts each function at the point where its code
+turns into data.
+
+Usage:
+    python3 tools/find_functions.py game/SLUS_214.19 config/functions.csv
+
+Only reads your own ELF; the CSV contains addresses, not game code.
+"""
+import struct
+import sys
+from bisect import bisect_right
+
+# ---------------------------------------------------------------- ELF reading
+
+def load_elf(path):
+    d = open(path, "rb").read()
+    if d[:4] != b"\x7fELF":
+        sys.exit("not an ELF file")
+    entry, = struct.unpack_from("<I", d, 0x18)
+    shoff, = struct.unpack_from("<I", d, 0x20)
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", d, 0x2E)
+    secs = []
+    for i in range(shnum):
+        nm, typ, flags, addr, off, size = struct.unpack_from("<IIIIII", d, shoff + i * shentsize)
+        secs.append([nm, typ, flags, addr, off, size])
+    stroff = secs[shstrndx][4]
+    out = []
+    for nm, typ, flags, addr, off, size in secs:
+        name = d[stroff + nm: d.index(b"\0", stroff + nm)].decode()
+        out.append(dict(name=name, type=typ, flags=flags, addr=addr, off=off, size=size))
+    return d, entry, out
+
+
+SHF_ALLOC, SHF_EXEC = 0x2, 0x4
+SHT_PROGBITS = 1
+
+# ------------------------------------------------------- R5900 decode helpers
+
+BAD_OP = {0x13, 0x1D, 0x30, 0x32, 0x34, 0x35, 0x38, 0x3A, 0x3B, 0x3C, 0x3D}
+BAD_SPECIAL = {0x01, 0x05, 0x0E, 0x15, 0x1C, 0x1D, 0x1E, 0x1F, 0x35, 0x37, 0x39, 0x3D}
+OK_REGIMM = {0x00, 0x01, 0x02, 0x03, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0E,
+             0x10, 0x11, 0x12, 0x13, 0x18, 0x19}
+OK_COP0_RS = {0x00, 0x04, 0x08, 0x10}
+OK_COP1_RS = {0x00, 0x02, 0x04, 0x06, 0x08, 0x10, 0x14}
+
+
+def valid(w):
+    op = w >> 26
+    if op in BAD_OP:
+        return False
+    if op == 0x00:
+        f = w & 0x3F
+        if f in BAD_SPECIAL:
+            return False
+        # shifts with rs != 0 are not valid encodings
+        if f in (0x00, 0x02, 0x03, 0x38, 0x3A, 0x3B, 0x3C, 0x3E, 0x3F) and (w >> 21) & 0x1F:
+            return False
+        return True
+    if op == 0x01:
+        return ((w >> 16) & 0x1F) in OK_REGIMM
+    if op == 0x10:
+        return ((w >> 21) & 0x1F) in OK_COP0_RS
+    if op == 0x11:
+        return ((w >> 21) & 0x1F) in OK_COP1_RS
+    return True
+
+
+ZERO_RUN = 32  # this many zero words in a row ends a function
+
+
+def is_jr_ra(w):
+    return w == 0x03E00008
+
+
+def is_jr(w):
+    return (w >> 26) == 0 and (w & 0x3F) == 0x08
+
+
+def is_j(w):
+    return (w >> 26) == 0x02
+
+
+def is_jal(w):
+    return (w >> 26) == 0x03
+
+
+def is_uncond_branch(w):
+    # beq $zero,$zero,off  (b)  /  bgez $zero (also always taken)
+    return (w & 0xFFFF0000) == 0x10000000 or (w & 0xFFFF0000) == 0x04010000
+
+
+def is_prologue(w):
+    # addiu/daddiu $sp,$sp,-N
+    return (w >> 16) in (0x27BD, 0x67BD) and (w & 0x8000)
+
+
+def jump_target(addr, w):
+    return ((addr + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
+
+
+# ---------------------------------------------------------------------- main
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    elf_path, out_path = sys.argv[1], sys.argv[2]
+    d, entry, secs = load_elf(elf_path)
+
+    code = []  # (start, end, file_off)
+    data = []
+    for s in secs:
+        if not (s["flags"] & SHF_ALLOC) or s["type"] != SHT_PROGBITS or s["size"] == 0:
+            continue
+        if s["name"].startswith(".vu") or s["name"].startswith(".DVP"):
+            continue  # VU microcode is not R5900 code
+        rng = (s["addr"], s["addr"] + s["size"], s["off"])
+        (code if s["flags"] & SHF_EXEC else data).append(rng)
+        if s["flags"] & SHF_EXEC and s["flags"] & 0x1:
+            data.append(rng)  # writable+exec sections may hold pointers too
+    code.sort()
+
+    def word(a):
+        for st, en, off in code:
+            if st <= a < en:
+                return struct.unpack_from("<I", d, off + a - st)[0]
+        return None
+
+    def in_code(a):
+        return a % 4 == 0 and any(st <= a < en for st, en, _ in code)
+
+    def looks_like_code(a, n=3):
+        for i in range(n):
+            w = word(a + 4 * i)
+            if w is None or not valid(w):
+                return False
+        return True
+
+    starts = {entry}
+
+    # 1. jal targets
+    for st, en, _ in code:
+        for a in range(st, en, 4):
+            w = word(a)
+            if is_jal(w):
+                t = jump_target(a, w)
+                if in_code(t) and looks_like_code(t):
+                    starts.add(t)
+
+    # 2. function pointers stored in data, accepted only if they look like a prologue
+    for st, en, off in data:
+        for o in range(0, en - st - 3, 4):
+            p, = struct.unpack_from("<I", d, off + o)
+            if in_code(p) and p not in starts:
+                if any(is_prologue(word(p + 4 * i) or 0) for i in range(4)) and looks_like_code(p, 4):
+                    starts.add(p)
+
+    # 3. a prologue directly after a return (skipping nop padding)
+    for st, en, _ in code:
+        a = st
+        while a < en - 8:
+            if is_jr_ra(word(a)):
+                b = a + 8
+                while b < en and word(b) == 0:
+                    b += 4
+                if b < en and is_prologue(word(b)) and looks_like_code(b):
+                    starts.add(b)
+                a = b
+            else:
+                a += 4
+
+    # 4. cut each function where it turns into data, then look for code after the data
+    def cut(s, limit):
+        """End address for a function starting at s and bounded by limit."""
+        last_term = None
+        zeros = 0
+        a = s
+        while a < limit:
+            w = word(a)
+            if w is None or not valid(w):
+                break
+            # long runs of zero words are reserved buffers / padding, not nops
+            zeros = zeros + 1 if w == 0 else 0
+            if zeros >= ZERO_RUN:
+                break
+            if is_jr_ra(w) or is_j(w) or is_jr(w) or is_uncond_branch(w):
+                last_term = a + 8
+            a += 4
+        else:
+            return limit
+        # hit data before the next start: end after the last terminator seen
+        return min(last_term, limit) if last_term and last_term > s else None
+
+    changed = True
+    rounds = 0
+    while changed and rounds < 8:
+        changed = False
+        rounds += 1
+        order = sorted(starts)
+        for i, s in enumerate(order):
+            sec_end = next(en for st, en, _ in code if st <= s < en)
+            limit = min(order[i + 1] if i + 1 < len(order) else sec_end, sec_end)
+            e = cut(s, limit)
+            if e is None or e >= limit:
+                continue
+            # scan past the data for the next prologue
+            a = e
+            while a < limit:
+                w = word(a)
+                if is_prologue(w) and looks_like_code(a, 4):
+                    if a not in starts:
+                        starts.add(a)
+                        changed = True
+                    break
+                a += 4
+
+    order = sorted(starts)
+    rows, dropped = [], 0
+    for i, s in enumerate(order):
+        sec_end = next(en for st, en, _ in code if st <= s < en)
+        limit = min(order[i + 1] if i + 1 < len(order) else sec_end, sec_end)
+        e = cut(s, limit)
+        if e is None:
+            dropped += 1
+            continue
+        rows.append((s, e))
+
+    with open(out_path, "w") as f:
+        f.write("name,start,end,size\n")
+        for s, e in rows:
+            f.write(f"sub_{s:08X},0x{s:08X},0x{e:08X},{e - s}\n")
+
+    covered = sum(e - s for s, e in rows)
+    total = sum(en - st for st, en, _ in code)
+    print(f"functions: {len(rows)}  (dropped {dropped} starts that were data)")
+    print(f"code bytes covered: {covered} / {total} ({100 * covered / total:.1f}%)")
+
+
+if __name__ == "__main__":
+    main()
