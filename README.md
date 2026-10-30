@@ -56,6 +56,17 @@ which CMake applies to the submodule at configure time:
 - `0001-read-disc-directly-from-iso.patch`: serve `cdrom0:` file opens and
   `sceCdSearchFile`/`sceCdRead` from the ISO (real sector numbers), and accept
   an `.iso` path on the command line. The ISO reader itself is `runtime/iso9660.cpp`.
+- `0002-delaythread-runtime-sleep.patch`: sleep `DelayThread` callers on the
+  scheduler's clock (the SDK's Timer 1 alarm never fires under PS2Recomp).
+- `0004-load-module-buffer-from-iop-ram.patch`: `sceSifLoadModuleBuffer` reads
+  the IRX from IOP RAM (where the game DMAs it), falling back to EE memory.
+- `0005-fileio-without-iop-server.patch`: runtime handlers for the fileio
+  calls PS2Recomp doesn't implement (`sceDevctl`, `_sceCallCode`, `sceMount`,
+  `sceGetstat`, ...). They answer `-ENODEV`, as a console without that device
+  (the game probes `hdd0:` and `pfs*:`) would, and log each call.
+
+The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
+here the watchdog lives in `runtime/` instead.
 
 ## Roadmap
 

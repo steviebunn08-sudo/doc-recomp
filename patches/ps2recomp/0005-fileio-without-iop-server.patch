@@ -1,0 +1,123 @@
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/FileIO.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/FileIO.cpp
+index b1083af..8d371ce 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/FileIO.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/FileIO.cpp
+@@ -98,6 +98,64 @@ namespace ps2_stubs
+         setReturnS32(ctx, 0);
+     }
+ 
++    namespace
++    {
++        // The SDK sends these fileio calls to the IOP fileio server, which is not
++        // emulated (and sceFsInit is a no-op, so the RPC client is never bound: the
++        // original code would wait forever on the fileio semaphore). Games mostly use
++        // them to probe "hdd0:"/"pfs0:" and similar; answer as a console without that
++        // device does, and log the call so a game that needs a real answer is visible.
++        void fileioWithoutIopServer(const char *call, uint8_t *rdram, R5900Context *ctx)
++        {
++            const uint32_t a0 = getRegU32(ctx, 4);
++            std::string path;
++            for (uint32_t i = 0; i < 64u; ++i)
++            {
++                const uint8_t *c = getConstMemPtr(rdram, a0 + i);
++                if (!c || *c == 0u || *c < 0x20u || *c > 0x7Eu)
++                    break;
++                path.push_back(static_cast<char>(*c));
++            }
++
++            static uint32_t logCount = 0;
++            if (logCount < 64u)
++            {
++                std::cerr << "[fileio] " << call << " a0=0x" << std::hex << a0 << " a1=0x" << getRegU32(ctx, 5)
++                          << std::dec << " \"" << path << "\" -> -ENODEV" << std::endl;
++                ++logCount;
++            }
++
++            constexpr int32_t kEnodev = 19;
++            setReturnS32(ctx, -kEnodev);
++        }
++    }
++
++#define PS2_FILEIO_WITHOUT_IOP_SERVER(name)                                     \
++    void name(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)           \
++    {                                                                           \
++        (void)runtime;                                                          \
++        fileioWithoutIopServer(#name, rdram, ctx);                              \
++    }
++
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceDevctl)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceCallCode)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceMount)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceGetstat)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceChstat)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceDread)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceDclose)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceMkdir)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceFormat)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceRename)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceSync)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceLseek64)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceSymlink)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceReadlink)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceIoctl2)
++    PS2_FILEIO_WITHOUT_IOP_SERVER(sceAddDrv)
++
++#undef PS2_FILEIO_WITHOUT_IOP_SERVER
++
+     void sceLseek(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         ps2_syscalls::fioLseek(rdram, ctx, runtime);
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/FileIO.h b/ps2xRuntime/src/lib/Kernel/Stubs/FileIO.h
+index dc9268f..c16ddac 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/FileIO.h
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/FileIO.h
+@@ -18,6 +18,23 @@ namespace ps2_stubs
+     void sceFsInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+     void sceFsReset(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+     void sceIoctl(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    // fileio calls with no IOP fileio server behind them: answer -ENODEV (FileIO.cpp)
++    void sceDevctl(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceCallCode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceMount(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceGetstat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceChstat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceDread(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceDclose(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceMkdir(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceFormat(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceRename(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceSync(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceLseek64(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceSymlink(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceReadlink(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceIoctl2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
++    void sceAddDrv(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+     void sceLseek(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+     void sceOpen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+     void sceRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+diff --git a/ps2xRuntime/include/ps2_call_list.h b/ps2xRuntime/include/ps2_call_list.h
+--- a/ps2xRuntime/include/ps2_call_list.h
++++ b/ps2xRuntime/include/ps2_call_list.h
+@@ -357,6 +357,22 @@
+     X(sceDmaWatch)                            \
+     X(sceFsInit)                              \
+     X(sceFsReset)                             \
++    X(sceDevctl)                              \
++    X(sceCallCode)                            \
++    X(sceMount)                               \
++    X(sceGetstat)                             \
++    X(sceChstat)                              \
++    X(sceDread)                               \
++    X(sceDclose)                              \
++    X(sceMkdir)                               \
++    X(sceFormat)                              \
++    X(sceRename)                              \
++    X(sceSync)                                \
++    X(sceLseek64)                             \
++    X(sceSymlink)                             \
++    X(sceReadlink)                            \
++    X(sceIoctl2)                              \
++    X(sceAddDrv)                              \
+     X(sceGifPkAddGsAD)                        \
+     X(sceGifPkAddGsData)                      \
+     X(sceGifPkCloseGifTag)                    \
