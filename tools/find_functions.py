@@ -107,6 +107,23 @@ def jump_target(addr, w):
     return ((addr + 4) & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
 
 
+BRANCH_OPS = {0x04, 0x05, 0x06, 0x07, 0x14, 0x15, 0x16, 0x17}  # beq bne blez bgtz (+likely)
+BRANCH_REGIMM = {0x00, 0x01, 0x02, 0x03, 0x10, 0x11, 0x12, 0x13}  # bltz bgez (+likely, +al)
+
+
+def branch_target(addr, w):
+    """Target of a PC-relative branch (conditional or not), else None."""
+    op = w >> 26
+    if (op in BRANCH_OPS
+            or (op == 0x01 and ((w >> 16) & 0x1F) in BRANCH_REGIMM)
+            or (op in (0x10, 0x11, 0x12) and ((w >> 21) & 0x1F) == 0x08)):  # bc0/bc1/bc2
+        off = w & 0xFFFF
+        if off & 0x8000:
+            off -= 0x10000
+        return addr + 4 + (off << 2)
+    return None
+
+
 # ---------------------------------------------------------------------- main
 
 def main():
@@ -252,6 +269,11 @@ def main():
     #    directly after a return: functions with no stack frame have no prologue,
     #    so pass 2 misses them. Jump-table case labels can also follow a return,
     #    but their table neighbours point into the same function, so skip those.
+    # 7. branches (b, beq, bnez, ...) that leave their own function and land in
+    #    code no function covers: shared tails and alternate entries that sit
+    #    after a long zero run (which `cut` treats as a buffer) and are never
+    #    called. The recompiler registers every address inside a function, so
+    #    covering the target is enough.
     rows, dropped = build_rows()
     for _ in range(4):
         bounds = sorted(rows)
@@ -270,6 +292,12 @@ def main():
                     if not (s <= t < e) and t not in starts and in_code(t) and looks_like_code(t):
                         starts.add(t)
                         added += 1
+                    continue
+                t = branch_target(a, w)
+                if (t is not None and not (s <= t < e) and owner(t) is None
+                        and t not in starts and in_code(t) and looks_like_code(t)):
+                    starts.add(t)
+                    added += 1
         for words in data_words:
             for i, p in enumerate(words):
                 if p in starts or not in_code(p) or not after_return(p) or not looks_like_code(p):
