@@ -1,0 +1,36 @@
+# --- Game data: never commit (you supply your own disc) ---
+game/*
+!game/README.md
+*.iso
+*.ISO
+*.bin
+*.cue
+*.chd
+*.elf
+*.ELF
+SLUS_*
+SLES_*
+SLPM_*
+SYSTEM.CNF
+*.irx
+*.IRX
+
+# --- Generated from the game executable: never commit ---
+generated/
+out/
+build/
+
+# --- Local tooling output ---
+*.log
+*.ghidra/
+*.gpr
+*.rep/
+*.i64
+*.idb
+
+# --- Editors / OS ---
+.vs/
+.vscode/
+*.user
+.DS_Store
+Thumbs.db

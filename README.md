@@ -1,0 +1,48 @@
+# doc-recomp
+
+A work-in-progress static recompilation of **Dirge of Cerberus: Final Fantasy VII** (PS2, NTSC-U) aiming at a native PC build.
+
+The game's main CPU (R5900 / Emotion Engine) code is translated ahead of time into C++ by [PS2Recomp](https://github.com/ran-j/PS2Recomp), then compiled together with a runtime that stands in for the rest of the console.
+
+**Status:** pre-alpha. Nothing is playable.
+
+## This repo contains no game code or assets
+
+You need your own copy of the game. The tools here read the executable from your disc image and generate C++ on your machine. That output goes in `generated/`, which is ignored by git and must never be committed or shared. The same applies to anything in `game/`.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `external/PS2Recomp/` | Recompiler + analyzer (git submodule, pinned) |
+| `config/` | DoC-specific recompiler config: stubs, skips, patches, symbol names |
+| `scripts/` | Extract the executable from your ISO, run the analyzer and recompiler |
+| `runtime/` | Our runtime code: memory map, syscalls, IOP HLE, GS/VU, audio, input |
+| `docs/` | Notes and roadmap |
+| `game/` | Your extracted disc files (ignored by git) |
+| `generated/` | Recompiler output (ignored by git) |
+
+## Getting started (Windows)
+
+```powershell
+git clone --recurse-submodules https://github.com/steviebunn08-sudo/doc-recomp.git
+cd doc-recomp
+
+# 1. Pull the executable and SYSTEM.CNF off your disc image into game/
+powershell -ExecutionPolicy Bypass -File scripts\extract_elf.ps1 -Iso "C:\path\to\Dirge of Cerberus - Final Fantasy VII (USA).iso"
+
+# 2. Build the recompiler tools (needs CMake + Visual Studio 2022 with C++)
+cmake -S external/PS2Recomp -B out/tools -DPS2X_BUILD_RUNTIME=OFF -DPS2X_BUILD_STUDIO=OFF -DPS2X_BUILD_TEST=OFF
+cmake --build out/tools --config Release
+
+# 3. Analyze + recompile (writes generated/)
+powershell -ExecutionPolicy Bypass -File scripts\recomp.ps1
+```
+
+## Roadmap
+
+See [docs/roadmap.md](docs/roadmap.md).
+
+## Licensing
+
+PS2Recomp is GPL-3.0. The licence for this repo's own code is **not yet decided**; see the note in the roadmap.
