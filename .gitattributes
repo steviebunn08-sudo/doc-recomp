@@ -1,0 +1,2 @@
+# Patches must keep LF line endings so they apply on Windows checkouts too
+*.patch text eol=lf

@@ -1,0 +1,81 @@
+# One-shot Windows setup: patch PS2Recomp, build the recompiler, pull the
+# executable from your ISO, recompile it, and build doc_recomp.exe.
+#
+# Usage (from the repo folder, in PowerShell):
+#   powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 -Iso "C:\path\to\Dirge of Cerberus - Final Fantasy VII (USA).iso"
+#
+# Safe to run again: every step skips or redoes its work cleanly.
+# Needs on PATH: git, cmake, python. Needs Visual Studio (or Build Tools) with
+# the "Desktop development with C++" workload.
+
+param(
+    [Parameter(Mandatory = $true)][string]$Iso
+)
+
+# Native tools write progress to stderr; don't let PowerShell treat that as fatal.
+$ErrorActionPreference = "Continue"
+$repo = Split-Path -Parent $PSScriptRoot
+Set-Location $repo
+
+function Step($message) { Write-Host "`n=== $message ===" -ForegroundColor Cyan }
+function Check($what) {
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "`nFAILED: $what (exit code $LASTEXITCODE)" -ForegroundColor Red
+        Write-Host "Copy the output above into the chat." -ForegroundColor Red
+        exit 1
+    }
+}
+
+Step "1/6 Checking tools"
+foreach ($tool in "git", "cmake", "python") {
+    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
+        Write-Host "$tool was not found. Install it (tick 'Add to PATH'), then open a NEW PowerShell window." -ForegroundColor Red
+        exit 1
+    }
+}
+if (-not (Test-Path $Iso)) {
+    Write-Host "ISO not found: $Iso" -ForegroundColor Red
+    exit 1
+}
+$Iso = (Resolve-Path $Iso).Path
+Write-Host "git, cmake, python found. ISO: $Iso"
+
+Step "2/6 Fetching PS2Recomp and applying our patches"
+git submodule update --init --recursive
+Check "git submodule update"
+# Windows Git converts line endings by default, which stops patches applying.
+# Check the submodule out with the repository's own (LF) line endings.
+git -C external/PS2Recomp config core.autocrlf false
+git -C external/PS2Recomp rm --cached -r --quiet .
+git -C external/PS2Recomp reset --hard --quiet
+Check "resetting external/PS2Recomp"
+foreach ($patch in Get-ChildItem "patches\ps2recomp\*.patch" | Sort-Object Name) {
+    git -C external/PS2Recomp apply --whitespace=nowarn $patch.FullName
+    Check "applying $($patch.Name)"
+    Write-Host "applied $($patch.Name)"
+}
+
+Step "3/6 Building the recompiler (a few minutes the first time)"
+cmake -S external/PS2Recomp -B out/tools -DPS2X_BUILD_RUNTIME=OFF -DPS2X_BUILD_STUDIO=OFF -DPS2X_BUILD_TEST=OFF
+Check "configuring the recompiler"
+cmake --build out/tools --config Release --target ps2_recomp --parallel
+Check "building the recompiler"
+
+Step "4/6 Copying the game executable out of the ISO"
+powershell -ExecutionPolicy Bypass -File scripts\extract_elf.ps1 -Iso $Iso
+Check "extracting the executable"
+
+Step "5/6 Recompiling the game code (about a minute)"
+powershell -ExecutionPolicy Bypass -File scripts\recomp.ps1
+Check "recompiling"
+
+Step "6/6 Building doc_recomp.exe (the long one: 20-60 minutes)"
+cmake -S . -B out/game
+Check "configuring the game build"
+cmake --build out/game --config Release --parallel
+Check "building the game"
+
+$exe = Get-ChildItem -Path out\game -Recurse -Filter doc_recomp.exe | Select-Object -First 1
+Write-Host "`nDone: $($exe.FullName)" -ForegroundColor Green
+Write-Host "Run it with:" -ForegroundColor Green
+Write-Host "  & `"$($exe.FullName)`" `"$Iso`"" -ForegroundColor Green

@@ -25,20 +25,18 @@ You need your own copy of the game. The tools here read the executable from your
 
 ## Getting started (Windows)
 
+Needs Git, CMake, Python 3 and Visual Studio (or Build Tools) with the
+"Desktop development with C++" workload, all on PATH.
+
 ```powershell
 git clone --recurse-submodules https://github.com/steviebunn08-sudo/doc-recomp.git
 cd doc-recomp
-
-# 1. Pull the executable and SYSTEM.CNF off your disc image into game/
-powershell -ExecutionPolicy Bypass -File scripts\extract_elf.ps1 -Iso "C:\path\to\Dirge of Cerberus - Final Fantasy VII (USA).iso"
-
-# 2. Build the recompiler tools (needs CMake + Visual Studio 2022 with C++)
-cmake -S external/PS2Recomp -B out/tools -DPS2X_BUILD_RUNTIME=OFF -DPS2X_BUILD_STUDIO=OFF -DPS2X_BUILD_TEST=OFF
-cmake --build out/tools --config Release
-
-# 3. Build the function map + recompile (needs Python 3; writes generated/)
-powershell -ExecutionPolicy Bypass -File scripts\recomp.ps1
+powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 -Iso "C:\path\to\Dirge of Cerberus - Final Fantasy VII (USA).iso"
 ```
+
+`setup_windows.ps1` patches PS2Recomp (see below), builds the recompiler,
+copies the executable out of your ISO into `game/`, recompiles it into
+`generated/`, and builds `doc_recomp.exe`. It is safe to run again.
 
 ## Running
 
