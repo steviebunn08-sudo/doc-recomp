@@ -145,16 +145,17 @@ index aff25e6..2c617a5 100644
      if (!resolveHostPath(path, mounts, hostPath))
          return false;
 diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
-index 563bcbd..c69da3e 100644
+index 563bcbd..fc6b6f4 100644
 --- a/ps2xRuntime/src/main.cpp
 +++ b/ps2xRuntime/src/main.cpp
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
  #include "ps2_runtime.h"
 +#include "doc_iso.h"
++#include "doc_diag.h"
  #include "games_database.h"
  #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)
  #include "ps2_debug_panel.h"
-@@ -13,6 +14,7 @@
+@@ -13,6 +15,7 @@
  #include <filesystem>
  #include <exception>
  #include <algorithm>
@@ -162,7 +163,7 @@ index 563bcbd..c69da3e 100644
  #include <cstdlib>
  
  #if defined(__ANDROID__)
-@@ -175,6 +177,31 @@ int main(int argc, char *argv[])
+@@ -175,6 +178,31 @@ int main(int argc, char *argv[])
      {
          std::filesystem::path pathObj = getExecutablePath(argc, argv);
  
@@ -194,7 +195,7 @@ index 563bcbd..c69da3e 100644
          std::string filePathStr = pathObj.string();
          std::string elfName = pathObj.filename().string();
          std::string normalizedId = normalizeGameId(elfName);
-@@ -226,6 +253,13 @@ int main(int argc, char *argv[])
+@@ -226,6 +254,14 @@ int main(int argc, char *argv[])
              return 1;
          }
  
@@ -205,6 +206,7 @@ index 563bcbd..c69da3e 100644
 +            PS2Runtime::setIoPaths(paths);
 +        }
 +
++        doc_diag::startStallWatchdog(runtime); // doc-recomp: report what the game waits on when it stalls
          runtime.run();
  
  #ifdef _DEBUG

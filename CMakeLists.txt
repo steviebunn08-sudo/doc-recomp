@@ -53,7 +53,9 @@ set(PS2X_BUILD_RUNTIME ON CACHE BOOL "" FORCE)
 add_subdirectory("${PS2X_ROOT}" ps2recomp EXCLUDE_FROM_ALL)
 
 # Our runtime additions (direct ISO reading, ...), compiled into PS2Recomp's runtime library.
-target_sources(ps2_runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/iso9660.cpp")
+target_sources(ps2_runtime PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/iso9660.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/stall_watchdog.cpp")
 target_include_directories(ps2_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
 
 # PS2Recomp is only tested with MSVC, which allows SSE4 intrinsics without flags.
