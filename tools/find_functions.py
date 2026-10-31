@@ -274,10 +274,15 @@ def main():
     #    after a long zero run (which `cut` treats as a buffer) and are never
     #    called. Branches landing inside an existing function are left alone:
     #    splitting it would break its own control flow.
-    # 8. addresses built in code with lui+addiu (or lui+ori) that land directly
-    #    after a return: frameless functions reached only through jalr, e.g. a
-    #    handler table filled in at runtime. Collected once; the loop below
-    #    cuts them like any other start.
+    # 8. addresses built in code with lui+addiu (or lui+ori) that start right
+    #    after the end of other code: frameless functions reached only through
+    #    jalr (handler tables filled in at runtime, function-pointer variables)
+    #    and computed-jump labels. "End of code" is a `jr $ra` + delay slot
+    #    (nop padding allowed), or any unconditional j/b/jr + delay slot that
+    #    itself lies in a known function, so nothing falls through into the
+    #    new start. The recompiler only registers starts, call-return points
+    #    and branch targets, so a jalr to an unregistered interior address fails.
+    built = set()
     for st, en, _ in code:
         hi = {}
         for a in range(st, en, 4):
@@ -291,10 +296,15 @@ def main():
                 if op == 0x09 and lo & 0x8000:
                     lo -= 0x10000
                 t = (hi[rs] + lo) & 0xFFFFFFFF
-                if t not in starts and in_code(t) and after_return(t) and looks_like_code(t):
-                    starts.add(t)
+                if in_code(t) and word(t) != 0 and looks_like_code(t):
+                    built.add(t)
             if is_jr_ra(w):
                 hi = {}
+
+    def after_tail_jump(a, owner):
+        p = word(a - 8)
+        return (p is not None and (is_j(p) or is_jr(p) or is_uncond_branch(p))
+                and owner(a - 8) is not None)
 
     rows, dropped = build_rows()
     for _ in range(4):
@@ -329,6 +339,10 @@ def main():
                 if f is not None and any(n != p and owner(n) == f for n in neighbours):
                     continue  # jump-table case label
                 starts.add(p)
+                added += 1
+        for t in built:
+            if t not in starts and (after_return(t) or after_tail_jump(t, owner)):
+                starts.add(t)
                 added += 1
         if not added:
             break
