@@ -272,8 +272,30 @@ def main():
     # 7. branches (b, beq, bnez, ...) that leave their own function and land in
     #    code no function covers: shared tails and alternate entries that sit
     #    after a long zero run (which `cut` treats as a buffer) and are never
-    #    called. The recompiler registers every address inside a function, so
-    #    covering the target is enough.
+    #    called. Branches landing inside an existing function are left alone:
+    #    splitting it would break its own control flow.
+    # 8. addresses built in code with lui+addiu (or lui+ori) that land directly
+    #    after a return: frameless functions reached only through jalr, e.g. a
+    #    handler table filled in at runtime. Collected once; the loop below
+    #    cuts them like any other start.
+    for st, en, _ in code:
+        hi = {}
+        for a in range(st, en, 4):
+            w = word(a)
+            op, rs, rt = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+            if op == 0x0F:  # lui
+                hi[rt] = (w & 0xFFFF) << 16
+                continue
+            if op in (0x09, 0x0D) and rs in hi:  # addiu / ori
+                lo = w & 0xFFFF
+                if op == 0x09 and lo & 0x8000:
+                    lo -= 0x10000
+                t = (hi[rs] + lo) & 0xFFFFFFFF
+                if t not in starts and in_code(t) and after_return(t) and looks_like_code(t):
+                    starts.add(t)
+            if is_jr_ra(w):
+                hi = {}
+
     rows, dropped = build_rows()
     for _ in range(4):
         bounds = sorted(rows)
