@@ -130,6 +130,12 @@ which CMake applies to the submodule at configure time:
   textures straight from VRAM (as PCSX2 does) instead of through a one-page
   cache, and draws large sprites on worker threads (`PS2TK_GS_THREADS=<n>`,
   0 = serial). Boot stop 19: 4.8 s → 0.21 s per main-loop iteration.
+- `0014-upstream-pr311-gs-load-image-packets.patch`: upstream
+  [PR #311](https://github.com/ran-j/PS2Recomp/pull/311) by **yanm1103**,
+  carried unchanged: `sceGsSetDefLoadImage` writes the real SDK packet, which
+  DoC sends through its own DMA chain. Boot stop 20: the title screen draws.
+- `0015-guest-word-watch.patch`: `PS2TK_WATCH_WORD=<hex address>` logs every
+  change of one guest word with the branches around it.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -138,7 +144,7 @@ here the watchdog lives in `runtime/` instead.
 
 Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
 contributors. Patch 0010 is Lautreck's upstream PR #372, patch 0011 is
-0xLeathery's PR #413, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
+0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
 bugs independently. The full list of projects, people and documentation this
 port draws on, and how each is used, is in
 [ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).

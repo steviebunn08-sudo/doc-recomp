@@ -1,0 +1,278 @@
+Upstream PR #311 by yanm1103 (https://github.com/ran-j/PS2Recomp/pull/311), carried unchanged:
+sceGsSetDefLoadImage/StoreImage write the SDK sceGsLoadImage/sceGsStoreImage packets instead
+of a private 12-byte struct, and the Exec stubs decode them (and stop multiplying the base
+pointer by 8). DoC boot stop 20: the game DMAs these packets itself; with the private struct
+it read garbage sizes, the VIF1 stream lost step and VU1 ran data as microprogram calls.
+
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+index 9c5491990..6a2568722 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+@@ -631,7 +631,7 @@ namespace ps2_stubs
+             return;
+         }
+ 
+-        uint32_t dbp = (static_cast<uint32_t>(img.vram_addr) * 2048u) / 256u;
++        uint32_t dbp = img.vram_addr; // BITBLTBUF.DBP in 64-word blocks (the dbp passed to sceGsSetDefLoadImage)
+         uint32_t dsax = static_cast<uint32_t>(img.x);
+         uint32_t dsay = static_cast<uint32_t>(img.y);
+ 
+@@ -673,7 +673,7 @@ namespace ps2_stubs
+         uint32_t dstAddr = getRegU32(ctx, 5);
+ 
+         GsImageMem img{};
+-        if (!runtime || !runtime->syncCoreSubsystems() || !readGsImage(rdram, imgAddr, img))
++        if (!runtime || !runtime->syncCoreSubsystems() || !readGsImage(rdram, imgAddr, img, true))
+         {
+             setReturnS32(ctx, -1);
+             return;
+@@ -696,7 +696,7 @@ namespace ps2_stubs
+             return;
+         }
+ 
+-        uint32_t sbp = (static_cast<uint32_t>(img.vram_addr) * 2048u) / 256u;
++        uint32_t sbp = img.vram_addr; // BITBLTBUF.SBP in 64-word blocks (the sbp passed to sceGsSetDefStoreImage)
+         uint64_t bitbltbuf = (static_cast<uint64_t>(sbp & 0x3FFFu) << 0) |
+                              (static_cast<uint64_t>(fbw & 0x3Fu) << 16) |
+                              (static_cast<uint64_t>(img.psm & 0x3Fu) << 24) |
+@@ -1105,7 +1105,7 @@ namespace ps2_stubs
+         setReturnS32(ctx, 8);
+     }
+ 
+-    void sceGsSetDefLoadImage(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
++    static void setDefImage(uint8_t *rdram, R5900Context *ctx, bool store)
+     {
+         uint32_t imgAddr = getRegU32(ctx, 4);
+         const GsSetDefImageArgs args = decodeGsSetDefImageArgs(rdram, ctx);
+@@ -1119,13 +1119,18 @@ namespace ps2_stubs
+         img.vram_width = static_cast<uint8_t>(args.vramWidth);
+         img.psm = static_cast<uint8_t>(args.psm);
+ 
+-        writeGsImage(rdram, imgAddr, img);
++        writeGsImage(rdram, imgAddr, img, store);
+         setReturnS32(ctx, 0);
+     }
+ 
++    void sceGsSetDefLoadImage(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
++    {
++        setDefImage(rdram, ctx, false);
++    }
++
+     void sceGsSetDefStoreImage(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+-        sceGsSetDefLoadImage(rdram, ctx, runtime);
++        setDefImage(rdram, ctx, true);
+     }
+ 
+     void sceGsSwapDBuffDc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+index b1bb6d851..d2074c677 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+@@ -1787,21 +1787,77 @@ namespace
+         return decoded;
+     }
+ 
+-    static bool readGsImage(uint8_t *rdram, uint32_t addr, GsImageMem &out)
++    // sceGsLoadImage / sceGsStoreImage use the libgraph SDK packet layout: games may send the packet themselves over DMA
++    // (e.g. a DMA CALL into the sceGsLoadImage inside a VIF/GIF chain) or patch fields before calling sceGsExec*Image.
++    // vram_addr is the BP in 64-word blocks, exactly as the dbp/sbp argument.
++    //  load (6 qw): GIFtag A+D NLOOP 4 | BITBLTBUF (dest) | TRXPOS (DSAX/DSAY) | TRXREG | TRXDIR 0 | GIFtag IMAGE EOP
++    //  store (7 qw): VIF FLUSHA + DIRECT 6 | GIFtag A+D NLOOP 5 EOP | BITBLTBUF (source) | TRXPOS (SSAX/SSAY) | TRXREG | FINISH | TRXDIR 1
++    static bool readGsImage(uint8_t *rdram, uint32_t addr, GsImageMem &out, bool store = false)
+     {
+         const uint8_t *ptr = getConstMemPtr(rdram, addr);
+         if (!ptr)
+             return false;
+-        std::memcpy(&out, ptr, sizeof(out));
++        const uint32_t base = store ? 0x20u : 0x10u;
++        uint64_t bitbltbuf, trxpos, trxreg;
++        std::memcpy(&bitbltbuf, ptr + base, 8);
++        std::memcpy(&trxpos, ptr + base + 0x10u, 8);
++        std::memcpy(&trxreg, ptr + base + 0x20u, 8);
++        const uint64_t buf = store ? bitbltbuf : (bitbltbuf >> 32);
++        const uint64_t pos = store ? trxpos : (trxpos >> 32);
++        out.vram_addr = static_cast<uint16_t>(buf & 0x3FFFu);
++        out.vram_width = static_cast<uint8_t>((buf >> 16) & 0x3Fu);
++        out.psm = static_cast<uint8_t>((buf >> 24) & 0x3Fu);
++        out.x = static_cast<uint16_t>(pos & 0x7FFu);
++        out.y = static_cast<uint16_t>((pos >> 16) & 0x7FFu);
++        out.width = static_cast<uint16_t>(trxreg & 0xFFFu);
++        out.height = static_cast<uint16_t>((trxreg >> 32) & 0xFFFu);
+         return true;
+     }
+ 
+-    static bool writeGsImage(uint8_t *rdram, uint32_t addr, const GsImageMem &img)
++    static bool writeGsImage(uint8_t *rdram, uint32_t addr, const GsImageMem &img, bool store = false)
+     {
+         uint8_t *ptr = getMemPtr(rdram, addr);
+         if (!ptr)
+             return false;
+-        std::memcpy(ptr, &img, sizeof(img));
++        const uint64_t buf = static_cast<uint64_t>(img.vram_addr & 0x3FFFu) | (static_cast<uint64_t>(img.vram_width & 0x3Fu) << 16) |
++                             (static_cast<uint64_t>(img.psm & 0x3Fu) << 24);
++        const uint64_t pos = static_cast<uint64_t>(img.x & 0x7FFu) | (static_cast<uint64_t>(img.y & 0x7FFu) << 16);
++        const uint64_t reg = static_cast<uint64_t>(img.width & 0xFFFu) | (static_cast<uint64_t>(img.height & 0xFFFu) << 32);
++        uint64_t q[14];
++        if (store)
++        {
++            q[0] = 0x13000000ull | (0x50000006ull << 32);   // FLUSHA, DIRECT 6
++            q[1] = 0;
++            q[2] = makeGiftagAplusD(5u);
++            q[3] = 0xEull;
++            q[4] = buf;
++            q[5] = 0x50ull;   // BITBLTBUF
++            q[6] = pos;
++            q[7] = 0x51ull;   // TRXPOS
++            q[8] = reg;
++            q[9] = 0x52ull;   // TRXREG
++            q[10] = 0;
++            q[11] = 0x61ull;   // FINISH
++            q[12] = 1;
++            q[13] = 0x53ull;   // TRXDIR: local -> host
++        }
++        else
++        {
++            const uint32_t imageQwc = (bytesForPixels(img.psm, static_cast<uint32_t>(img.width)) * img.height + 15u) / 16u;
++            q[0] = makeGiftagAplusDOpen(4u);
++            q[1] = 0xEull;
++            q[2] = buf << 32;
++            q[3] = 0x50ull;
++            q[4] = pos << 32;
++            q[5] = 0x51ull;
++            q[6] = reg;
++            q[7] = 0x52ull;
++            q[8] = 0;
++            q[9] = 0x53ull;   // TRXDIR: host -> local
++            q[10] = static_cast<uint64_t>(imageQwc & 0x7FFFu) | (1ull << 15) | (2ull << 58);   // IMAGE, EOP
++            q[11] = 0;
++        }
++        std::memcpy(ptr, q, store ? 14u * 8u : 12u * 8u);
+         return true;
+     }
+ 
+diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
+index 0458a8cc8..30ef7e5eb 100644
+--- a/ps2xTest/src/ps2_gs_tests.cpp
++++ b/ps2xTest/src/ps2_gs_tests.cpp
+@@ -158,14 +158,23 @@ namespace
+         runtime->requestStop();
+     }
+ 
+-    void writeGsImageTest(uint8_t *rdram, uint32_t addr, const GsImageMem &image)
++    // Builds the SDK sceGsLoadImage/sceGsStoreImage packet through the stub, with the canonical
++    // argument order (p, bp, bw, psm, x, y, w, h).
++    void setDefGsImageTest(uint8_t *rdram, PS2Runtime &runtime, uint32_t addr, const GsImageMem &image, bool store)
+     {
+-        std::memcpy(rdram + addr, &image, sizeof(image));
+-    }
+-
+-    void writeGsImageTest(std::vector<uint8_t> &rdram, uint32_t addr, const GsImageMem &image)
+-    {
+-        writeGsImageTest(rdram.data(), addr, image);
++        R5900Context ctx{};
++        setRegU32(ctx, 4, addr);
++        setRegU32(ctx, 5, image.vram_addr);
++        setRegU32(ctx, 6, image.vram_width);
++        setRegU32(ctx, 7, image.psm);
++        setRegU32(ctx, 8, image.x);
++        setRegU32(ctx, 9, image.y);
++        setRegU32(ctx, 10, image.width);
++        setRegU32(ctx, 11, image.height);
++        if (store)
++            ps2_stubs::sceGsSetDefStoreImage(rdram, &ctx, &runtime);
++        else
++            ps2_stubs::sceGsSetDefLoadImage(rdram, &ctx, &runtime);
+     }
+ 
+     void writePSMT4Texel(std::vector<uint8_t> &vram, uint32_t tbp, uint32_t tbw, uint32_t x, uint32_t y, uint8_t index)
+@@ -3896,6 +3905,7 @@ void register_ps2_gs_tests()
+             t.IsTrue(runtime.memory().initialize(), "runtime memory initialize should succeed");
+             uint8_t *const rdram = runtime.memory().getRDRAM();
+             constexpr uint32_t kImageAddr = 0x4000u;
++            constexpr uint32_t kStoreImageAddr = 0x4800u;
+             constexpr uint32_t kSrcAddr = 0x5000u;
+             constexpr uint32_t kDstAddr = 0x6000u;
+ 
+@@ -3907,7 +3917,8 @@ void register_ps2_gs_tests()
+                 0xD0u, 0xE0u, 0xF0u, 0xFFu,
+             };
+ 
+-            writeGsImageTest(rdram, kImageAddr, image);
++            setDefGsImageTest(rdram, runtime, kImageAddr, image, false);
++            setDefGsImageTest(rdram, runtime, kStoreImageAddr, image, true);
+             std::memcpy(rdram + kSrcAddr, pixels, sizeof(pixels));
+ 
+             R5900Context loadCtx{};
+@@ -3936,7 +3947,7 @@ void register_ps2_gs_tests()
+                                     "sceGsExecLoadImage should free its temporary GIF packet");
+ 
+             R5900Context storeCtx{};
+-            setRegU32(storeCtx, 4, kImageAddr);
++            setRegU32(storeCtx, 4, kStoreImageAddr);
+             setRegU32(storeCtx, 5, kDstAddr);
+             ps2_stubs::sceGsExecStoreImage(rdram, &storeCtx, &runtime);
+             t.Equals(static_cast<int32_t>(getRegU32Test(storeCtx, 2)), 0,
+@@ -3980,6 +3991,62 @@ void register_ps2_gs_tests()
+             }
+         });
+ 
++        tc.Run("sceGsSetDefLoadImage and sceGsSetDefStoreImage write SDK packet layouts", [](TestCase &t)
++        {
++            PS2Runtime runtime;
++            t.IsTrue(runtime.memory().initialize(), "runtime memory initialize should succeed");
++            uint8_t *const rdram = runtime.memory().getRDRAM();
++            constexpr uint32_t kLoadAddr = 0x4000u;
++            constexpr uint32_t kStoreAddr = 0x4800u;
++
++            // bp 0x1A40 (64-word blocks), bw 4, PSMCT16, x 16, y 32, 64x8
++            const GsImageMem image{16u, 32u, 64u, 8u, 0x1A40u, 4u, 2u};
++            setDefGsImageTest(rdram, runtime, kLoadAddr, image, false);
++            setDefGsImageTest(rdram, runtime, kStoreAddr, image, true);
++
++            uint64_t lq[12] = {};
++            std::memcpy(lq, rdram + kLoadAddr, sizeof(lq));
++            t.Equals(lq[0] & 0x7FFFull, 4ull, "load packet A+D GIFtag should have NLOOP 4");
++            t.Equals((lq[0] >> 15) & 1ull, 0ull, "load packet A+D GIFtag must leave EOP clear (IMAGE tag follows)");
++            t.Equals(lq[1], 0xEull, "load packet A+D GIFtag register list should be A+D");
++            t.Equals(lq[3], 0x50ull, "load packet qword 1 should target BITBLTBUF");
++            t.Equals((lq[2] >> 32) & 0x3FFFull, 0x1A40ull, "load BITBLTBUF.DBP should be the dbp argument, unscaled");
++            t.Equals((lq[2] >> 48) & 0x3Full, 4ull, "load BITBLTBUF.DBW should be the dbw argument");
++            t.Equals((lq[2] >> 56) & 0x3Full, 2ull, "load BITBLTBUF.DPSM should be the psm argument");
++            t.Equals(lq[5], 0x51ull, "load packet qword 2 should target TRXPOS");
++            t.Equals((lq[4] >> 32) & 0x7FFull, 16ull, "load TRXPOS.DSAX should be x");
++            t.Equals((lq[4] >> 48) & 0x7FFull, 32ull, "load TRXPOS.DSAY should be y");
++            t.Equals(lq[7], 0x52ull, "load packet qword 3 should target TRXREG");
++            t.Equals(lq[6], (8ull << 32) | 64ull, "load TRXREG should hold width and height");
++            t.Equals(lq[9], 0x53ull, "load packet qword 4 should target TRXDIR");
++            t.Equals(lq[8], 0ull, "load TRXDIR should be host to local");
++            t.Equals(lq[10] & 0x7FFFull, 64ull, "load IMAGE GIFtag NLOOP should be the image size in qwords");
++            t.Equals((lq[10] >> 15) & 1ull, 1ull, "load IMAGE GIFtag should set EOP");
++            t.Equals((lq[10] >> 58) & 3ull, 2ull, "load IMAGE GIFtag should use IMAGE mode");
++
++            uint64_t sq[14] = {};
++            std::memcpy(sq, rdram + kStoreAddr, sizeof(sq));
++            t.Equals(sq[0], 0x5000000613000000ull, "store packet should start with VIF FLUSHA and DIRECT 6");
++            t.Equals(sq[2] & 0x7FFFull, 5ull, "store packet A+D GIFtag should have NLOOP 5");
++            t.Equals(sq[5], 0x50ull, "store packet should target BITBLTBUF at +0x20");
++            t.Equals(sq[4] & 0x3FFFull, 0x1A40ull, "store BITBLTBUF.SBP should be the sbp argument, unscaled");
++            t.Equals(sq[7], 0x51ull, "store packet should target TRXPOS at +0x30");
++            t.Equals(sq[6], (32ull << 16) | 16ull, "store TRXPOS should hold SSAX/SSAY");
++            t.Equals(sq[9], 0x52ull, "store packet should target TRXREG at +0x40");
++            t.Equals(sq[11], 0x61ull, "store packet should emit FINISH");
++            t.Equals(sq[13], 0x53ull, "store packet should end with TRXDIR");
++            t.Equals(sq[12], 1ull, "store TRXDIR should be local to host");
++
++            // Games may patch fields in place before calling sceGsExec*Image; the stubs must read them back.
++            GsImageMem readBack{};
++            t.IsTrue(readGsImage(rdram, kStoreAddr, readBack, true), "readGsImage should decode the store packet");
++            t.Equals(static_cast<uint32_t>(readBack.vram_addr), 0x1A40u, "store packet should decode SBP");
++            t.Equals(static_cast<uint32_t>(readBack.x), 16u, "store packet should decode SSAX");
++            t.Equals(static_cast<uint32_t>(readBack.y), 32u, "store packet should decode SSAY");
++            t.Equals(static_cast<uint32_t>(readBack.width), 64u, "store packet should decode width");
++            t.Equals(static_cast<uint32_t>(readBack.height), 8u, "store packet should decode height");
++        });
++
+         tc.Run("sceGifPkRefLoadImage seeds A+D GIFtag nloop once (no double-count)", [](TestCase &t)
+         {
+             std::vector<uint8_t> rdram(PS2_RAM_SIZE, 0u);

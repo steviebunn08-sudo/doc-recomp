@@ -1,0 +1,49 @@
+Word watch (beside the call trace, patch 0006): PS2TK_WATCH_WORD=<hex address> compares one guest
+word on every branch and logs its first 40 changes with the branches around them, naming the
+writer without a full rebuild. Found DoC stop 20 (the load-image stub's struct).
+
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1402,6 +1402,33 @@ namespace
+             << " a2=0x" << getRegU32(ctx, 6) << " a3=0x" << getRegU32(ctx, 7) << '\n';
+         std::cerr << out.str();
+     }
++    // Word watch for boot debugging. PS2TK_WATCH_WORD=<hex address> checks one guest word on
++    // every branch and logs the first 40 changes with the branches around them, which names
++    // the function that wrote it without a full rebuild. Unset: one compare per branch.
++    void watchGuestWord(uint8_t *rdram, R5900Context *ctx, uint32_t targetPc, uint32_t sourcePc)
++    {
++        static const uint32_t watchAddr = []
++        {
++            const char *text = std::getenv("PS2TK_WATCH_WORD");
++            return text ? static_cast<uint32_t>(std::stoul(text, nullptr, 16)) & (PS2_RAM_SIZE - 4u) : 0u;
++        }();
++        static uint32_t lastValue = 0u, lastTarget = 0u, lastSource = 0u, changes = 0u;
++        if (watchAddr == 0u || changes >= 40u)
++            return;
++        uint32_t value = 0u;
++        std::memcpy(&value, rdram + watchAddr, sizeof(value));
++        if (value != lastValue)
++        {
++            ++changes;
++            std::cerr << "[watch] 0x" << std::hex << watchAddr << " 0x" << lastValue << " -> 0x" << value
++                      << " between branch to 0x" << lastTarget << " (from 0x" << lastSource
++                      << ") and branch to 0x" << targetPc << " (from 0x" << sourcePc
++                      << ") ra 0x" << getRegU32(ctx, 31) << std::dec << std::endl;
++            lastValue = value;
++        }
++        lastTarget = targetPc;
++        lastSource = sourcePc;
++    }
+ }
+ 
+ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1415,6 +1442,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+     ctx->pc = targetPc;
+     const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
+     traceGuestBranch(ctx, targetPc, sourcePc, fallthroughPc, isCall);
++    watchGuestWord(rdram, ctx, targetPc, sourcePc);
+ 
+     // Every inter-function transfer is also a deterministic EE safe point.
+     // Backward edges inside generated functions use eeCheckpointDue(), while
