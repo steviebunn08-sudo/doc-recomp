@@ -72,6 +72,15 @@ Each stage is "done" when it has a checkable result, not just code.
      DoC's native rate first; if it's 30, 60 means patching its frame timing
      (physics, animation and cutscenes are often tied to it). 120 is a stretch goal and likely
      needs frame interpolation or decoupling game logic from rendering.
+   - **Anti-aliasing and modern lighting.** AA: post-process FXAA/SMAA as soon
+     as we own the final frame; MSAA or supersampling (high internal
+     resolution, scaled down) with the native renderer. Lighting, cheapest
+     first: post effects (bloom, colour grading/tone mapping, sharpening);
+     depth-based effects (SSAO, depth of field, better fog) once the renderer
+     gives us depth; real dynamic lights/shadows/GI only for specific cases,
+     since PS2 lighting is mostly baked into vertex colours and there's no
+     light model to upgrade. Every effect toggleable, with an "original look"
+     preset.
    - **Input auto-detect + matching prompts.** Detect the last-used device and
      swap button glyphs (keyboard / Xbox / PlayStation). Check first whether the
      game already shows keyboard prompts when its USB keyboard is in use.
@@ -80,6 +89,14 @@ Each stage is "done" when it has a checkable result, not just code.
 
 - **Licence: GPL-3.0** (2026-10-30). We build on PS2Recomp's existing runtime instead of writing our own, so the project takes its GPL-3 licence. Code adapted from PCSX2 (also GPL-3) is therefore fine to use.
 - **Build:** the repo's `CMakeLists.txt` links PS2Recomp's IOP + runtime libraries with `generated/`, so the PS2Recomp submodule stays unmodified. DoC-specific runtime changes go in `runtime/`.
+
+- **Recomp first, rebuild selectively** (2026-10-31). Considered the
+  ProjectCane-style approach (decompile/reverse-engineer and rewrite as C++).
+  Staying with static recompilation: playable far sooner, faithful by
+  construction, and no game code in the repo. Once it runs, replace individual
+  recompiled functions with hand-written C++ via PS2Recomp's game-override
+  hooks where features need it (renderer, frame timing, camera, input), using
+  the recompiled original as the reference to test each replacement against.
 
 ## Open decisions
 

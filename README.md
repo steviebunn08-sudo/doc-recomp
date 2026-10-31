@@ -70,6 +70,10 @@ which CMake applies to the submodule at configure time:
 - `0007-setupthread-boot-args.patch`: `SetupThread` fills crt0's `_args` with
   `argc=1, argv[0]="cdrom0:\SLUS_214.19;1"`, as the PS2 kernel does. Without it
   the game treats the run as a devkit boot and loads from the host device.
+- `0008-iop-module-loader-support.patch`: what the game's own IOP module loader
+  (PlayOnline memory manager) needs: modload `StartModule`, `LoadModuleBuffer`,
+  `AllocLoadMemory`, `FreeLoadMemory`, and a real `sceSifGetOtherData`. Still
+  carries debug logging of IOP module/file calls.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

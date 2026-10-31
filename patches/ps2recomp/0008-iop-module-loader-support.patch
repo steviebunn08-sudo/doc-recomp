@@ -1,0 +1,269 @@
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -19,6 +19,7 @@
+ 
+ #include <algorithm>
+ #include <cctype>
++#include <iomanip>
+ #include <map>
+ #include <optional>
+ #include <span>
+@@ -308,14 +309,84 @@ namespace ps2x::iop::detail
+                     break;
+                 }
+             }
++            if (iequals(call.library, "modload") || iequals(call.library, "ioman") || iequals(call.library, "sysmem"))
++            {
++                static uint32_t traced = 0u;
++                if (traced++ < 64u)
++                {
++                    std::ostringstream out;
++                    out << "[IOP] " << call.library << ':' << std::dec << call.ordinal;
++                    if (iequals(call.library, "ioman") && call.ordinal == 4u)
++                    {
++                        std::string path;
++                        for (uint32_t i = 0; i < 128u; ++i)
++                        {
++                            const uint8_t c = read8(a0 + i);
++                            if (!c)
++                                break;
++                            path.push_back(static_cast<char>(c));
++                        }
++                        out << " \"" << path << "\"";
++                    }
++                    out << " a0=0x" << std::hex << a0
++                        << " a1=0x" << cpu.gpr[5] << " a2=0x" << cpu.gpr[6] << " a3=0x" << cpu.gpr[7]
++                        << " ra=0x" << cpu.gpr[31];
++                    log(LogLevel::Info, out.str());
++                }
++            }
+             if (iequals(call.library, "modload") && call.ordinal == 13u)
+             {
+                 checkKelfPathCallback = {a0, cpu.gpr[28]};
+                 setV0(0);
+                 return ImportDisposition::Handled;
+             }
++            if (iequals(call.library, "modload") && call.ordinal == 28u)
++            {
++                // AllocLoadMemory(int type, u32 size, void *addr): memory a module loader
++                // (e.g. a game's own IRX loader) loads further modules into.
++                // type 0 = low, 1 = high, 2 = at addr.
++                const uint32_t type = a0;
++                const uint32_t size = cpu.gpr[5];
++                const uint32_t addr = cpu.gpr[6];
++                const uint32_t area = type == 2u ? allocate(size, 16u, addr) : allocate(size, 16u);
++                std::ostringstream out;
++                out << "[IOP] modload AllocLoadMemory type=" << type << " size=0x" << std::hex << size
++                    << " -> 0x" << area;
++                log(area ? LogLevel::Info : LogLevel::Warning, out.str());
++                setV0(area);
++                return ImportDisposition::Handled;
++            }
++            if (iequals(call.library, "modload") && call.ordinal == 10u)
++            {
++                // LoadModuleBuffer(void *buffer)
++                setV0(static_cast<uint32_t>(loadModuleFromIopNoStart(a0)));
++                return ImportDisposition::Handled;
++            }
++            if (iequals(call.library, "modload") && call.ordinal == 8u)
++            {
++                // StartModule(int modid, const char *name, int arglen, const char *args, int *result);
++                // the fifth argument is on the caller's stack.
++                const uint32_t resultAddr = read32(cpu.gpr[29] + 16u);
++                setV0(static_cast<uint32_t>(startLoadedModule(static_cast<int32_t>(a0), cpu.gpr[5], cpu.gpr[6], cpu.gpr[7], resultAddr)));
++                return ImportDisposition::Handled;
++            }
++            if (iequals(call.library, "modload") && call.ordinal == 29u)
++            {
++                // FreeLoadMemory(void *area)
++                setV0(freeAllocation(a0) ? 0u : static_cast<uint32_t>(-1));
++                return ImportDisposition::Handled;
++            }
+             if (iequals(call.library, "ioman") && ioman.dispatchImport(call.ordinal, cpu, *this))
++            {
++                static uint32_t tracedResults = 0u;
++                if (tracedResults++ < 64u)
++                {
++                    std::ostringstream out;
++                    out << "[IOP]   ioman:" << std::dec << call.ordinal << " -> " << static_cast<int32_t>(cpu.gpr[2]);
++                    log(LogLevel::Info, out.str());
++                }
+                 return ImportDisposition::Handled;
++            }
+             if (iequals(call.library, "sifman"))
+             {
+                 return rpc.dispatchSifManImport(call.ordinal, cpu)
+@@ -641,6 +712,114 @@ namespace ps2x::iop::detail
+             return result;
+         }
+ 
++        // modload LoadModuleBuffer (export 10): relocate an IRX that is already in IOP RAM,
++        // without starting it. Used by games' own IRX loaders. Returns the module id.
++        int32_t loadModuleFromIopNoStart(uint32_t address)
++        {
++            constexpr int32_t kIllegalObject = -201;
++            address &= 0x1FFFFFFFu; // callers may pass a KSEG0/KSEG1 pointer
++            std::vector<uint8_t> image;
++            const bool read = IopModuleLoader::readElfFromIop(memory, address, image);
++            IopImageLoadResult loaded{};
++            if (read)
++            {
++                loaded = IopModuleLoader::load(image, memory, moduleCursor);
++                moduleCursor = loaded.nextModuleCursor;
++            }
++            if (!read || !loaded)
++            {
++                std::ostringstream out;
++                out << "[IOP] modload LoadModuleBuffer 0x" << std::hex << address
++                    << (read ? ": IRX rejected by the loader" : ": no IRX ELF there") << ", bytes at -12:";
++                for (uint32_t i = 0; i < 32u; ++i)
++                    out << ' ' << std::setw(2) << std::setfill('0') << static_cast<uint32_t>(read8(address - 12u + i));
++                log(LogLevel::Warning, out.str());
++                return kIllegalObject;
++            }
++            Module module;
++            module.id = nextModuleId++;
++            std::ostringstream tag;
++            tag << "iopmem@0x" << std::hex << address;
++            module.path = module.name = tag.str();
++            module.base = loaded.base;
++            module.size = loaded.size;
++            module.entry = loaded.entry;
++            module.gp = loaded.gp;
++            const int32_t id = module.id;
++            modules[id] = std::move(module);
++            std::ostringstream out;
++            out << "[IOP] modload LoadModuleBuffer 0x" << std::hex << address << " -> id=" << std::dec << id
++                << " base=0x" << std::hex << loaded.base;
++            log(LogLevel::Info, out.str());
++            return id;
++        }
++
++        // modload StartModule (export 8): start(argc, argv) with argv[0] = name followed by the
++        // NUL-separated strings in args, as the real modload builds it.
++        int32_t startLoadedModule(int32_t id, uint32_t nameAddr, uint32_t argLength, uint32_t argsAddr, uint32_t resultAddr)
++        {
++            constexpr int32_t kUnknownModule = -202;
++            constexpr int32_t kNoMemory = -400;
++            auto it = modules.find(id);
++            if (it == modules.end())
++                return kUnknownModule;
++            Module &module = it->second;
++
++            std::vector<std::string> argv;
++            std::string name;
++            for (uint32_t i = 0; nameAddr && i < 256u; ++i)
++            {
++                const uint8_t c = read8(nameAddr + i);
++                if (!c)
++                    break;
++                name.push_back(static_cast<char>(c));
++            }
++            argv.push_back(name.empty() ? module.name : name);
++            std::string current;
++            for (uint32_t i = 0; argsAddr && i < argLength; ++i)
++            {
++                const uint8_t c = read8(argsAddr + i);
++                if (c)
++                {
++                    current.push_back(static_cast<char>(c));
++                }
++                else if (!current.empty())
++                {
++                    argv.push_back(current);
++                    current.clear();
++                }
++            }
++            if (!current.empty())
++                argv.push_back(current);
++
++            uint32_t stringsSize = 0u;
++            for (const std::string &arg : argv)
++                stringsSize += static_cast<uint32_t>(arg.size()) + 1u;
++            const uint32_t pointersSize = static_cast<uint32_t>(argv.size() + 1u) * 4u;
++            const uint32_t block = allocate(pointersSize + stringsSize, 16u);
++            if (!block)
++                return kNoMemory;
++            uint32_t text = block + pointersSize;
++            for (size_t i = 0; i < argv.size(); ++i)
++            {
++                write32(block + static_cast<uint32_t>(i) * 4u, text);
++                writeRam(text, argv[i].c_str(), argv[i].size() + 1u);
++                text += static_cast<uint32_t>(argv[i].size()) + 1u;
++            }
++            write32(block + static_cast<uint32_t>(argv.size()) * 4u, 0u);
++
++            const uint32_t startResult = callFunction(module.entry, static_cast<uint32_t>(argv.size()), block, 0u, 0u, module.gp);
++            freeAllocation(block);
++            module.resident = (startResult & 3u) == 0u || (startResult & 3u) == 2u;
++            if (resultAddr)
++                write32(resultAddr, startResult);
++
++            std::ostringstream out;
++            out << "[IOP] modload StartModule id=" << id << " \"" << argv[0] << "\" start=" << startResult;
++            log(LogLevel::Info, out.str());
++            return id;
++        }
++
+         ModuleLoadResult loadModule(std::string_view path, const void *arguments, uint32_t argumentSize)
+         {
+             std::vector<uint8_t> image;
+diff --git a/ps2xIOP/src/emulator/services/iop_rpc.cpp b/ps2xIOP/src/emulator/services/iop_rpc.cpp
+index cf4fdc6..6647dcd 100644
+--- a/ps2xIOP/src/emulator/services/iop_rpc.cpp
++++ b/ps2xIOP/src/emulator/services/iop_rpc.cpp
+@@ -9,6 +9,7 @@
+ #include <array>
+ #include <cstring>
+ #include <limits>
++#include <sstream>
+ #include <vector>
+ 
+ namespace ps2x::iop::detail
+@@ -221,6 +222,12 @@ namespace ps2x::iop::detail
+             server.callbackBuffer = m_memory.read32(stackPointer + 20u);
+             server.queue = m_memory.read32(stackPointer + 24u);
+             m_servers[server.sid] = server;
++            {
++                std::ostringstream out;
++                out << "[IOP] sceSifRegisterRpc sid=0x" << std::hex << server.sid << " fn=0x" << server.function
++                    << " buf=0x" << server.buffer;
++                m_host.log(LogLevel::Info, out.str());
++            }
+             if (server.serverData != 0u)
+             {
+                 m_memory.write32(server.serverData + 0x20u, server.sid);
+@@ -244,9 +251,30 @@ namespace ps2x::iop::detail
+             m_kernel.sleepCurrent(cpu);
+             setV0(0);
+             return true;
+-        case 23:
+-            setV0(0);
++        case 23: // sceSifGetOtherData(rd, void *src /* EE */, void *dest /* IOP */, int size, int mode)
++        {
++            // An RPC server pulls a block out of EE memory (e.g. a module the EE read from disc).
++            const uint32_t src = cpu.gpr[5];
++            const uint32_t dest = cpu.gpr[6] & 0x1FFFFFFFu;
++            const uint32_t size = cpu.gpr[7];
++            bool ok = size == 0u;
++            if (size > 0u && size <= 0x200000u)
++            {
++                std::vector<uint8_t> scratch(size);
++                ok = m_host.readGuest(src, scratch.data(), scratch.size()) &&
++                     m_memory.writeRam(dest, scratch.data(), scratch.size());
++            }
++            static uint32_t logged = 0u;
++            if (logged++ < 16u)
++            {
++                std::ostringstream out;
++                out << "[IOP] sceSifGetOtherData ee=0x" << std::hex << src << " -> iop=0x" << dest
++                    << " size=0x" << size << (ok ? "" : " FAILED");
++                m_host.log(LogLevel::Info, out.str());
++            }
++            setV0(ok ? 0u : static_cast<uint32_t>(-1));
+             return true;
++        }
+         case 24: // RemoveRpc
+         {
+             const uint32_t serverData = cpu.gpr[4];
