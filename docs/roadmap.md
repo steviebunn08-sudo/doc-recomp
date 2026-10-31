@@ -12,8 +12,69 @@ Each stage is "done" when it has a checkable result, not just code.
 5. **Graphics.** GIF/DMA path into a GS backend (Vulkan or D3D12), then native rendering of the 3D where practical.
    *Done when:* the title screen draws.
 6. **Audio, FMV, input.** SPU2, IPU (MPEG-2 movies), controller mapping.
+   Expect A/V desync: the custom `iopsound.irx` needs high-level emulation of
+   its RPC commands, and the EE (paced by the scheduler against host time) and
+   audio output run on separate clocks. Plan: audio output as master clock with
+   small corrections (resample / drop-repeat samples), FMV synced on IPU
+   timestamps, and re-check sync after any frame-rate patch.
 7. **Verification.** Trace-compare against PCSX2 for divergence hunting.
 8. **Enhancements.** Resolution, frame rate, widescreen, controls. Last.
+   Wishlist (2026-10-30), roughly cheapest first:
+   - **Portable launcher** (can come early: small, and makes testing easier).
+     No argument → use an `.iso` next to the exe (or in `game\`); none or
+     several → Windows file picker. Remember the choice in a settings file next
+     to the exe (portable; later also holds graphics/input options). Verify the
+     disc is SLUS-21419 NTSC-U 1.00 (SYSTEM.CNF + boot ELF checksum) and say
+     clearly when it isn't. Point at the ISO, don't copy it.
+   - **Movable install.** The finished game will live in the user's `RECOMPS`
+     folder, possibly on another drive later. Every runtime path (ISO lookup,
+     settings, `cache`, `mc0` saves) must be relative to the exe; nothing
+     pointing into `C:\dev`. Add a `package` script that copies just the exe,
+     its DLLs and an empty layout into a clean folder (never the ISO or other
+     game files).
+   - **"Add to Steam" button** in the launcher. Writes a non-Steam shortcut
+     (Steam's `shortcuts.vdf`) pointing at the launcher's current location, and
+     puts artwork in Steam's `grid` folder under the shortcut's id (cover, wide,
+     hero, logo, icon). Steam must be closed while editing; detect and ask.
+     Re-running after the folder moves updates the entry instead of adding a
+     duplicate. Artwork is never shipped (box art and logos are Square Enix's
+     copyright even though they're all over the web): fetch from SteamGridDB
+     with the user's own API key, let the user pick image files, or fall back to
+     icons/title art read from the user's ISO at runtime.
+   - **Icon: the Cerberus charm** from Vincent's gun. The icon embedded in the
+     exe ships in the repo, so it must be original art: our own three-headed-dog
+     charm (SVG → multi-size `.ico`), not traced from the game. At runtime the
+     launcher can use the real charm texture read from the user's ISO for the
+     window/taskbar icon and the Steam shortcut icon.
+   - **Fullscreen** toggle (raylib window; trivial once playable).
+   - **Widescreen / aspect ratio.** Port the community PCSX2 widescreen patch
+     (EE memory edits to FOV/aspect) as a startup patch or `[patches]` config;
+     check its licence and credit it. HUD un-stretching is the harder follow-up.
+   - **Keyboard + mouse.** The PS2 game already supports a USB keyboard and
+     mouse, so emulate those IOP USB devices from the PC's real input instead of
+     remapping onto the pad: native mouse aim comes for free.
+   - **Settings GUI** with the usual PC options (Dear ImGui is already in the
+     build for the debug panel). Internal resolution / filtering depend on the
+     GS backend from stage 5. Two front ends, one settings file next to the exe:
+     the launcher (everything set before the game starts) and an in-game
+     overlay on a hotkey (default an F key, rebindable; plus a controller combo
+     or guide button). The overlay key is consumed by us, never forwarded to the
+     game's emulated USB keyboard. Pause the game while it's open; apply live
+     where possible and mark restart-only options. Don't integrate into the
+     game's own menus. Style points: theme the overlay and launcher to match
+     the game's menus (colours/layout from screenshots; the game's font and UI
+     art loaded at runtime from the user's ISO, never shipped).
+   - **Resolution and higher frame rates.** Depends on the native renderer
+     (stage 5). Higher internal resolution is the main quality option; a PS2
+     game renders fast enough at 4K that upscalers aren't needed. DLSS /
+     FSR 2+ are dropped unless that turns out wrong (2026-10-30, user's call);
+     an FSR 1-style sharpening pass stays an optional extra. Frame rate: target 60. Measure
+     DoC's native rate first; if it's 30, 60 means patching its frame timing
+     (physics, animation and cutscenes are often tied to it). 120 is a stretch goal and likely
+     needs frame interpolation or decoupling game logic from rendering.
+   - **Input auto-detect + matching prompts.** Detect the last-used device and
+     swap button glyphs (keyboard / Xbox / PlayStation). Check first whether the
+     game already shows keyboard prompts when its USB keyboard is in use.
 
 ## Decisions
 

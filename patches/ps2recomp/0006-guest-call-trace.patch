@@ -1,0 +1,65 @@
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 45cb9d2..c8f4d6a 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1342,6 +1342,52 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
+     }
+ }
+ 
++namespace
++{
++    // Call trace for boot debugging. PS2TK_TRACE_CALLS="0x24f018,0x445cf0,..." logs every
++    // call/jump to those guest addresses (caller, return address, a0-a3) to stderr, up to
++    // PS2TK_TRACE_LIMIT times per address (default 200). Unset: one empty() check per branch.
++    struct GuestCallTrace
++    {
++        std::unordered_map<uint32_t, std::atomic<uint32_t>> counts;
++        uint32_t limit = 200u;
++
++        GuestCallTrace()
++        {
++            if (const char *list = std::getenv("PS2TK_TRACE_CALLS"))
++            {
++                std::stringstream in(list);
++                std::string item;
++                while (std::getline(in, item, ','))
++                {
++                    if (!item.empty())
++                        counts[static_cast<uint32_t>(std::stoul(item, nullptr, 16))] = 0u;
++                }
++            }
++            if (const char *limitText = std::getenv("PS2TK_TRACE_LIMIT"))
++                limit = static_cast<uint32_t>(std::stoul(limitText));
++            if (!counts.empty())
++                std::cerr << "[trace] watching " << counts.size() << " guest addresses, limit " << limit << std::endl;
++        }
++    };
++
++    void traceGuestBranch(R5900Context *ctx, uint32_t targetPc, uint32_t sourcePc, uint32_t fallthroughPc, bool isCall)
++    {
++        static GuestCallTrace trace;
++        if (trace.counts.empty())
++            return;
++        auto it = trace.counts.find(targetPc);
++        if (it == trace.counts.end() || it->second.fetch_add(1u) >= trace.limit)
++            return;
++        std::ostringstream out;
++        out << "[trace] " << (isCall ? "call" : "jump") << " 0x" << std::hex << targetPc
++            << " from 0x" << sourcePc << " ret 0x" << (isCall ? fallthroughPc : getRegU32(ctx, 31))
++            << " a0=0x" << getRegU32(ctx, 4) << " a1=0x" << getRegU32(ctx, 5)
++            << " a2=0x" << getRegU32(ctx, 6) << " a3=0x" << getRegU32(ctx, 7) << '\n';
++        std::cerr << out.str();
++    }
++}
++
+ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+                                      R5900Context *ctx,
+                                      uint32_t targetPc,
+@@ -1352,6 +1398,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+ {
+     ctx->pc = targetPc;
+     const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
++    traceGuestBranch(ctx, targetPc, sourcePc, fallthroughPc, isCall);
+ 
+     // Every inter-function transfer is also a deterministic EE safe point.
+     // Backward edges inside generated functions use eeCheckpointDue(), while

@@ -64,6 +64,12 @@ which CMake applies to the submodule at configure time:
   calls PS2Recomp doesn't implement (`sceDevctl`, `_sceCallCode`, `sceMount`,
   `sceGetstat`, ...). They answer `-ENODEV`, as a console without that device
   (the game probes `hdd0:` and `pfs*:`) would, and log each call.
+- `0006-guest-call-trace.patch`: set `PS2TK_TRACE_CALLS=24fc40,444f40,...` to log
+  every call/jump to those guest addresses (caller, return, `a0`–`a3`);
+  `PS2TK_TRACE_LIMIT` caps lines per address (default 200).
+- `0007-setupthread-boot-args.patch`: `SetupThread` fills crt0's `_args` with
+  `argc=1, argv[0]="cdrom0:\SLUS_214.19;1"`, as the PS2 kernel does. Without it
+  the game treats the run as a devkit boot and loads from the host device.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

@@ -119,6 +119,9 @@ stubs = [
   "sceCdInitEeCB@0x00444B98",
   "sceCdSearchFile@0x00444F40",
   "sceCdNcmdDiskReady@0x004453B0",
+  # Not recognised by the analyzer: binds CD_SERVER_DISKREADY (0x8000059A), which the
+  # runtime doesn't provide, and spins forever waiting for it (boot stop 11).
+  "sceCdDiskReady@0x004459A8",
   "sceCdSync@0x00445448",
   "sceCdSyncS@0x004454E8",
   "sceCdInit@0x004456C8",

@@ -1,0 +1,46 @@
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+index 9614016..52c5119 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+@@ -531,6 +531,41 @@ namespace ps2_syscalls
+         }
+ 
+         scheduler.setupCurrentThread(initialStack, stackSize, getRegU32(ctx, 28));
++
++        // Boot arguments. crt0 passes its _args buffer in $a3
++        // (int argc; char *argv[16]; char payload[256]) and calls main(argc, argv) from it.
++        // The real kernel fills it with the BOOT2 path from SYSTEM.CNF, and games use argv[0]
++        // to tell a disc boot ("cdrom0:...") from a devkit run (DoC routes all file loads to
++        // the host device when argc is 0).
++        const uint32_t argsAddr = getRegU32(ctx, 7);
++        uint8_t *args = argsAddr ? getMemPtr(rdram, argsAddr) : nullptr;
++        if (args && getMemPtr(rdram, argsAddr + 0x143u))
++        {
++            int32_t argc = 0;
++            std::memcpy(&argc, args, sizeof(argc));
++            const std::filesystem::path elfPath = PS2Runtime::getIoPaths().elfPath;
++            if (argc == 0 && !elfPath.empty())
++            {
++                std::string name = elfPath.filename().string();
++                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c)
++                               { return static_cast<char>(std::toupper(c)); });
++                const std::string argv0 = "cdrom0:\\" + name + ";1";
++                constexpr uint32_t kPayloadOffset = 4u + 16u * 4u;
++                if (argv0.size() < 256u)
++                {
++                    const int32_t one = 1;
++                    const uint32_t argv0Addr = argsAddr + kPayloadOffset;
++                    const uint32_t none = 0u;
++                    std::memcpy(args, &one, sizeof(one));
++                    std::memcpy(args + 4u, &argv0Addr, sizeof(argv0Addr));
++                    std::memcpy(args + 8u, &none, sizeof(none));
++                    std::memcpy(args + kPayloadOffset, argv0.c_str(), argv0.size() + 1u);
++                    std::cerr << "[SetupThread] boot args at 0x" << std::hex << argsAddr << std::dec
++                              << ": argc=1 argv[0]=\"" << argv0 << "\"" << std::endl;
++                }
++            }
++        }
++
+         setReturnU32(ctx, sp);
+     }
+ 
