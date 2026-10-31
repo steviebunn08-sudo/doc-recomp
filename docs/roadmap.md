@@ -127,8 +127,8 @@ Each stage is "done" when it has a checkable result, not just code.
   registers against PCSX2.
 - **No audio yet** (2026-10-31): the sound driver runs, but nothing reaches
   the PC's output; stage 6.
-- **Garbled logo lettering** on the title screen: a texture format or CLUT
-  issue.
+- ~~Garbled logo lettering~~: the finished logo (run 87, 120 s) is clean;
+  the earlier garbled look was probably the logo mid-animation.
 
 ## Decisions
 

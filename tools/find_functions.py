@@ -333,6 +333,14 @@ def main():
             i = bisect_right(bstarts, a) - 1
             return bstarts[i] if i >= 0 and a < bounds[i][1] else None
 
+        ends = dict(bounds)
+
+        def has_computed_jump(f):
+            # A switch dispatches through `jr <reg>` (not $ra). Tiny methods merged
+            # into one range have none, so their table is not a jump table (DoC: a
+            # method table at 0x46c750 whose entries all fell into one range).
+            return any(is_jr(word(a)) and (word(a) >> 21) & 31 != 31 for a in range(f, ends[f], 4))
+
         added = 0
         for s, e in bounds:
             for a in range(s, e, 4):
@@ -354,7 +362,8 @@ def main():
                     continue
                 f = owner(p)
                 neighbours = [words[j] for j in (i - 1, i + 1) if 0 <= j < len(words)]
-                if f is not None and any(n != p and owner(n) == f for n in neighbours):
+                if (f is not None and any(n != p and owner(n) == f for n in neighbours)
+                        and has_computed_jump(f)):
                     continue  # jump-table case label
                 starts.add(p)
                 added += 1

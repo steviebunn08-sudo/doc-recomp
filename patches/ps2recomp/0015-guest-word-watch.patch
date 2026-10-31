@@ -1,14 +1,21 @@
 Word watch (beside the call trace, patch 0006): PS2TK_WATCH_WORD=<hex address> compares one guest
 word on every branch and logs its first 40 changes with the branches around them, naming the
-writer without a full rebuild. Found DoC stop 20 (the load-image stub's struct).
+writer without a full rebuild. Also adds sp= to call-trace lines, to spot stack drift.
+Found DoC stop 20 (the load-image stub's struct) and stop 21's stack drift.
 
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -1402,6 +1402,33 @@ namespace
-             << " a2=0x" << getRegU32(ctx, 6) << " a3=0x" << getRegU32(ctx, 7) << '\n';
+@@ -1399,9 +1399,38 @@ namespace
+         out << "[trace] t=" << std::dec << ms << " " << (isCall ? "call" : "jump") << " 0x" << std::hex << targetPc
+             << " from 0x" << sourcePc << " ret 0x" << (isCall ? fallthroughPc : getRegU32(ctx, 31))
+             << " a0=0x" << getRegU32(ctx, 4) << " a1=0x" << getRegU32(ctx, 5)
+-            << " a2=0x" << getRegU32(ctx, 6) << " a3=0x" << getRegU32(ctx, 7) << '\n';
++            << " a2=0x" << getRegU32(ctx, 6) << " a3=0x" << getRegU32(ctx, 7)
++            << " sp=0x" << getRegU32(ctx, 29) << '\n';
          std::cerr << out.str();
      }
++
 +    // Word watch for boot debugging. PS2TK_WATCH_WORD=<hex address> checks one guest word on
 +    // every branch and logs the first 40 changes with the branches around them, which names
 +    // the function that wrote it without a full rebuild. Unset: one compare per branch.
@@ -39,7 +46,7 @@ diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runti
  }
  
  bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
-@@ -1415,6 +1442,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1415,6 +1444,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
      ctx->pc = targetPc;
      const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
      traceGuestBranch(ctx, targetPc, sourcePc, fallthroughPc, isCall);

@@ -35,14 +35,15 @@ compiled together with a runtime that stands in for the rest of the console
 | Area | State |
 |---|---|
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
-| Graphics | **The title screen draws**: the Cerberus emblem fades in, then the logo. Lettering is garbled and a ghost image shows on the right |
+| Graphics | **The full title sequence plays**: the Cerberus emblem fades in, a light flare, then the DIRGE of CERBERUS / FINAL FANTASY VII logo. A ghost image shows on the right |
 | Speed | The title screen runs at playable speed on a modern CPU (software renderer, multithreaded) |
 | Audio | None yet (the sound driver runs; nothing reaches the speakers) |
 | Input, movies, saves | Not started |
-| Current blocker | A crash about 45 s in, while the title screen runs (boot stop 21: a stack-pointer drift under investigation) |
+| Current blocker | After the logo (~150 s) the screen goes white at an unimplemented system call (boot stop 22) |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
-playable speed on the first screen (stop 19), title screen (stop 20). Every
+playable speed on the first screen (stop 19), title screen (stop 20), full
+title sequence without crashes (stop 21). Every
 stop and its fix is recorded in
 [ps2-recomp-toolkit's game note](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/games/SLUS-21419.md).
 
@@ -173,7 +174,12 @@ which CMake applies to the submodule at configure time:
   carried unchanged: `sceGsSetDefLoadImage` writes the real SDK packet, which
   DoC sends through its own DMA chain. Boot stop 20: the title screen draws.
 - `0015-guest-word-watch.patch`: `PS2TK_WATCH_WORD=<hex address>` logs every
-  change of one guest word with the branches around it.
+  change of one guest word with the branches around it; call-trace lines show
+  `sp`.
+- `0016-upstream-pr270-unwind-on-yield.patch`: upstream
+  [PR #270](https://github.com/ran-j/PS2Recomp/pull/270) by **drakolordx7**,
+  carried unchanged: the dispatcher no longer mistakes a paused recursive call
+  for a return. Boot stop 21: the whole title sequence plays.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -182,7 +188,7 @@ here the watchdog lives in `runtime/` instead.
 
 Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
 contributors. Patch 0010 is Lautreck's upstream PR #372, patch 0011 is
-0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
+0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
 bugs independently. The full list of projects, people and documentation this
 port draws on, and how each is used, is in
 [ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).
