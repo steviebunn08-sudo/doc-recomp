@@ -72,8 +72,13 @@ which CMake applies to the submodule at configure time:
   the game treats the run as a devkit boot and loads from the host device.
 - `0008-iop-module-loader-support.patch`: what the game's own IOP module loader
   (PlayOnline memory manager) needs: modload `StartModule`, `LoadModuleBuffer`,
-  `AllocLoadMemory`, `FreeLoadMemory`, and a real `sceSifGetOtherData`. Still
-  carries debug logging of IOP module/file calls.
+  `AllocLoadMemory`, `FreeLoadMemory`, `LoadModuleBufferAddress`, and a real
+  `sceSifGetOtherData`. Still carries debug logging of IOP module/file/RPC
+  calls; `PS2TK_TRACE_IOP_IMPORTS=<n>` traces IOP imports and
+  `PS2TK_DUMP_IRX=<dir>` saves loaded modules and transferred blocks.
+- `0009-iop-shared-arena-and-clock.patch`: one IOP arena (`0x10000`–`0x1F0000`)
+  for module images and `AllocSysMemory`, as on hardware (cf. upstream PR #342),
+  and `sceCdReadClock` from the PC's clock.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

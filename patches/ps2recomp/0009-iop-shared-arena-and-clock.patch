@@ -1,0 +1,120 @@
+diff --git a/ps2xIOP/src/emulator/core/iop_memory.h b/ps2xIOP/src/emulator/core/iop_memory.h
+--- a/ps2xIOP/src/emulator/core/iop_memory.h
++++ b/ps2xIOP/src/emulator/core/iop_memory.h
+@@ -22,7 +22,10 @@ namespace ps2x::iop::detail
+         static constexpr uint32_t Spu2End = 0x1FA00000u;
+         static constexpr uint32_t SifBase = 0x1D000000u;
+         static constexpr uint32_t SifEnd = 0x1D001000u;
+-        static constexpr uint32_t HeapBase = 0x00120000u;
++        // One arena for module images and sysmem allocations, as on the real IOP (cf. upstream
++        // PR #342). It used to start at 0x120000, with modules bump-allocated below it, which
++        // left ~1 MiB unusable for AllocSysMemory.
++        static constexpr uint32_t HeapBase = 0x00010000u;
+         static constexpr uint32_t HeapLimit = 0x001F0000u;
+ 
+         struct Allocation
+diff --git a/ps2xIOP/src/emulator/services/iop_module_loader.h b/ps2xIOP/src/emulator/services/iop_module_loader.h
+--- a/ps2xIOP/src/emulator/services/iop_module_loader.h
++++ b/ps2xIOP/src/emulator/services/iop_module_loader.h
+@@ -2,6 +2,7 @@
+ 
+ #include <cstdint>
+ #include <functional>
++#include <optional>
+ #include <span>
+ #include <string_view>
+ #include <vector>
+@@ -46,7 +47,10 @@ namespace ps2x::iop::detail
+         [[nodiscard]] static bool readElfFromGuest(IopHost &host, uint32_t guestAddress, std::vector<uint8_t> &bytes);
+         // The SDK's sceSifLoadModuleBuffer passes an IOP address: the game SIF-DMAs the IRX into IOP RAM first.
+         [[nodiscard]] static bool readElfFromIop(const IopMemory &memory, uint32_t iopAddress, std::vector<uint8_t> &bytes);
+-        [[nodiscard]] static IopImageLoadResult load(std::span<const uint8_t> image, IopMemory &memory, uint32_t moduleCursor);
++        // placeAt: put a relocatable image at this address (memory the caller already owns, as for
++        // modload LoadModuleBufferAddress) instead of allocating it from the arena.
++        [[nodiscard]] static IopImageLoadResult load(std::span<const uint8_t> image, IopMemory &memory, uint32_t moduleCursor,
++                                                     std::optional<uint32_t> placeAt = std::nullopt);
+ 
+     private:
+         [[nodiscard]] static bool readElf(const std::function<bool(uint32_t, void *, size_t)> &read, uint32_t guestAddress, std::vector<uint8_t> &bytes);
+diff --git a/ps2xIOP/src/emulator/services/iop_module_loader.cpp b/ps2xIOP/src/emulator/services/iop_module_loader.cpp
+--- a/ps2xIOP/src/emulator/services/iop_module_loader.cpp
++++ b/ps2xIOP/src/emulator/services/iop_module_loader.cpp
+@@ -381,7 +381,8 @@ namespace ps2x::iop::detail
+         return read(guestAddress, bytes.data(), bytes.size());
+     }
+ 
+-    IopImageLoadResult IopModuleLoader::load(std::span<const uint8_t> image, IopMemory &memory, uint32_t moduleCursor)
++    IopImageLoadResult IopModuleLoader::load(std::span<const uint8_t> image, IopMemory &memory, uint32_t moduleCursor,
++                                             std::optional<uint32_t> placeAt)
+     {
+         IopImageLoadResult result;
+         result.nextModuleCursor = moduleCursor;
+@@ -445,18 +446,21 @@ namespace ps2x::iop::detail
+         int64_t delta = 0;
+         if (relocate)
+         {
+-            base = alignUp(moduleCursor, 0x100u);
+-            if (base + span >= IopMemory::HeapBase)
++            // Relocatable images come from the shared sysmem arena (see IopMemory::HeapBase),
++            // unless the caller supplies the memory.
++            base = placeAt ? (*placeAt & 0x1FFFFFFFu) : memory.allocate(span, 0x100u);
++            if (base == 0u)
+             {
+                 result.error = IopImageLoadError::ArenaExhausted;
+                 return result;
+             }
+             delta = static_cast<int64_t>(base) - minVaddr;
+-            result.nextModuleCursor = base + span;
++            result.nextModuleCursor = moduleCursor;
+         }
+         else
+         {
+             base = minVaddr;
++            (void)memory.allocate(span, 16u, base); // reserve the fixed range when it's free
+         }
+ 
+         if (hasLoad)
+diff --git a/ps2xIOP/src/emulator/imports/iop_cdvd.cpp b/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
+index ad58fb4..a5b336d 100644
+--- a/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
+@@ -10,6 +10,7 @@
+ #include <array>
+ #include <cctype>
+ #include <cstring>
++#include <ctime>
+ #include <filesystem>
+ #include <limits>
+ #include <string>
+@@ -280,6 +281,31 @@ namespace ps2x::iop::detail
+                 cpu.gpr[2] = kCdvdReadyComplete;
+                 return true;
+ 
++            case 24: // sceCdReadClock(sceCdCLOCK *): stat, sec, min, hour, pad, day, month, year (BCD)
++            {
++                const std::time_t now = std::time(nullptr);
++                std::tm local{};
++#if defined(_WIN32)
++                localtime_s(&local, &now);
++#else
++                localtime_r(&now, &local);
++#endif
++                const auto bcd = [](int value)
++                { return static_cast<uint8_t>(((value / 10) << 4) | (value % 10)); };
++                const uint8_t clock[8] = {
++                    0u,
++                    bcd(local.tm_sec),
++                    bcd(local.tm_min),
++                    bcd(local.tm_hour),
++                    0u,
++                    bcd(local.tm_mday),
++                    bcd(local.tm_mon + 1),
++                    bcd(local.tm_year % 100),
++                };
++                cpu.gpr[2] = (a0 != 0u && memory.writeRam(a0 & 0x1FFFFFFFu, clock, sizeof(clock))) ? 1u : 0u;
++                return true;
++            }
++
+             case 28: // sceCdStatus
+                 cpu.gpr[2] = kCdvdStatusPause;
+                 return true;

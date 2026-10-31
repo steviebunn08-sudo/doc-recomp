@@ -1,15 +1,49 @@
 diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
 --- a/ps2xIOP/src/emulator/iop_emulator.cpp
 +++ b/ps2xIOP/src/emulator/iop_emulator.cpp
-@@ -19,6 +19,7 @@
+@@ -19,6 +19,9 @@
  
  #include <algorithm>
  #include <cctype>
++#include <cstdlib>
++#include <fstream>
 +#include <iomanip>
  #include <map>
  #include <optional>
  #include <span>
-@@ -308,14 +309,84 @@ namespace ps2x::iop::detail
+@@ -244,6 +247,31 @@ namespace ps2x::iop::detail
+             {
+                 cpu.gpr[2] = value;
+             };
++            {
++                // Debug: PS2TK_TRACE_IOP_IMPORTS=<n> logs the first n IOP import calls.
++                static const uint32_t traceLimit = []()
++                {
++                    const char *v = std::getenv("PS2TK_TRACE_IOP_IMPORTS");
++                    return v ? static_cast<uint32_t>(std::strtoul(v, nullptr, 10)) : 0u;
++                }();
++                static uint32_t traced = 0u;
++                if (traced < traceLimit)
++                {
++                    ++traced;
++                    std::ostringstream out;
++                    out << "[IOP:import] " << call.library << ':' << std::dec << call.ordinal << " a0=0x" << std::hex << a0
++                        << " a1=0x" << cpu.gpr[5] << " a2=0x" << cpu.gpr[6] << " a3=0x" << cpu.gpr[7]
++                        << " ra=0x" << cpu.gpr[31];
++                    if (iequals(call.library, "sysclib") && call.ordinal == 30u)
++                    {
++                        // memcpy source bytes, with the 4 bytes before it (a size field)
++                        out << " | src-4:";
++                        for (uint32_t i = 0; i < 20u; ++i)
++                            out << ' ' << std::setw(2) << std::setfill('0') << static_cast<uint32_t>(read8(cpu.gpr[5] - 4u + i));
++                    }
++                    log(LogLevel::Info, out.str());
++                }
++            }
+ 
+             if (iequals(call.library, "sysmem") && sysmem.dispatchImport(call.ordinal, cpu))
+                 return ImportDisposition::Handled;
+@@ -308,14 +336,92 @@ namespace ps2x::iop::detail
                      break;
                  }
              }
@@ -66,6 +100,14 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
 +                setV0(static_cast<uint32_t>(loadModuleFromIopNoStart(a0)));
 +                return ImportDisposition::Handled;
 +            }
++            if (iequals(call.library, "modload") && call.ordinal == 9u)
++            {
++                // LoadModuleBufferAddress(void *buffer, void *addr, int offset): load into memory the
++                // caller already allocated, at addr + offset.
++                const uint32_t placeAt = cpu.gpr[5] + cpu.gpr[6];
++                setV0(static_cast<uint32_t>(loadModuleFromIopNoStart(a0, placeAt)));
++                return ImportDisposition::Handled;
++            }
 +            if (iequals(call.library, "modload") && call.ordinal == 8u)
 +            {
 +                // StartModule(int modid, const char *name, int arglen, const char *args, int *result);
@@ -94,13 +136,13 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
              if (iequals(call.library, "sifman"))
              {
                  return rpc.dispatchSifManImport(call.ordinal, cpu)
-@@ -641,6 +712,114 @@ namespace ps2x::iop::detail
+@@ -641,6 +747,122 @@ namespace ps2x::iop::detail
              return result;
          }
  
 +        // modload LoadModuleBuffer (export 10): relocate an IRX that is already in IOP RAM,
 +        // without starting it. Used by games' own IRX loaders. Returns the module id.
-+        int32_t loadModuleFromIopNoStart(uint32_t address)
++        int32_t loadModuleFromIopNoStart(uint32_t address, std::optional<uint32_t> placeAt = std::nullopt)
 +        {
 +            constexpr int32_t kIllegalObject = -201;
 +            address &= 0x1FFFFFFFu; // callers may pass a KSEG0/KSEG1 pointer
@@ -109,7 +151,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
 +            IopImageLoadResult loaded{};
 +            if (read)
 +            {
-+                loaded = IopModuleLoader::load(image, memory, moduleCursor);
++                loaded = IopModuleLoader::load(image, memory, moduleCursor, placeAt);
 +                moduleCursor = loaded.nextModuleCursor;
 +            }
 +            if (!read || !loaded)
@@ -124,6 +166,14 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
 +            }
 +            Module module;
 +            module.id = nextModuleId++;
++            if (const char *dumpDir = std::getenv("PS2TK_DUMP_IRX"))
++            {
++                // Debug: keep a copy of every module a game loads from IOP RAM.
++                std::ostringstream file;
++                file << dumpDir << "/iopmod_" << std::dec << module.id << "_0x" << std::hex << address << ".irx";
++                std::ofstream(file.str(), std::ios::binary).write(reinterpret_cast<const char *>(image.data()),
++                                                                   static_cast<std::streamsize>(image.size()));
++            }
 +            std::ostringstream tag;
 +            tag << "iopmem@0x" << std::hex << address;
 +            module.path = module.name = tag.str();
@@ -210,18 +260,22 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
          {
              std::vector<uint8_t> image;
 diff --git a/ps2xIOP/src/emulator/services/iop_rpc.cpp b/ps2xIOP/src/emulator/services/iop_rpc.cpp
-index cf4fdc6..6647dcd 100644
+index cf4fdc6..72f682c 100644
 --- a/ps2xIOP/src/emulator/services/iop_rpc.cpp
 +++ b/ps2xIOP/src/emulator/services/iop_rpc.cpp
-@@ -9,6 +9,7 @@
+@@ -7,8 +7,11 @@
+ 
+ #include <algorithm>
  #include <array>
++#include <cstdlib>
  #include <cstring>
++#include <fstream>
  #include <limits>
 +#include <sstream>
  #include <vector>
  
  namespace ps2x::iop::detail
-@@ -221,6 +222,12 @@ namespace ps2x::iop::detail
+@@ -221,6 +224,12 @@ namespace ps2x::iop::detail
              server.callbackBuffer = m_memory.read32(stackPointer + 20u);
              server.queue = m_memory.read32(stackPointer + 24u);
              m_servers[server.sid] = server;
@@ -234,7 +288,7 @@ index cf4fdc6..6647dcd 100644
              if (server.serverData != 0u)
              {
                  m_memory.write32(server.serverData + 0x20u, server.sid);
-@@ -244,9 +251,30 @@ namespace ps2x::iop::detail
+@@ -244,9 +253,39 @@ namespace ps2x::iop::detail
              m_kernel.sleepCurrent(cpu);
              setV0(0);
              return true;
@@ -252,6 +306,15 @@ index cf4fdc6..6647dcd 100644
 +                std::vector<uint8_t> scratch(size);
 +                ok = m_host.readGuest(src, scratch.data(), scratch.size()) &&
 +                     m_memory.writeRam(dest, scratch.data(), scratch.size());
++                if (const char *dumpDir = std::getenv("PS2TK_DUMP_IRX"))
++                {
++                    // Debug: keep a copy of each block an IOP module pulls from EE memory.
++                    static uint32_t blockIndex = 0u;
++                    std::ostringstream file;
++                    file << dumpDir << "/otherdata_" << std::dec << blockIndex++ << "_iop0x" << std::hex << dest << ".bin";
++                    std::ofstream(file.str(), std::ios::binary).write(reinterpret_cast<const char *>(scratch.data()),
++                                                                       static_cast<std::streamsize>(scratch.size()));
++                }
 +            }
 +            static uint32_t logged = 0u;
 +            if (logged++ < 16u)
@@ -267,3 +330,20 @@ index cf4fdc6..6647dcd 100644
          case 24: // RemoveRpc
          {
              const uint32_t serverData = cpu.gpr[4];
+@@ -281,6 +320,16 @@ namespace ps2x::iop::detail
+             return result;
+ 
+         RpcServer &server = serverIt->second;
++        {
++            static uint32_t logged = 0u;
++            if (logged++ < 64u)
++            {
++                std::ostringstream out;
++                out << "[IOP] rpc sid=0x" << std::hex << request.sid << " fn=" << std::dec << request.function
++                    << " send=" << request.send.size << " recv=" << request.receive.size;
++                m_host.log(LogLevel::Info, out.str());
++            }
++        }
+         if (request.send.size != 0u && server.buffer != 0u)
+         {
+             const uint32_t copySize = std::min<uint32_t>(request.send.size, IopMemory::RamSize - std::min(server.buffer, IopMemory::RamSize));
