@@ -28,22 +28,24 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-10-31.*
+*Updated at each milestone. Last update: 2026-10-31 (main menu).*
 
 **Pre-alpha: not playable yet.**
 
 | Area | State |
 |---|---|
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
-| Graphics | **The full title sequence plays**: the Cerberus emblem fades in, a light flare, then the DIRGE of CERBERUS / FINAL FANTASY VII logo. A ghost image shows on the right |
+| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). The picture is shifted and cropped, with ghosting at both edges |
 | Speed | The title screen runs at playable speed on a modern CPU (software renderer, multithreaded) |
 | Audio | None yet (the sound driver runs; nothing reaches the speakers) |
-| Input, movies, saves | Not started |
-| Current blocker | After the logo (~150 s) the screen goes white at an unimplemented system call (boot stop 22) |
+| Input | **A controller already moves the menu cursor**, with heavy lag |
+| Movies, saves | Not started |
+| Current blocker | The display region: picture shifted/cropped, ghosting (boot stop 23); then input lag |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
-title sequence without crashes (stop 21). Every
+title sequence without crashes (stop 21), main menu with working controller
+input (stop 22). Every
 stop and its fix is recorded in
 [ps2-recomp-toolkit's game note](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/games/SLUS-21419.md).
 
@@ -180,6 +182,9 @@ which CMake applies to the submodule at configure time:
   [PR #270](https://github.com/ran-j/PS2Recomp/pull/270) by **drakolordx7**,
   carried unchanged: the dispatcher no longer mistakes a paused recursive call
   for a return. Boot stop 21: the whole title sequence plays.
+- `0017-sony-alarm-syscall-numbers.patch`: accepts Sony's numbers for the
+  alarm syscalls (0xFD, -0xFE) besides ps2sdk's. Boot stop 22: the game
+  reaches its main menu.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

@@ -121,10 +121,13 @@ Each stage is "done" when it has a checkable result, not just code.
 
 ## Known issues (what the playtester sees)
 
-- **Ghost image on the right** of the title screen (reported 2026-10-31):
-  likely a display-buffer width/offset or a stale second framebuffer read
-  (the frame is 512 wide, the window shows 640). Check DISPFB/DISPLAY
-  registers against PCSX2.
+- **Picture shifted and cropped, ghosting on both edges** (reported
+  2026-10-31: right side first, then "wrapping over and over" on the left):
+  the main menu shows the logo top-right and the menu cut off at the bottom.
+  Likely the display region (DISPFB/DISPLAY offset, width, magnification)
+  read wrong; the frame is 512 wide, the window shows 640. Stop 23.
+- **Input lag** (2026-10-31): pad input moves the menu cursor, but late.
+  Probably the frame rate; measure the menu's frame time.
 - **No audio yet** (2026-10-31): the sound driver runs, but nothing reaches
   the PC's output; stage 6.
 - ~~Garbled logo lettering~~: the finished logo (run 87, 120 s) is clean;

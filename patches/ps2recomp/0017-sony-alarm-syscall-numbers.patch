@@ -1,0 +1,27 @@
+Syscall dispatcher: accept Sony libkernel's alarm numbers (0xFD ReleaseAlarm, -0xFE iSetAlarm)
+besides ps2sdk's (0xFE, -0xFD). DoC (libkernl 2305) wraps SetAlarm 0xFC, ReleaseAlarm 0xFD,
+iSetAlarm -0xFE, iReleaseAlarm -0xFF; identified from its own wrappers (0x450e60/70/c0/d0) and
+their callers. Boot stop 22: iSetAlarm was unimplemented after the logo; with it the game reaches
+its main menu.
+
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Dispatcher.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/Dispatcher.cpp
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Dispatcher.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Dispatcher.cpp
+@@ -62,12 +62,17 @@ namespace ps2_syscalls
+         case 0xFC:
+             SetAlarm(rdram, ctx, runtime);
+             return true;
++        // Alarm numbers differ between SDKs: ps2sdk uses 0xFE / -0xFD for ReleaseAlarm /
++        // iSetAlarm, Sony's libkernel (DoC, libkernl 2305) uses 0xFD / -0xFE. Neither uses
++        // the other's slots, so both are accepted.
+         case 0x19:
++        case 0xFD:
+         case 0xFE:
+             CancelAlarm(rdram, ctx, runtime);
+             return true;
+         case static_cast<uint32_t>(-0x1E):
+         case static_cast<uint32_t>(-0xFD):
++        case static_cast<uint32_t>(-0xFE):
+             iSetAlarm(rdram, ctx, runtime);
+             return true;
+         case static_cast<uint32_t>(-0x1F):
