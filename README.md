@@ -4,7 +4,17 @@ A work-in-progress static recompilation of **Dirge of Cerberus: Final Fantasy VI
 
 The game's main CPU (R5900 / Emotion Engine) code is translated ahead of time into C++ by [PS2Recomp](https://github.com/ran-j/PS2Recomp), then compiled together with a runtime that stands in for the rest of the console.
 
-**Status:** pre-alpha. Nothing is playable.
+**Status:** pre-alpha. Nothing is playable. The game boots through its disc,
+IOP modules (sound driver included) and into its main loop; the current work
+is the graphics pipeline.
+
+## How this is made
+
+This port is built **mostly by AI**: the code, patches, tools, analysis and
+notes are written by Claude (Anthropic's Claude Code), directed by
+**Armored Wheels**, who decides what gets built and **playtests it**. Commits made this way carry a
+`Co-Authored-By: Claude` line. Treat the code accordingly: every change is
+tested by running the game, but review it before reusing it elsewhere.
 
 ## This repo contains no game code or assets
 
@@ -60,6 +70,8 @@ which CMake applies to the submodule at configure time:
   scheduler's clock (the SDK's Timer 1 alarm never fires under PS2Recomp).
 - `0004-load-module-buffer-from-iop-ram.patch`: `sceSifLoadModuleBuffer` reads
   the IRX from IOP RAM (where the game DMAs it), falling back to EE memory.
+  Found independently upstream too: PRs #355 (lfsayrn), #407 (0xLeathery) and
+  #359 (AlenDavid).
 - `0005-fileio-without-iop-server.patch`: runtime handlers for the fileio
   calls PS2Recomp doesn't implement (`sceDevctl`, `_sceCallCode`, `sceMount`,
   `sceGetstat`, ...). They answer `-ENODEV`, as a console without that device
@@ -77,11 +89,25 @@ which CMake applies to the submodule at configure time:
   calls; `PS2TK_TRACE_IOP_IMPORTS=<n>` traces IOP imports and
   `PS2TK_DUMP_IRX=<dir>` saves loaded modules and transferred blocks.
 - `0009-iop-shared-arena-and-clock.patch`: one IOP arena (`0x10000`–`0x1F0000`)
-  for module images and `AllocSysMemory`, as on hardware (cf. upstream PR #342),
-  and `sceCdReadClock` from the PC's clock.
+  for module images and `AllocSysMemory`, as on hardware, and `sceCdReadClock`
+  from the PC's clock. The arena design is from upstream
+  [PR #342](https://github.com/ran-j/PS2Recomp/pull/342) by abilliontokens.
+- `0010-upstream-pr372-dmac-mfifo.patch`: upstream
+  [PR #372](https://github.com/ran-j/PS2Recomp/pull/372) by **Lautreck**
+  (written for Tekken 4), carried unchanged until it's merged: DMAC MFIFO
+  (fromSPR ring drained by VIF1/GIF) and `D_ENABLER` readback.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
+
+## Credits
+
+Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
+contributors. Patch 0010 is Lautreck's upstream PR #372 and patch 0009 follows
+abilliontokens' PR #342; other upstream contributors found some of the same
+bugs independently. The full list of projects, people and documentation this
+port draws on, and how each is used, is in
+[ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).
 
 ## Roadmap
 

@@ -1,3 +1,8 @@
+sceSifLoadModuleBuffer: read the IRX from IOP RAM (EE memory as fallback). Written for Dirge of
+Cerberus boot stop 5. The same bug was found and fixed independently upstream in open PS2Recomp
+PRs #355 (lfsayrn), #407 (0xLeathery) and #359 (AlenDavid, for Mana Khemia):
+https://github.com/ran-j/PS2Recomp/pull/355 /pull/407 /pull/359. Prefer upstream's once merged.
+
 diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
 index e5f63a9..02197ec 100644
 --- a/ps2xIOP/src/emulator/iop_emulator.cpp

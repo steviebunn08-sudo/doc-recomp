@@ -1,3 +1,8 @@
+One IOP memory arena for module images and AllocSysMemory, plus sceCdReadClock. The arena design
+follows open PS2Recomp PR #342, "Place IRX images in the sysmem arena and report total free memory",
+by abilliontokens (https://github.com/ran-j/PS2Recomp/pull/342, found on Stuntman); this patch is a
+smaller re-implementation against our tree, without #342's first-fit allocator (#315) or unload path.
+
 diff --git a/ps2xIOP/src/emulator/core/iop_memory.h b/ps2xIOP/src/emulator/core/iop_memory.h
 --- a/ps2xIOP/src/emulator/core/iop_memory.h
 +++ b/ps2xIOP/src/emulator/core/iop_memory.h
