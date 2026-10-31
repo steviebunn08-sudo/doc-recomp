@@ -5,8 +5,8 @@ A work-in-progress static recompilation of **Dirge of Cerberus: Final Fantasy VI
 The game's main CPU (R5900 / Emotion Engine) code is translated ahead of time into C++ by [PS2Recomp](https://github.com/ran-j/PS2Recomp), then compiled together with a runtime that stands in for the rest of the console.
 
 **Status:** pre-alpha. Nothing is playable. The game boots through its disc,
-IOP modules (sound driver included) and into its main loop; the current work
-is the graphics pipeline.
+IOP modules (sound driver included) and into its main loop, and has drawn its
+first (garbled) image; the current work is the graphics pipeline.
 
 ## How this is made
 
@@ -55,8 +55,32 @@ so nothing needs extracting except the boot executable, which it copies into a
 `cache` folder on first run.
 
 ```powershell
-doc_recomp.exe "C:\path\to\Dirge of Cerberus - Final Fantasy VII (USA).iso"
+out\game\Release\doc_recomp.exe "C:\path\to\Dirge of Cerberus - Final Fantasy VII (USA).iso"
 ```
+
+A good place for your ISO is `game\` in this repo: it's git-ignored, so the
+image can't be committed by accident. (A launcher that finds the ISO by itself
+is on the roadmap.)
+
+### Debug switches
+
+Set these environment variables before running (all are off by default):
+
+| Variable | What it does |
+|---|---|
+| `PS2TK_TRACE_CALLS=24fc40,444f40` | Log every call/jump to these guest addresses with caller, return address and `a0`–`a3` |
+| `PS2TK_TRACE_LIMIT=200` | Max lines per traced address (default 200) |
+| `PS2TK_TRACE_IOP_IMPORTS=3000` | Log the first N IOP import calls with arguments and return address |
+| `PS2TK_DUMP_IRX=C:\some\dir` | Save every IOP module the game loads from IOP RAM, and every block an IOP module pulls from EE memory |
+
+The stall watchdog is always on: if no EE thread is runnable for 5 s it prints
+every thread's state to stderr. How to read all this is in
+[ps2-recomp-toolkit's docs/debugging.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/docs/debugging.md).
+
+### Screenshots and dumps stay local
+
+Screenshots, dumped modules and logs contain Square Enix's game data and art.
+Keep them in `out\` (git-ignored) and never commit or share them.
 
 ## Changes to PS2Recomp
 
@@ -96,6 +120,11 @@ which CMake applies to the submodule at configure time:
   [PR #372](https://github.com/ran-j/PS2Recomp/pull/372) by **Lautreck**
   (written for Tekken 4), carried unchanged until it's merged: DMAC MFIFO
   (fromSPR ring drained by VIF1/GIF) and `D_ENABLER` readback.
+- `0011-upstream-pr413-ee-stacks-kernel-area.patch`: upstream
+  [PR #413](https://github.com/ran-j/PS2Recomp/pull/413) by **0xLeathery**,
+  carried unchanged: interrupt/callback stacks move from the top of EE RAM
+  (where they can overwrite the main thread's stack, upstream issue #258) to
+  the kernel area. A precaution; it wasn't the cause of boot stop 18.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -103,8 +132,8 @@ here the watchdog lives in `runtime/` instead.
 ## Credits
 
 Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
-contributors. Patch 0010 is Lautreck's upstream PR #372 and patch 0009 follows
-abilliontokens' PR #342; other upstream contributors found some of the same
+contributors. Patch 0010 is Lautreck's upstream PR #372, patch 0011 is
+0xLeathery's PR #413, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
 bugs independently. The full list of projects, people and documentation this
 port draws on, and how each is used, is in
 [ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).

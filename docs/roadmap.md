@@ -85,6 +85,31 @@ Each stage is "done" when it has a checkable result, not just code.
      swap button glyphs (keyboard / Xbox / PlayStation). Check first whether the
      game already shows keyboard prompts when its USB keyboard is in use.
 
+9. **Public release** (only when Armored Wheels decides to go public). A GitHub
+   Releases page plus a clear, step-by-step install guide (many recomps lack
+   one). Decide the release model first:
+   - *Build it yourself*: repo + one-click setup script from the user's ISO.
+     Nothing game-derived is distributed; needs VS Build Tools and ~25 min.
+   - *Builds on the user's PC* (preferred): a download with runtime, tools and
+     a portable compiler; the launcher generates and compiles from the user's
+     ISO on first run. Nothing game-derived is distributed.
+   - *Prebuilt exe*: easiest for users, but the exe contains recompiled game
+     code (a translation of Square Enix's code). Legal grey area: get advice
+     before choosing this.
+   **Direction chosen (2026-10-31, Armored Wheels): a zip** with everything
+   except Square Enix's material, and a launcher that finds the ISO and takes
+   it from there. Since the game's *code* is copyrighted too, not just its
+   assets, the launcher builds the game on first run (recompile the disc's
+   ELF, then compile with a portable open-source compiler shipped in the zip,
+   with a progress bar), then launches straight into it afterwards. MSVC can't
+   be redistributed, so the build must work with a bundled Clang/LLVM (see the
+   toolkit's GCC/Clang build lessons).
+   Guide contents: exact disc requirement (SLUS-21419 NTSC-U 1.00) and how the
+   launcher checks it; system requirements and disk space; making an ISO from
+   your own disc (no ISO links); install and first run; controls, settings and
+   the overlay key; honest known-issues list; troubleshooting in plain language
+   and where the logs are; bug-report template; credits and the AI disclosure.
+
 ## Decisions
 
 - **Licence: GPL-3.0** (2026-10-30). We build on PS2Recomp's existing runtime instead of writing our own, so the project takes its GPL-3 licence. Code adapted from PCSX2 (also GPL-3) is therefore fine to use.

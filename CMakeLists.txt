@@ -21,12 +21,25 @@ if(NOT EXISTS "${DOC_GENERATED_DIR}/register_functions.cpp")
         "Run scripts/recomp.ps1 (Windows) or scripts/recomp.sh (Linux) first.")
 endif()
 
-# Apply our small, tracked changes to PS2Recomp (patches/ps2recomp/*.patch).
-# Each patch is applied once; if it's already in the tree it is left alone.
+# Apply our small, tracked changes to PS2Recomp (patches/ps2recomp/*.patch), in order.
+# Applied patches are recorded by name in external/PS2Recomp/.applied-patches, so a
+# reconfigure skips them. (Reverse-checking each patch on its own isn't enough: when a
+# later patch edits the same lines, an applied earlier patch no longer reverse-applies.)
+# To re-apply after changing a patch: reset the submodule (git -C external/PS2Recomp
+# checkout -- . && git -C external/PS2Recomp clean -fd) and reconfigure.
 find_package(Git REQUIRED)
 file(GLOB DOC_PS2RECOMP_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/patches/ps2recomp/*.patch")
 list(SORT DOC_PS2RECOMP_PATCHES)
+set(DOC_PATCH_STAMP "${PS2X_ROOT}/.applied-patches")
+set(DOC_APPLIED_PATCHES "")
+if(EXISTS "${DOC_PATCH_STAMP}")
+    file(STRINGS "${DOC_PATCH_STAMP}" DOC_APPLIED_PATCHES)
+endif()
 foreach(patch IN LISTS DOC_PS2RECOMP_PATCHES)
+    get_filename_component(patch_name "${patch}" NAME)
+    if(patch_name IN_LIST DOC_APPLIED_PATCHES)
+        continue()
+    endif()
     execute_process(
         COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${patch}"
         WORKING_DIRECTORY "${PS2X_ROOT}"
@@ -38,10 +51,13 @@ foreach(patch IN LISTS DOC_PS2RECOMP_PATCHES)
             RESULT_VARIABLE apply_result)
         if(NOT apply_result EQUAL 0)
             message(FATAL_ERROR "Could not apply ${patch} to external/PS2Recomp. "
-                "Is the submodule at the pinned commit? Try: git submodule update --init")
+                "Is the submodule at the pinned commit? Try: git submodule update --init. "
+                "If the tree already has these patches but no ${DOC_PATCH_STAMP}, reset the "
+                "submodule (see the comment above) so they can be applied in order.")
         endif()
         message(STATUS "Applied ${patch}")
     endif()
+    file(APPEND "${DOC_PATCH_STAMP}" "${patch_name}\n")
 endforeach()
 
 # Only the runtime-side pieces of PS2Recomp. The standalone tools are built separately.

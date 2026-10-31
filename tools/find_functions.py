@@ -161,6 +161,14 @@ def main():
                 return False
         return True
 
+    def in_delay_slot(a):
+        """True if the instruction before `a` is a jump or branch, so `a` is its delay slot.
+        A function never starts there: splitting it off drops the delay slot from the
+        branch (DoC stop 18: a `jr ra` lost its `addiu sp, sp, 16`)."""
+        p = word(a - 4)
+        return p is not None and p != 0 and (is_j(p) or is_jal(p) or is_jr(p) or (p >> 26 == 0 and p & 0x3F == 0x09)
+                                            or branch_target(a - 4, p) is not None)
+
     starts = {entry}
 
     # 1. jal targets
@@ -249,15 +257,25 @@ def main():
             if e is None:
                 dropped += 1
                 continue
+            # The next start sits in this function's last delay slot (e.g. `jr ra` with
+            # `addiu sp, sp, N` after it, and something `jal`s to that word): keep the delay
+            # slot in this function too, overlapping by one instruction. Cutting it off makes
+            # the recompiled return skip it (DoC boot stop 18: sp drifted 16 bytes per call).
+            if e == limit and limit < sec_end and in_delay_slot(limit):
+                e = limit + 4
             rows.append((s, e))
         return rows, dropped
 
     def after_return(a):
         """True if `a` directly follows `jr $ra` + delay slot (allowing nop padding)."""
+        if in_delay_slot(a):
+            return False  # `a` *is* the delay slot (DoC boot stop 18)
         b = a - 4
         while word(b) == 0 and b > a - 64:
             b -= 4
-        return word(b - 4) == 0x03E00008 or word(b) == 0x03E00008
+        # b is the last non-nop word before a: either the delay slot (jr ra just before it) or,
+        # when the delay slot was a nop we skipped, the jr ra itself.
+        return word(b - 4) == 0x03E00008 or (word(b) == 0x03E00008 and b < a - 4)
 
     data_words = []  # (list of words) per data section, for pointer scans
     for st, en, off in data:
