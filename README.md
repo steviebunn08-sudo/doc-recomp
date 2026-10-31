@@ -2,11 +2,49 @@
 
 A work-in-progress static recompilation of **Dirge of Cerberus: Final Fantasy VII** (PS2, NTSC-U) aiming at a native PC build.
 
-The game's main CPU (R5900 / Emotion Engine) code is translated ahead of time into C++ by [PS2Recomp](https://github.com/ran-j/PS2Recomp), then compiled together with a runtime that stands in for the rest of the console.
+## The game
 
-**Status:** pre-alpha. Nothing is playable. The game boots through its disc,
-IOP modules (sound driver included) and into its main loop, and has drawn its
-first (garbled) image; the current work is the graphics pipeline.
+*Dirge of Cerberus: Final Fantasy VII* (Square Enix, 2006 in North America)
+is a third-person shooter set three years after *Final Fantasy VII*,
+starring Vincent Valentine. It shipped only on PlayStation 2 and has never had
+a PC release. This project targets the North American disc, SLUS-21419
+version 1.00.
+
+## What we want it to become
+
+A native Windows build of the game, played from **your own disc image**, with
+the things a PC version should have: fullscreen and any resolution,
+widescreen, 60 fps, anti-aliasing and optional modern effects (always with an
+"original look" preset), keyboard and mouse through the game's own USB
+support, controller prompts that match your device, a settings overlay in
+game, and a portable launcher that finds your ISO, builds the game on first
+run and can add it to Steam. The full plan is in
+[docs/roadmap.md](docs/roadmap.md).
+
+How: the game's main CPU (R5900 / Emotion Engine) code is translated ahead
+of time into C++ by [PS2Recomp](https://github.com/ran-j/PS2Recomp), then
+compiled together with a runtime that stands in for the rest of the console
+(I/O processor, graphics, sound, discs, memory cards).
+
+## Current state
+
+*Updated at each milestone. Last update: 2026-10-31.*
+
+**Pre-alpha: not playable yet.**
+
+| Area | State |
+|---|---|
+| Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
+| Graphics | **The title screen draws**: the Cerberus emblem fades in, then the logo. Lettering is garbled and a ghost image shows on the right |
+| Speed | The title screen runs at playable speed on a modern CPU (software renderer, multithreaded) |
+| Audio | None yet (the sound driver runs; nothing reaches the speakers) |
+| Input, movies, saves | Not started |
+| Current blocker | A crash about 45 s in, while the title screen runs (boot stop 21: a stack-pointer drift under investigation) |
+
+Milestones so far: main loop reached (boot stop 18), first image (stop 18),
+playable speed on the first screen (stop 19), title screen (stop 20). Every
+stop and its fix is recorded in
+[ps2-recomp-toolkit's game note](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/games/SLUS-21419.md).
 
 ## How this is made
 

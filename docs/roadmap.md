@@ -109,6 +109,26 @@ Each stage is "done" when it has a checkable result, not just code.
    your own disc (no ISO links); install and first run; controls, settings and
    the overlay key; honest known-issues list; troubleshooting in plain language
    and where the logs are; bug-report template; credits and the AI disclosure.
+   **Opt-in log reporting (2026-10-31, Armored Wheels).** The launcher asks once
+   whether it may send crash and boot logs; nothing is sent unless the player
+   says yes, and the choice can be changed in settings. Rules: show what will
+   be sent before the first upload; strip user paths and machine names; never
+   include game data, screenshots, saves or memory dumps (logs only: stop
+   reports, stub/missing-function lines, the run's version and patch list);
+   rate-limit and dedupe repeat crashes. Where reports go (a GitHub issue
+   template the player submits, or a small endpoint) is decided at release
+   time; whoever runs the endpoint must state what's kept and for how long.
+
+## Known issues (what the playtester sees)
+
+- **Ghost image on the right** of the title screen (reported 2026-10-31):
+  likely a display-buffer width/offset or a stale second framebuffer read
+  (the frame is 512 wide, the window shows 640). Check DISPFB/DISPLAY
+  registers against PCSX2.
+- **No audio yet** (2026-10-31): the sound driver runs, but nothing reaches
+  the PC's output; stage 6.
+- **Garbled logo lettering** on the title screen: a texture format or CLUT
+  issue.
 
 ## Decisions
 
