@@ -125,6 +125,11 @@ which CMake applies to the submodule at configure time:
   carried unchanged: interrupt/callback stacks move from the top of EE RAM
   (where they can overwrite the main thread's stack, upstream issue #258) to
   the kernel area. A precaution; it wasn't the cause of boot stop 18.
+- `0012-call-trace-timestamps.patch`: `t=<ms>` on each call-trace line.
+- `0013-gs-direct-texture-reads-parallel-sprites.patch`: the CPU GS reads
+  textures straight from VRAM (as PCSX2 does) instead of through a one-page
+  cache, and draws large sprites on worker threads (`PS2TK_GS_THREADS=<n>`,
+  0 = serial). Boot stop 19: 4.8 s → 0.21 s per main-loop iteration.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
