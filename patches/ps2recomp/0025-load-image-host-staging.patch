@@ -1,0 +1,116 @@
+sceGsExecLoadImage: build the packet in host memory and size 8H/4HL/4HH images correctly.
+Ours (written with Claude, an AI assistant). DoC boot stop 24: at boot the
+game uploads four 512x448 images (PSMT4HH and PSMT4HL at blocks 0 and 0xE00:
+the font and UI sheets, stored in the spare bits of 24-bit buffers) through
+sceGsExecLoadImage. The stub sized 8H/4HL/4HH images as 32 bits per pixel
+(host transfers carry 8 or 4), and staged the packet in a guest-heap
+allocation that failed silently for large images, so these uploads were
+dropped and all font text was invisible. Now the packet is built in host
+memory and submitted to the GIF directly (the arbiter copies it), and images
+over 0x7FFF quadwords are split across several IMAGE GIFtags instead of
+being truncated.
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+index 10db7fc..52fdd70 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+@@ -563,22 +563,14 @@ namespace ps2_stubs
+ 
+         uint32_t fbw = img.vram_width ? img.vram_width : std::max<uint32_t>(1, (img.width + 63) / 64);
+         const uint32_t totalImageBytes = rowBytes * static_cast<uint32_t>(img.height);
+-        const uint32_t headerQwc = 6u;
++        // Built in host memory and handed straight to the GIF: the old guest-heap staging
++        // buffer failed for large images (DoC's 512x448 PSMT4HH/4HL uploads at boot).
+         const uint32_t imageQwc = (totalImageBytes + 15u) / 16u;
+-        const uint32_t totalQwc = headerQwc + imageQwc;
+-
+-        uint32_t pktAddr = runtime->guestMalloc(totalQwc * 16u, 16u);
+-        if (pktAddr == 0)
+-        {
+-            setReturnS32(ctx, -1);
+-            return;
+-        }
+-
+-        uint8_t *pkt = getMemPtr(rdram, pktAddr);
++        constexpr uint32_t kMaxImageQwc = 0x7FFFu; // GIFtag NLOOP limit
++        const uint32_t imageTags = std::max<uint32_t>(1u, (imageQwc + kMaxImageQwc - 1u) / kMaxImageQwc);
+         const uint8_t *src = getConstMemPtr(rdram, srcAddr);
+-        if (!pkt || !src)
++        if (!src)
+         {
+-            runtime->guestFree(pktAddr);
+             setReturnS32(ctx, -1);
+             return;
+         }
+@@ -587,8 +579,8 @@ namespace ps2_stubs
+         uint32_t dsax = static_cast<uint32_t>(img.x);
+         uint32_t dsay = static_cast<uint32_t>(img.y);
+ 
+-        // Full messy
+-        uint64_t *q = reinterpret_cast<uint64_t *>(pkt);
++        std::vector<uint8_t> pkt((5u + imageTags + imageQwc) * 16u, 0u);
++        uint64_t *q = reinterpret_cast<uint64_t *>(pkt.data());
+         q[0] = makeGiftagAplusD(4u);
+         q[1] = 0xEULL;
+         q[2] = (static_cast<uint64_t>(img.psm & 0x3Fu) << 24) | (static_cast<uint64_t>(1u) << 16) |
+@@ -601,20 +593,26 @@ namespace ps2_stubs
+         q[7] = 0x52ULL;
+         q[8] = 0ULL;
+         q[9] = 0x53ULL;
+-        q[10] = (static_cast<uint64_t>(2) << 58) | (static_cast<uint64_t>(imageQwc) & 0x7FFF) |
+-                (1ULL << 15);
+-        q[11] = 0ULL;
+ 
+-        std::memcpy(pkt + headerQwc * 16u, src, totalImageBytes);
++        uint32_t offset = 5u * 16u;
++        uint32_t srcOffset = 0u;
++        uint32_t qwcLeft = imageQwc;
++        while (qwcLeft > 0u)
++        {
++            const uint32_t chunkQwc = std::min(qwcLeft, kMaxImageQwc);
++            const bool last = chunkQwc == qwcLeft;
++            uint64_t *tag = reinterpret_cast<uint64_t *>(pkt.data() + offset);
++            tag[0] = (static_cast<uint64_t>(2) << 58) | static_cast<uint64_t>(chunkQwc) | (last ? (1ULL << 15) : 0ULL);
++            tag[1] = 0ULL;
++            offset += 16u;
++            const uint32_t copyBytes = std::min(chunkQwc * 16u, totalImageBytes - srcOffset);
++            std::memcpy(pkt.data() + offset, src + srcOffset, copyBytes);
++            offset += chunkQwc * 16u;
++            srcOffset += copyBytes;
++            qwcLeft -= chunkQwc;
++        }
+ 
+-        constexpr uint32_t GIF_CHANNEL = 0x1000A000;
+-        constexpr uint32_t CHCR_STR_MODE0 = 0x101u;
+-        auto &mem = runtime->memory();
+-        mem.writeIORegister(GIF_CHANNEL + 0x10u, pktAddr);
+-        mem.writeIORegister(GIF_CHANNEL + 0x20u, totalQwc & 0xFFFFu);
+-        mem.writeIORegister(GIF_CHANNEL + 0x00u, CHCR_STR_MODE0);
+-        mem.processPendingTransfers();
+-        runtime->guestFree(pktAddr);
++        runtime->memory().submitGifPacket(GifPathId::Path3, pkt.data(), offset);
+ 
+         setReturnS32(ctx, 0);
+     }
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+index 69e51c7..5d6b805 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+@@ -1722,11 +1722,15 @@ namespace
+         {
+         case 0:  // PSMCT32
+         case 1:  // PSMCT24 (treat as 32)
+-        case 27: // PSMT8H (packed in 32-bit lanes)
+-        case 36: // PSMT4HL (packed in 32-bit lanes)
+-        case 44: // PSMT4HH (packed in 32-bit lanes)
+             bytes = pixels * 4ull;
+             break;
++        case 27: // PSMT8H: host transfers carry 8 bits per pixel
++            bytes = pixels;
++            break;
++        case 36: // PSMT4HL: host transfers carry 4 bits per pixel
++        case 44: // PSMT4HH
++            bytes = (pixels + 1ull) / 2ull;
++            break;
+         case 2:  // PSMCT16
+         case 10: // PSMCT16S
+             bytes = pixels * 2ull;

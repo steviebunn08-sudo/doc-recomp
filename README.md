@@ -28,25 +28,25 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-01 (menu at 41 fps).*
+*Updated at each milestone. Last update: 2026-11-01 (font text drawn; Tutorial Menu works).*
 
 **Pre-alpha: not playable yet.**
 
 | Area | State |
 |---|---|
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
-| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
+| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
 | Speed | The title screen runs at playable speed on a modern CPU (software renderer, multithreaded) |
 | Audio | None yet (the sound driver runs; nothing reaches the speakers) |
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| Current blocker | Font text isn't drawn (boot stop 24): dialogs and menus like the Tutorial Menu appear empty, which looks like a hang. Movies (opening cinematic, menu backdrop) and audio are missing |
+| Current blocker | Choosing Training Mode turns the screen red (boot stop 25, probably the first 3D stage loading). Movies (opening cinematic, menu backdrop) and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
 title sequence without crashes (stop 21), main menu with working controller
-input (stop 22). Every
+input (stop 22), font text and the Tutorial Menu (stop 24). Every
 stop and its fix is recorded in
 [ps2-recomp-toolkit's game note](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/games/SLUS-21419.md).
 
@@ -219,6 +219,9 @@ which CMake applies to the submodule at configure time:
   [PR #373](https://github.com/ran-j/PS2Recomp/pull/373) by **Lautreck**,
   merged onto our tree: graphics packets split across two VIF commands are
   stitched back together, so image uploads are no longer dropped.
+- `0025-load-image-host-staging.patch`: the image-upload helper
+  (`sceGsExecLoadImage`) dropped large and 4-bit images, which is where the
+  game's font comes from. Fixed, so text is drawn.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
