@@ -28,25 +28,25 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-01 (font text drawn; Tutorial Menu works).*
+*Updated at each milestone. Last update: 2026-11-01 (first 3D scene: Training Mode).*
 
 **Pre-alpha: not playable yet.**
 
 | Area | State |
 |---|---|
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
-| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
+| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. **The first 3D scene renders**: Training Mode opens on a textured room with subtitles. Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
 | Speed | The title screen runs at playable speed on a modern CPU (software renderer, multithreaded) |
 | Audio | None yet (the sound driver runs; nothing reaches the speakers) |
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| Current blocker | Choosing Training Mode turns the screen red (boot stop 25, probably the first 3D stage loading). Movies (opening cinematic, menu backdrop) and audio are missing |
+| Current blocker | Loading Training Mode takes about 2 minutes (a red flash, then a grey screen); then playing it. Movies (opening cinematic, menu backdrop) and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
 title sequence without crashes (stop 21), main menu with working controller
-input (stop 22), font text and the Tutorial Menu (stop 24). Every
+input (stop 22), font text and the Tutorial Menu (stop 24), first 3D scene in Training Mode (stop 25). Every
 stop and its fix is recorded in
 [ps2-recomp-toolkit's game note](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/games/SLUS-21419.md).
 
