@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-01 (menu at 20 fps).*
+*Updated at each milestone. Last update: 2026-11-01 (menu at 22 fps).*
 
 **Pre-alpha: not playable yet.**
 
@@ -40,7 +40,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Audio | None yet (the sound driver runs; nothing reaches the speakers) |
 | Input | **A controller already moves the menu cursor**, with heavy lag |
 | Movies, saves | Not started |
-| Speed at the menu | About 20 fps (the real game: 60): input still lags. Was 8–15 before verbose logging was turned off |
+| Speed at the menu | About 22 fps (the real game: 60): input still lags. Was 8–15 before verbose logging was turned off |
 | Current blocker | The menu offset (to compare with PCSX2), then frame rate, movies, audio |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
@@ -201,6 +201,9 @@ which CMake applies to the submodule at configure time:
   [PR #344](https://github.com/ran-j/PS2Recomp/pull/344) by
   **abilliontokens**, carried unchanged: interlaced field-mode frames shown
   whole, as PCSX2 does. Fixes the up/down jitter.
+- `0020-gs-filter-rounding-parallel-triangles.patch`: bilinear filtering
+  rounds without a C runtime call; large triangles are drawn on the worker
+  threads like sprites. Menu 20 → 22 fps.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
