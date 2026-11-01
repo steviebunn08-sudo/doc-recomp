@@ -35,12 +35,13 @@ compiled together with a runtime that stands in for the rest of the console
 | Area | State |
 |---|---|
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
-| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). Display setup now matches the hardware (the wrapping/ghosting cause is fixed); whether the menu's layout is exactly right is still being checked |
+| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
 | Speed | The title screen runs at playable speed on a modern CPU (software renderer, multithreaded) |
 | Audio | None yet (the sound driver runs; nothing reaches the speakers) |
 | Input | **A controller already moves the menu cursor**, with heavy lag |
 | Movies, saves | Not started |
-| Current blocker | Input lag at the menu (frame rate), then audio |
+| Speed at the menu | 8–15 fps (the real game: 60), which is the input lag |
+| Current blocker | The menu offset (to compare with PCSX2), then frame rate, movies, audio |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -190,6 +191,10 @@ which CMake applies to the submodule at configure time:
   [PR #331](https://github.com/ran-j/PS2Recomp/pull/331)) by
   **abilliontokens**, carried unchanged: display and double-buffer setup laid
   out like Sony's libgraph. Boot stop 23: no more wrapped, ghosted picture.
+- `0019-upstream-pr344-interlaced-presentation.patch`: upstream
+  [PR #344](https://github.com/ran-j/PS2Recomp/pull/344) by
+  **abilliontokens**, carried unchanged: interlaced field-mode frames shown
+  whole, as PCSX2 does. Fixes the up/down jitter.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -198,7 +203,7 @@ here the watchdog lives in `runtime/` instead.
 
 Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
 contributors. Patch 0010 is Lautreck's upstream PR #372, patch 0011 is
-0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patch 0018 is abilliontokens' PRs #336/#331, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
+0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
 bugs independently. The full list of projects, people and documentation this
 port draws on, and how each is used, is in
 [ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).

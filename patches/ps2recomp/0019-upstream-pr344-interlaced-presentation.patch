@@ -1,0 +1,229 @@
+Upstream PR #344 by abilliontokens (https://github.com/ran-j/PS2Recomp/pull/344), carried unchanged:
+interlaced FRAME-mode fields are read at half height and line-doubled; FIELD-mode buffers are presented
+whole (as PCSX2's GSPCRTCRegs::SetRects / GSRenderer::Merge do) instead of one field's lines with the
+odd field a row higher. DoC: SMODE2 = 1 (FIELD mode); the playtester saw an up/down pixel jitter.
+
+diff --git a/ps2xRuntime/include/runtime/gs/gs_types.h b/ps2xRuntime/include/runtime/gs/gs_types.h
+index 836a3ff49..d0f5084c2 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_types.h
++++ b/ps2xRuntime/include/runtime/gs/gs_types.h
+@@ -283,7 +283,6 @@ struct GSPresentationRequest
+     uint64_t dispfb2 = 0;
+     uint64_t display2 = 0;
+     uint64_t bgcolor = 0;
+-    uint64_t vsyncTick = 0;
+     GSFrameReg contextFrames[2]{};
+     GSFrameReg preferredSource{};
+     uint32_t preferredDestFbp = 0;
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index f0ad5070b..ad3d6303c 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -394,20 +394,14 @@ namespace
+         return {(smode2 & 0x1ull) != 0ull, ((smode2 >> 1) & 0x1ull) != 0ull};
+     }
+ 
+-    void applyFieldPresentation(std::vector<uint8_t> &pixels, uint32_t width, uint32_t height, bool oddField)
++    // Shows buffer line y / 2 on display line y, in place. Going from the
++    // bottom up reads every buffer line before its row is overwritten.
++    void lineDoubleRows(std::vector<uint8_t> &pixels, uint32_t width, uint32_t height)
+     {
+-        if (pixels.empty() || width == 0u || height < 2u)
+-            return;
+-        const std::vector<uint8_t> source = pixels;
+-        for (uint32_t y = 0; y < height; ++y)
+-        {
+-            uint32_t sourceY = ((y >> 1u) << 1u) + (oddField ? 1u : 0u);
+-            if (sourceY >= height)
+-                sourceY = height - 1u;
++        for (uint32_t y = height; y-- > 1u;)
+             std::memcpy(pixels.data() + y * kHostFrameWidth * 4u,
+-                        source.data() + sourceY * kHostFrameWidth * 4u,
++                        pixels.data() + (y >> 1u) * kHostFrameWidth * 4u,
+                         width * 4u);
+-        }
+     }
+ 
+     void normalizePresentationAlpha(std::vector<uint8_t> &pixels, uint32_t width, uint32_t height)
+@@ -1862,8 +1856,13 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+     PresentationFrame result{};
+     const GSPmodeState pmode = decodePmode(request.pmode);
+     const GSSmode2State smode2 = decodeSMode2(request.smode2);
+-    const bool fieldMode = smode2.interlaced && !smode2.frameMode;
+-    const bool oddField = (request.vsyncTick & 1ull) != 0ull;
++    // Interlaced FRAME mode (SMODE2 INT=1, FFMD=1) reads every buffer line in
++    // both fields, so a DISPLAY of DH+1 lines reads half as many buffer lines,
++    // rounded up, and shows each on two display lines (PCSX2
++    // GSPCRTCRegs::SetRects: "Half height read if FFMD + INT enabled").
++    // FIELD mode (FFMD=0) reads every other buffer line per field, so the
++    // buffer holds both fields and is shown whole.
++    const bool frameFields = smode2.interlaced && smode2.frameMode;
+     const GSFrameReg displayFrame1 = decodeDisplayFrame(request.dispfb1);
+     const GSFrameReg displayFrame2 = decodeDisplayFrame(request.dispfb2);
+     const GSDisplayReadOrigin origin1 = decodeDisplayReadOrigin(request.dispfb1);
+@@ -1871,6 +1870,8 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+     uint32_t width1 = 0u, height1 = 0u, width2 = 0u, height2 = 0u;
+     decodeDisplaySize(request.display1, width1, height1);
+     decodeDisplaySize(request.display2, width2, height2);
++    const uint32_t lines1 = frameFields ? (height1 + 1u) / 2u : height1;
++    const uint32_t lines2 = frameFields ? (height2 + 1u) / 2u : height2;
+     const bool valid1 = pmode.enableCrt1 && hasDisplaySetup(request.display1, displayFrame1);
+     const bool valid2 = pmode.enableCrt2 && hasDisplaySetup(request.display2, displayFrame2);
+     if (!valid1 && !valid2)
+@@ -1923,8 +1924,8 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+         GSFrameReg selected1{}, selected2{};
+         std::vector<uint8_t> crt1, crt2;
+         bool preferred1 = false, preferred2 = false;
+-        if (copySource(displayFrame1, origin1, width1, height1, false, true, selected1, crt1, preferred1) &&
+-            copySource(displayFrame2, origin2, width2, height2, false, true, selected2, crt2, preferred2))
++        if (copySource(displayFrame1, origin1, width1, lines1, false, true, selected1, crt1, preferred1) &&
++            copySource(displayFrame2, origin2, width2, lines2, false, true, selected2, crt2, preferred2))
+         {
+             result.width = std::max(width1, width2);
+             result.height = std::max(height1, height2);
+@@ -1942,9 +1943,9 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+                     dst[3] = pmode.alp;
+                 }
+             if (!pmode.slbg)
+-                for (uint32_t y = 0; y < height2; ++y)
++                for (uint32_t y = 0; y < lines2; ++y)
+                     std::memcpy(result.pixels.data() + y * kHostFrameWidth * 4u, crt2.data() + y * kHostFrameWidth * 4u, width2 * 4u);
+-            for (uint32_t y = 0; y < height1; ++y)
++            for (uint32_t y = 0; y < lines1; ++y)
+                 for (uint32_t x = 0; x < width1; ++x)
+                 {
+                     const uint8_t *src = crt1.data() + (y * kHostFrameWidth + x) * 4u;
+@@ -1956,8 +1957,8 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+                     dst[3] = pmode.amod ? dst[3] : src[3];
+                 }
+             normalizePresentationAlpha(result.pixels, result.width, result.height);
+-            if (fieldMode)
+-                applyFieldPresentation(result.pixels, result.width, result.height, oddField);
++            if (frameFields)
++                lineDoubleRows(result.pixels, result.width, result.height);
+             result.displayFbp = displayFrame1.fbp;
+             result.sourceFbp = selected1.fbp;
+             return result;
+@@ -1969,10 +1970,10 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+     result.width = valid1 ? width1 : width2;
+     result.height = valid1 ? height1 : height2;
+     GSFrameReg selected = displayFrame;
+-    if (!copySource(displayFrame, origin, result.width, result.height, true, false, selected, result.pixels, result.usedPreferred))
++    if (!copySource(displayFrame, origin, result.width, valid1 ? lines1 : lines2, true, false, selected, result.pixels, result.usedPreferred))
+         return {};
+-    if (fieldMode)
+-        applyFieldPresentation(result.pixels, result.width, result.height, oddField);
++    if (frameFields)
++        lineDoubleRows(result.pixels, result.width, result.height);
+     normalizePresentationAlpha(result.pixels, result.width, result.height);
+     result.displayFbp = displayFrame.fbp;
+     result.sourceFbp = selected.fbp;
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 565892816..d53936b7c 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -515,7 +515,6 @@ GSPresentationRequest GS::buildPresentationRequestUnlocked() const
+     request.dispfb2 = m_privRegs->dispfb2;
+     request.display2 = m_privRegs->display2;
+     request.bgcolor = m_privRegs->bgcolor;
+-    request.vsyncTick = m_privRegs->vsyncTick.load(std::memory_order_acquire);
+     request.contextFrames[0] = m_ctx[0].frame;
+     request.contextFrames[1] = m_ctx[1].frame;
+     request.preferredSource = m_preferredDisplaySourceFrame;
+diff --git a/ps2xTest/src/ps2_gs_tests.cpp b/ps2xTest/src/ps2_gs_tests.cpp
+index 0458a8cc8..1fee0190d 100644
+--- a/ps2xTest/src/ps2_gs_tests.cpp
++++ b/ps2xTest/src/ps2_gs_tests.cpp
+@@ -1681,7 +1681,7 @@ void register_ps2_gs_tests()
+                      "single-circuit presentation should normalize the last row alpha");
+         });
+ 
+-        tc.Run("latched host presentation line-doubles interlaced field output", [](TestCase &t)
++        tc.Run("latched host presentation shows an interlaced field-mode buffer whole", [](TestCase &t)
+         {
+             std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+             GSRegisters regs{};
+@@ -1727,17 +1727,72 @@ void register_ps2_gs_tests()
+                        (static_cast<uint32_t>(latchedFrame[off + 2u]) << 16);
+             };
+ 
+-            const uint32_t row0 = pixelAtRow(0u);
+-            const uint32_t row1 = pixelAtRow(1u);
+-            const uint32_t row2 = pixelAtRow(2u);
+-            const uint32_t row3 = pixelAtRow(3u);
+-
+-            t.Equals(row0, row1,
+-                     "field presentation should duplicate the active field into the next scanline");
+-            t.Equals(row2, row3,
+-                     "field presentation should duplicate later field scanlines as well");
+-            t.IsTrue(row0 != row2,
+-                     "field presentation should still preserve different source content across field rows");
++            // Each field reads every other line of the one buffer, so the
++            // buffer holds both fields: display row N is buffer line N.
++            t.Equals(pixelAtRow(0u), kLine0, "field-mode buffer line 0 should be shown on row 0");
++            t.Equals(pixelAtRow(1u), kLine1, "field-mode buffer line 1 should be shown on row 1");
++            t.Equals(pixelAtRow(2u), kLine2, "field-mode buffer line 2 should be shown on row 2");
++            t.Equals(pixelAtRow(3u), kLine3, "field-mode buffer line 3 should be shown on row 3");
++        });
++
++        tc.Run("latched host presentation reads half an interlaced frame-mode display and shows each line twice", [](TestCase &t)
++        {
++            auto lineColor = [](uint32_t line) -> uint32_t
++            {
++                return 0x5Au | (line << 8) | ((255u - line) << 16);
++            };
++            constexpr uint32_t kPastField = 0x00FFFFFFu;
++
++            for (const uint64_t pmode : {0x0001ull, 0x0003ull})
++            {
++                const char *circuits = pmode == 0x0001ull ? "one read circuit" : "two merged read circuits";
++                std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
++                GSRegisters regs{};
++                regs.pmode = pmode;
++                regs.smode2 = 0x0003ull; // interlaced, frame mode
++                regs.dispfb1 =
++                    0ull |
++                    (10ull << 9) |
++                    (static_cast<uint64_t>(GS_PSM_CT32) << 15);
++                regs.display1 =
++                    (639ull << 32) |
++                    (447ull << 44);
++                regs.dispfb2 = regs.dispfb1;
++                regs.display2 = regs.display1;
++
++                GS gs;
++                gs.init(vram.data(), static_cast<uint32_t>(vram.size()), &regs);
++
++                // Both fields of a 448-line FRAME-mode display read buffer
++                // lines 0-223. Lines 224 and up are whatever follows the
++                // buffer in local memory.
++                for (uint32_t line = 0u; line < 448u; ++line)
++                    writeReferencePSMCT32Pixel(vram, 0u, 10u, 0u, line, line < 224u ? lineColor(line) : kPastField);
++
++                gs.latchHostPresentationFrame();
++
++                std::vector<uint8_t> latchedFrame;
++                uint32_t latchedWidth = 0u;
++                uint32_t latchedHeight = 0u;
++                t.IsTrue(gs.copyLatchedHostPresentationFrame(latchedFrame, latchedWidth, latchedHeight),
++                         std::string(circuits) + ": frame-mode presentation should produce a host frame");
++                t.Equals(latchedHeight, 448u,
++                         std::string(circuits) + ": frame-mode presentation should keep the 448 display lines");
++
++                uint32_t firstWrongRow = UINT32_MAX;
++                for (uint32_t row = 0u; row < latchedHeight && firstWrongRow == UINT32_MAX; ++row)
++                {
++                    const size_t off = static_cast<size_t>(row) * latchedWidth * 4u;
++                    const uint32_t pixel = static_cast<uint32_t>(latchedFrame[off + 0u]) |
++                                           (static_cast<uint32_t>(latchedFrame[off + 1u]) << 8) |
++                                           (static_cast<uint32_t>(latchedFrame[off + 2u]) << 16);
++                    if (pixel != lineColor(row / 2u))
++                        firstWrongRow = row;
++                }
++                t.Equals(firstWrongRow, UINT32_MAX,
++                         std::string(circuits) + ": display row y should show buffer line y / 2 (first wrong row " +
++                             std::to_string(firstWrongRow) + ")");
++            }
+         });
+ 
+         tc.Run("GIF PACKED A+D writes DISPFB1 and DISPLAY1 privileged registers", [](TestCase &t)

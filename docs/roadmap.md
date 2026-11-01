@@ -129,7 +129,11 @@ Each stage is "done" when it has a checkable result, not just code.
   Likely the display region (DISPFB/DISPLAY offset, width, magnification)
   read wrong; the frame is 512 wide, the window shows 640. Stop 23.
 - **Input lag** (2026-10-31): pad input moves the menu cursor, but late.
-  Probably the frame rate; measure the menu's frame time.
+  Measured 2026-11-01: the menu runs 8–15 fps (60 on real hardware).
+- **Up/down jitter** (2026-11-01): fixed by patch 0019.
+- **Menu offset and missing background** (2026-11-01, against PS2 footage):
+  content ~64 px right and ~100 px down; background art and the opening
+  movie missing (movies need the IPU MPEG decoder, stage 6).
 - **No audio yet** (2026-10-31): the sound driver runs, but nothing reaches
   the PC's output; stage 6.
 - ~~Garbled logo lettering~~: the finished logo (run 87, 120 s) is clean;
