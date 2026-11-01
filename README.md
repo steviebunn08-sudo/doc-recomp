@@ -215,6 +215,10 @@ which CMake applies to the submodule at configure time:
 - `0023-upstream-pr377-drawsprite-uv.patch`: upstream
   [PR #377](https://github.com/ran-j/PS2Recomp/pull/377) by **Lautreck**,
   ported onto patch 0013: sprite edges and texture coordinates as on the GS.
+- `0024-upstream-pr373-path2-split-packets.patch`: upstream
+  [PR #373](https://github.com/ran-j/PS2Recomp/pull/373) by **Lautreck**,
+  merged onto our tree: graphics packets split across two VIF commands are
+  stitched back together, so image uploads are no longer dropped.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -223,7 +227,7 @@ here the watchdog lives in `runtime/` instead.
 
 Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
 contributors. Patch 0010 is Lautreck's upstream PR #372, patch 0011 is
-0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patch 0023 is Lautreck's PR #377, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
+0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patches 0023 and 0024 are Lautreck's PRs #377 and #373, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
 bugs independently. The full list of projects, people and documentation this
 port draws on, and how each is used, is in
 [ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).
