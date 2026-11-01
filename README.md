@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-01 (menu at 22 fps).*
+*Updated at each milestone. Last update: 2026-11-01 (menu at 41 fps).*
 
 **Pre-alpha: not playable yet.**
 
@@ -40,7 +40,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Audio | None yet (the sound driver runs; nothing reaches the speakers) |
 | Input | **A controller already moves the menu cursor**, with heavy lag |
 | Movies, saves | Not started |
-| Speed at the menu | About 22 fps (the real game: 60): input still lags. Was 8–15 before verbose logging was turned off |
+| Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
 | Current blocker | The menu offset (to compare with PCSX2), then frame rate, movies, audio |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
@@ -115,7 +115,8 @@ Set these environment variables before running (all are off by default):
 | `PS2TK_TRACE_IOP_IMPORTS=3000` | Log the first N IOP import calls with arguments and return address |
 | `PS2TK_DUMP_IRX=C:\some\dir` | Save every IOP module the game loads from IOP RAM, and every block an IOP module pulls from EE memory |
 | `PS2TK_WATCH_WORD=4faf50` | Log each change of one guest word, with the branches around it (finds who writes a value) |
-| `PS2TK_GS_THREADS=8` | Worker threads for large sprite draws (0 = draw serially) |
+| `PS2TK_GS_THREADS=8` | Worker threads for large sprite and triangle draws (0 = draw serially) |
+| `PS2TK_GS_THREAD=0` | Draw on the game thread instead of the GS thread (for comparison) |
 | `PS2TK_PROFILE=200,30` | Sample the game thread from 200 s for 30 s into `profile.txt`; name the hot functions with `python -I tools/profile_report.py profile.txt doc_recomp.map` |
 
 PS2Recomp's very verbose per-call logs are compiled out by default (they cost the
@@ -204,6 +205,9 @@ which CMake applies to the submodule at configure time:
 - `0020-gs-filter-rounding-parallel-triangles.patch`: bilinear filtering
   rounds without a C runtime call; large triangles are drawn on the worker
   threads like sprites. Menu 20 → 22 fps.
+- `0021-gs-thread.patch`: the GS runs on its own thread, so drawing overlaps
+  the game's work, as in PCSX2. It never falls more than about a frame
+  behind (synced at each vblank). Menu 22 → 41 fps.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

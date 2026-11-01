@@ -1,0 +1,369 @@
+GS thread (like PCSX2's MTGS): GS::processGIFPacket queues a copy of each GIF packet for a worker
+thread instead of drawing on the game thread. Every other GS entry point, EE access to the GS
+privileged registers (CSR/SIGLBLID, so SIGNAL/FINISH/LABEL keep program order) and each VBlankStart
+wait for the queue to drain, so the GS is never more than about a frame behind. PS2TK_GS_THREAD=0
+turns it off. DoC main menu 22 -> 41 fps; boot to the menu 12.6 s -> 9.3 s.
+
+diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+--- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+@@ -2,10 +2,13 @@
+ #define PS2_GS_FRONTEND_H
+ 
+ #include <array>
++#include <condition_variable>
+ #include <cstddef>
+ #include <cstdint>
++#include <deque>
+ #include <memory>
+ #include <mutex>
++#include <thread>
+ #include <vector>
+ 
+ #include "runtime/gs/gs_backend.h"
+@@ -96,17 +99,26 @@ struct GSDebugHistoryEntry
+     bool usedPreferred = false;
+ };
+ 
++// Waits until the GS thread has run every GIF packet queued so far. Called before
++// the EE reads or writes GS privileged registers (CSR, SIGLBLID, ...), so status bits
++// set by SIGNAL/FINISH/LABEL are seen in program order. No-op without a GS thread.
++void gsSyncPending();
++
+ class GS
+ {
+ public:
+     GS();
+-    ~GS() = default;
++    ~GS();
+ 
+     void init(uint8_t *vram, uint32_t vramSize, struct GSRegisters *privRegs = nullptr);
+     void reset();
+     void setRasterBackend(std::unique_ptr<GSRasterBackend> backend);
+ 
++    // With the GS thread on (default; PS2TK_GS_THREAD=0 turns it off), queues a copy
++    // of the packet and returns; the GS thread runs it. Everything else that touches
++    // GS state from outside calls sync() first.
+     void processGIFPacket(const uint8_t *data, uint32_t sizeBytes);
++    void sync();
+     bool processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes);
+     void uploadImageNative(uint64_t bitbltbuf,
+                            uint64_t trxpos,
+@@ -149,6 +161,21 @@ public:
+     uint32_t ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const;
+ 
+ private:
++    void processGIFPacketNow(const uint8_t *data, uint32_t sizeBytes);
++    void startWorker();
++    void stopWorker();
++    void workerLoop();
++
++    std::thread m_worker;
++    std::thread::id m_workerId{};
++    std::mutex m_queueMutex;
++    std::condition_variable m_queueCv;
++    std::condition_variable m_idleCv;
++    std::deque<std::vector<uint8_t>> m_queue;
++    std::vector<std::vector<uint8_t>> m_spareBuffers;
++    bool m_workerBusy = false;
++    bool m_stopWorker = false;
++
+     void snapshotVRAM();
+     void writeRegisterUnlocked(uint8_t regAddr, uint64_t value);
+     void writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi);
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "runtime/gs/gs_frontend.h"
+ #include "runtime/gs/gs_cpu_backend.h"
+ #include "ps2_log.h"
+@@ -105,14 +106,93 @@ namespace
+ }
+ 
+ 
++namespace
++{
++    // The GS whose thread gsSyncPending() waits for (the runtime has one).
++    std::atomic<GS *> s_threadedGs{nullptr};
++}
++
++void gsSyncPending()
++{
++    if (GS *gs = s_threadedGs.load(std::memory_order_acquire))
++        gs->sync();
++}
++
+ GS::GS()
+     : m_backend(std::make_unique<GSCpuBackend>())
+ {
+     reset();
+ }
+ 
++GS::~GS()
++{
++    stopWorker();
++}
++
++void GS::startWorker()
++{
++    if (m_worker.joinable())
++        return;
++    if (const char *env = std::getenv("PS2TK_GS_THREAD"); env && std::strcmp(env, "0") == 0)
++        return;
++    m_stopWorker = false;
++    m_worker = std::thread([this] { workerLoop(); });
++    m_workerId = m_worker.get_id();
++    s_threadedGs.store(this, std::memory_order_release);
++}
++
++void GS::stopWorker()
++{
++    if (!m_worker.joinable())
++        return;
++    GS *self = this;
++    s_threadedGs.compare_exchange_strong(self, nullptr);
++    {
++        std::lock_guard<std::mutex> lock(m_queueMutex);
++        m_stopWorker = true;
++    }
++    m_queueCv.notify_all();
++    m_worker.join();
++    m_workerId = {};
++}
++
++void GS::workerLoop()
++{
++    for (;;)
++    {
++        std::vector<uint8_t> packet;
++        {
++            std::unique_lock<std::mutex> lock(m_queueMutex);
++            m_queueCv.wait(lock, [this] { return m_stopWorker || !m_queue.empty(); });
++            if (m_queue.empty())
++                return;
++            packet = std::move(m_queue.front());
++            m_queue.pop_front();
++            m_workerBusy = true;
++        }
++        processGIFPacketNow(packet.data(), static_cast<uint32_t>(packet.size()));
++        {
++            std::lock_guard<std::mutex> lock(m_queueMutex);
++            m_workerBusy = false;
++            if (m_spareBuffers.size() < 64u)
++                m_spareBuffers.push_back(std::move(packet));
++            if (m_queue.empty())
++                m_idleCv.notify_all();
++        }
++    }
++}
++
++void GS::sync()
++{
++    if (!m_worker.joinable() || std::this_thread::get_id() == m_workerId)
++        return;
++    std::unique_lock<std::mutex> lock(m_queueMutex);
++    m_idleCv.wait(lock, [this] { return m_queue.empty() && !m_workerBusy; });
++}
++
+ void GS::init(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs)
+ {
++    sync();
+     m_localMemoryStorage = vram;
+     m_localMemorySize = vramSize;
+     m_privRegs = privRegs;
+@@ -120,10 +200,12 @@ void GS::init(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs)
+         m_backend = std::make_unique<GSCpuBackend>();
+     m_backend->Initialize(vram, vramSize);
+     reset();
++    startWorker();
+ }
+ 
+ void GS::reset()
+ {
++    sync();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     std::memset(m_ctx, 0, sizeof(m_ctx));
+     m_prim = {};
+@@ -212,6 +294,7 @@ void GS::snapshotVRAM()
+ 
+ const uint8_t *GS::lockDisplaySnapshot(uint32_t &outSize)
+ {
++    sync();
+     m_snapshotMutex.lock();
+     if (m_displaySnapshot.empty())
+     {
+@@ -500,6 +583,7 @@ uint32_t GS::getLastDisplayBaseBytes() const
+ 
+ void GS::refreshDisplaySnapshot()
+ {
++    sync();
+     snapshotVRAM();
+ }
+ 
+@@ -638,6 +722,29 @@ bool GS::copyLatchedHostPresentationFrame(std::vector<uint8_t> &outPixels,
+ }
+ 
+ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
++{
++    if (!m_worker.joinable() || std::this_thread::get_id() == m_workerId)
++    {
++        processGIFPacketNow(data, sizeBytes);
++        return;
++    }
++    if (!data || sizeBytes < 16)
++        return;
++    {
++        std::lock_guard<std::mutex> lock(m_queueMutex);
++        std::vector<uint8_t> packet;
++        if (!m_spareBuffers.empty())
++        {
++            packet = std::move(m_spareBuffers.back());
++            m_spareBuffers.pop_back();
++        }
++        packet.assign(data, data + sizeBytes);
++        m_queue.push_back(std::move(packet));
++    }
++    m_queueCv.notify_one();
++}
++
++void GS::processGIFPacketNow(const uint8_t *data, uint32_t sizeBytes)
+ {
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     if (!data || sizeBytes < 16 || !m_backend)
+@@ -738,6 +845,7 @@ void GS::processGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+ 
+ bool GS::processNativePackedGIFPacket(const uint8_t *data, uint32_t sizeBytes)
+ {
++    sync();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     if (!data || sizeBytes < 16u || !m_backend)
+         return false;
+@@ -783,6 +891,7 @@ void GS::uploadImageNative(uint64_t bitbltbuf,
+                            const uint8_t *data,
+                            uint32_t sizeBytes)
+ {
++    sync();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     uploadImageNativeUnlocked(bitbltbuf, trxpos, trxreg, trxdir, data, sizeBytes);
+ }
+@@ -1061,6 +1170,7 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
+ 
+ void GS::writeRegister(uint8_t regAddr, uint64_t value)
+ {
++    sync();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     writeRegisterUnlocked(regAddr, value);
+ }
+@@ -1616,18 +1726,21 @@ void GS::processImageData(const uint8_t *data, uint32_t sizeBytes)
+ 
+ bool GS::clearFramebufferContext(uint32_t contextIndex, uint32_t rgba)
+ {
++    sync();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     return m_backend && m_backend->ClearFramebuffer(m_ctx[(contextIndex != 0u) ? 1 : 0], rgba);
+ }
+ 
+ bool GS::clearActiveFramebuffer(uint32_t rgba)
+ {
++    sync();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     return m_backend && m_backend->ClearFramebuffer(activeContext(), rgba);
+ }
+ 
+ uint32_t GS::consumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes)
+ {
++    sync();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     return m_backend ? m_backend->ConsumeLocalToHostBytes(dst, maxBytes) : 0u;
+ }
+@@ -1637,6 +1750,7 @@ void GS::setRasterBackend(std::unique_ptr<GSRasterBackend> backend)
+     if (!backend)
+         backend = std::make_unique<GSCpuBackend>();
+ 
++    sync();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     std::lock_guard<std::mutex> backendLock(m_backendLifetimeMutex);
+     if (m_backend)
+@@ -1663,12 +1777,14 @@ void GS::setRasterBackend(std::unique_ptr<GSRasterBackend> backend)
+ 
+ uint32_t GS::ReadVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y) const
+ {
++    const_cast<GS *>(this)->sync();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     return m_backend ? m_backend->ReadVram(psm, base, bw, x, y) : 0u;
+ }
+ 
+ void GS::WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_t y, uint32_t value)
+ {
++    sync();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     if (m_backend)
+         m_backend->WriteVram(psm, base, bw, x, y, value);
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -744,6 +744,7 @@ uint32_t PS2Memory::read32(uint32_t address)
+ 
+     if (isGsPrivReg(address))
+     {
++        gsSyncPending(); // GS thread: see SIGNAL/FINISH/LABEL results in program order
+         uint32_t off = address & 7;
+         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
+         if (regOff == kGsCsrRegOffset)
+@@ -792,6 +793,7 @@ uint64_t PS2Memory::read64(uint32_t address)
+ 
+     if (isGsPrivReg(address))
+     {
++        gsSyncPending(); // GS thread: see SIGNAL/FINISH/LABEL results in program order
+         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
+         if (regOff == kGsCsrRegOffset)
+         {
+@@ -953,6 +955,7 @@ void PS2Memory::write32(uint32_t address, uint32_t value)
+ 
+     if (isGsPrivReg(address))
+     {
++        gsSyncPending(); // GS thread: see SIGNAL/FINISH/LABEL results in program order
+         uint32_t off = address & 7;
+         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
+         if (regOff == kGsCsrRegOffset)
+@@ -1013,6 +1016,7 @@ void PS2Memory::write64(uint32_t address, uint64_t value)
+ 
+     if (isGsPrivReg(address))
+     {
++        gsSyncPending(); // GS thread: see SIGNAL/FINISH/LABEL results in program order
+         const uint32_t regOff = (address - PS2_GS_PRIV_REG_BASE) & ~0x7u;
+         if (regOff == kGsCsrRegOffset)
+         {
+@@ -1160,6 +1164,7 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+ 
+     if (isGsPrivReg(address))
+     {
++        gsSyncPending(); // GS thread: see SIGNAL/FINISH/LABEL results in program order
+         // NB: unreachable from write8/16/32/64 today since those all funnel IO
+         // register writes through addresses in PS2_IO_BASE's range, which is
+         // disjoint from PS2_GS_PRIV_REG_BASE; kept correct for direct callers.
+@@ -2493,6 +2498,7 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
+ 
+     if (isGsPrivReg(address))
+     {
++        gsSyncPending(); // GS thread: see SIGNAL/FINISH/LABEL results in program order
+         // NB: unreachable from read8/16/32/64 today, same reasoning as the write
+         // path above; kept correct for direct callers.
+         const uint32_t off = address & 7u;
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -1880,6 +1880,11 @@ void EeScheduler::processEvent(const EeEvent &event)
+         requestStop();
+         break;
+     case EeEventType::VBlankStart:
++        // GS thread: finish the previous frame's drawing before the EE starts the next
++        // one, so the GS never falls more than about a frame behind (like PCSX2's GS
++        // thread). Without this the queue grew to seconds of work in DoC's boot
++        // animation, and the next GS register read waited for all of it.
++        gsSyncPending();
+         ++m_vsyncTick;
+         m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
+         if ((m_vsyncTick & 1u) != 0u)
