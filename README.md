@@ -41,7 +41,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| Current blocker | The Tutorial Menu hangs on an empty window (boot stop 24, probably a movie or stream); movies (opening cinematic, menu backdrop) and audio are missing |
+| Current blocker | Font text isn't drawn (boot stop 24): dialogs and menus like the Tutorial Menu appear empty, which looks like a hang. Movies (opening cinematic, menu backdrop) and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -212,6 +212,9 @@ which CMake applies to the submodule at configure time:
 - `0022-scripted-pad-input.patch`: `PS2TK_PAD_SCRIPT="200:down,203:cross"`
   presses buttons at set times, so input-driven bugs can be reproduced
   without a player.
+- `0023-upstream-pr377-drawsprite-uv.patch`: upstream
+  [PR #377](https://github.com/ran-j/PS2Recomp/pull/377) by **Lautreck**,
+  ported onto patch 0013: sprite edges and texture coordinates as on the GS.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -220,7 +223,7 @@ here the watchdog lives in `runtime/` instead.
 
 Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
 contributors. Patch 0010 is Lautreck's upstream PR #372, patch 0011 is
-0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
+0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patch 0023 is Lautreck's PR #377, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
 bugs independently. The full list of projects, people and documentation this
 port draws on, and how each is used, is in
 [ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).
