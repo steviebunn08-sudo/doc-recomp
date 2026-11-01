@@ -28,19 +28,19 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-10-31 (main menu).*
+*Updated at each milestone. Last update: 2026-11-01 (display setup fixed).*
 
 **Pre-alpha: not playable yet.**
 
 | Area | State |
 |---|---|
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
-| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). The picture is shifted and cropped, with ghosting at both edges |
+| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). Display setup now matches the hardware (the wrapping/ghosting cause is fixed); whether the menu's layout is exactly right is still being checked |
 | Speed | The title screen runs at playable speed on a modern CPU (software renderer, multithreaded) |
 | Audio | None yet (the sound driver runs; nothing reaches the speakers) |
 | Input | **A controller already moves the menu cursor**, with heavy lag |
 | Movies, saves | Not started |
-| Current blocker | The display region: picture shifted/cropped, ghosting (boot stop 23); then input lag |
+| Current blocker | Input lag at the menu (frame rate), then audio |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -185,6 +185,11 @@ which CMake applies to the submodule at configure time:
 - `0017-sony-alarm-syscall-numbers.patch`: accepts Sony's numbers for the
   alarm syscalls (0xFD, -0xFE) besides ps2sdk's. Boot stop 22: the game
   reaches its main menu.
+- `0018-upstream-pr336-libgraph-dispenv-dbuff.patch`: upstream
+  [PR #336](https://github.com/ran-j/PS2Recomp/pull/336) (stacked on
+  [PR #331](https://github.com/ran-j/PS2Recomp/pull/331)) by
+  **abilliontokens**, carried unchanged: display and double-buffer setup laid
+  out like Sony's libgraph. Boot stop 23: no more wrapped, ghosted picture.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -193,7 +198,7 @@ here the watchdog lives in `runtime/` instead.
 
 Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
 contributors. Patch 0010 is Lautreck's upstream PR #372, patch 0011 is
-0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
+0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patch 0018 is abilliontokens' PRs #336/#331, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
 bugs independently. The full list of projects, people and documentation this
 port draws on, and how each is used, is in
 [ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).

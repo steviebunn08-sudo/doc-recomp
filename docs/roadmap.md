@@ -121,7 +121,9 @@ Each stage is "done" when it has a checkable result, not just code.
 
 ## Known issues (what the playtester sees)
 
-- **Picture shifted and cropped, ghosting on both edges** (reported
+- **Picture shifted and cropped, ghosting on both edges.** Cause of the
+  wrap/ghosting fixed 2026-11-01 (stop 23, patch 0018); layout to confirm.
+  Original report (2026-10-31,
   2026-10-31: right side first, then "wrapping over and over" on the left):
   the main menu shows the logo top-right and the menu cut off at the bottom.
   Likely the display region (DISPFB/DISPLAY offset, width, magnification)
