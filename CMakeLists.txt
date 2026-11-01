@@ -66,6 +66,11 @@ set(PS2X_BUILD_ANALYZER OFF CACHE BOOL "" FORCE)
 set(PS2X_BUILD_TEST OFF CACHE BOOL "" FORCE)
 set(PS2X_BUILD_STUDIO OFF CACHE BOOL "" FORCE)
 set(PS2X_BUILD_RUNTIME ON CACHE BOOL "" FORCE)
+# PS2Recomp turns its very verbose logs on by default. They print several lines per
+# frame, each flushed straight to the output, and cost DoC's menu about 60% of the game
+# thread (profiled 2026-11-01). Off unless DOC_VERBOSE_LOGS=ON for a debugging session.
+option(DOC_VERBOSE_LOGS "Enable PS2Recomp's very verbose (per-call) runtime logs" OFF)
+set(PS2X_ENABLE_AGRESSIVE_LOGS ${DOC_VERBOSE_LOGS} CACHE BOOL "" FORCE)
 add_subdirectory("${PS2X_ROOT}" ps2recomp EXCLUDE_FROM_ALL)
 
 # Our runtime additions (direct ISO reading, ...), compiled into PS2Recomp's runtime library.
@@ -88,6 +93,10 @@ add_executable(doc_recomp
     "${PS2X_ROOT}/ps2xRuntime/src/main.cpp"
     ${DOC_GENERATED_SOURCES}
 )
+# Sampling profiler (PS2TK_PROFILE). In the exe, not the runtime library: it is only a
+# self-starting object, which the linker would drop from a static library.
+target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/profiler.cpp")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/profiler.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
 
 target_include_directories(doc_recomp PRIVATE
     "${DOC_GENERATED_DIR}"
@@ -128,7 +137,9 @@ target_precompile_headers(doc_recomp PRIVATE
 
 if(MSVC)
     target_compile_options(doc_recomp PRIVATE /FS /bigobj)
-    target_link_options(doc_recomp PRIVATE "/FORCE:MULTIPLE")
+    # /MAP: function addresses for tools/profile_report.py (written next to the exe).
+    target_link_options(doc_recomp PRIVATE "/FORCE:MULTIPLE" "/MAP")
+    target_link_libraries(doc_recomp PRIVATE winmm dbghelp)
 else()
     target_compile_options(doc_recomp PRIVATE -msse4.1 -mavx)
     target_link_options(doc_recomp PRIVATE "-Wl,--allow-multiple-definition")

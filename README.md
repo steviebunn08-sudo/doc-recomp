@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-01 (display setup fixed).*
+*Updated at each milestone. Last update: 2026-11-01 (menu at 20 fps).*
 
 **Pre-alpha: not playable yet.**
 
@@ -40,7 +40,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Audio | None yet (the sound driver runs; nothing reaches the speakers) |
 | Input | **A controller already moves the menu cursor**, with heavy lag |
 | Movies, saves | Not started |
-| Speed at the menu | 8–15 fps (the real game: 60), which is the input lag |
+| Speed at the menu | About 20 fps (the real game: 60): input still lags. Was 8–15 before verbose logging was turned off |
 | Current blocker | The menu offset (to compare with PCSX2), then frame rate, movies, audio |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
@@ -110,10 +110,16 @@ Set these environment variables before running (all are off by default):
 
 | Variable | What it does |
 |---|---|
-| `PS2TK_TRACE_CALLS=24fc40,444f40` | Log every call/jump to these guest addresses with caller, return address and `a0`–`a3` |
+| `PS2TK_TRACE_CALLS=24fc40,444f40` | Log every call/jump to these guest addresses with caller, return address, `a0`–`a3` and `sp` |
 | `PS2TK_TRACE_LIMIT=200` | Max lines per traced address (default 200) |
 | `PS2TK_TRACE_IOP_IMPORTS=3000` | Log the first N IOP import calls with arguments and return address |
 | `PS2TK_DUMP_IRX=C:\some\dir` | Save every IOP module the game loads from IOP RAM, and every block an IOP module pulls from EE memory |
+| `PS2TK_WATCH_WORD=4faf50` | Log each change of one guest word, with the branches around it (finds who writes a value) |
+| `PS2TK_GS_THREADS=8` | Worker threads for large sprite draws (0 = draw serially) |
+| `PS2TK_PROFILE=200,30` | Sample the game thread from 200 s for 30 s into `profile.txt`; name the hot functions with `python -I tools/profile_report.py profile.txt doc_recomp.map` |
+
+PS2Recomp's very verbose per-call logs are compiled out by default (they cost the
+menu ~60% of its time). Configure with `-DDOC_VERBOSE_LOGS=ON` to get them back.
 
 The stall watchdog is always on: if no EE thread is runnable for 5 s it prints
 every thread's state to stderr. How to read all this is in
