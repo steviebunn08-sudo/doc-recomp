@@ -133,6 +133,7 @@ Each stage is "done" when it has a checkable result, not just code.
 - **Up/down jitter** (2026-11-01): fixed by patch 0019.
 - **Tutorial Menu "hangs"** on an empty window (2026-11-01, stop 24): not a
   hang; font text isn't drawn, so its dialogs look empty (checked in PCSX2).
+  Game Start will likely show the same (dialogs, subtitles use the font).
 - **Missing: opening cinematic, menu backdrop, some menu effects**
   (2026-11-01). The first two are probably video playback (stage 6).
 - **Menu offset and missing background** (2026-11-01, against PS2 footage):
