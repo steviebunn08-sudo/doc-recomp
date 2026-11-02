@@ -28,20 +28,20 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-02 (Game Start prologue plays).*
+*Updated at each milestone. Last update: 2026-11-02 (prologue renders Vincent and the town).*
 
 **Pre-alpha: not playable yet.**
 
 | Area | State |
 |---|---|
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
-| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. **3D scenes render**: Training Mode shows a full 3D corridor with an enemy and detailed character close-ups (fixed by patch 0026; before it, most 3D geometry collapsed to points). **Game Start's prologue cutscene plays** with subtitles (patches 0027/0028). Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
+| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. **3D scenes render**: Training Mode shows a full 3D corridor with an enemy and detailed character close-ups (fixed by patch 0026; before it, most 3D geometry collapsed to points). **Game Start's prologue cutscene plays** with subtitles: Vincent on the rooftop, then the town at night (patches 0027, 0028, 0030). Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
 | Speed | The title screen runs at playable speed on a modern CPU (software renderer, multithreaded) |
 | Audio | None yet (the sound driver runs; nothing reaches the speakers) |
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| Current blocker | The prologue plays far below real time: VU1 (the 3D geometry processor, emulated in software) takes the whole game thread. One VU1 program still builds incomplete packets. Movies (opening cinematic, menu backdrop) and audio are missing |
+| Current blocker | In the prologue's town scene the soldiers have rainbow textures; the prologue still runs below real time (VU1 emulation is the cost). Movies (opening cinematic, menu backdrop) and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -238,6 +238,10 @@ which CMake applies to the submodule at configure time:
   [PR #306](https://github.com/ran-j/PS2Recomp/pull/306) by
   **VariableDeclared**: the VU1 emulator skips bookkeeping on cycles where
   nothing is due. About 14% less VU1 time in the prologue.
+- `0030-vif-unpack-cl-zero.patch`: ours. A rarely used data-upload setting
+  (write cycle CL = 0) was handled wrongly, so the stream of 3D data went
+  out of step and corrupted the geometry processor's memory. This was the
+  "rainbow mess" and the frozen prologue.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

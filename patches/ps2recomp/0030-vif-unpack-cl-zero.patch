@@ -1,0 +1,41 @@
+VIF UNPACK: allow CL=0 (filling write with no source reads). Ours (written with Claude, an AI
+assistant). STCYCL sets CL (bits 0-7) and WL (bits 8-15); with CL < WL an UNPACK is a filling
+write that reads CL source vectors per WL written. CL=0 is valid: no source data is read and every
+written qword is filled from ROW/COL through the mask. The interpreter clamped CL to 1, so such an
+UNPACK consumed bytes belonging to the next VIFcode and the rest of the stream was parsed out of
+step (data words read as STCYCL/BASE/OFFSET/UNPACK). Same fix in the VIF0 path.
+
+DoC stop 26: the Game Start prologue uses STCYCL 0x3000 (CL=0, WL=48) before masked V4-8 and
+V2-16 UNPACKs. The desync scattered vertex data into VU1's constant area (992-999); a strip program
+copied those slots into its GIF packet, which then lacked EOP: 22,669 XGKICK overflow-guard hits,
+a VU1 program looping on a zero count, and stalled scenes. With this: 0 overflows, 0 invalid
+VIFcodes, and the prologue plays (Vincent on the rooftop, then the town).
+
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+index 9919bde..644fc73 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+@@ -318,8 +318,9 @@ void PS2Memory::processVIF0Data(const uint8_t *data, uint32_t sizeBytes)
+             const uint32_t writeVectorCount = (num == 0u) ? 256u : static_cast<uint32_t>(num);
+             uint32_t cl = vif0_regs.cycle & 0xFFu;
+             uint32_t wl = (vif0_regs.cycle >> 8) & 0xFFu;
+-            if (cl == 0u)
+-                cl = 1u;
++            // CL=0 is valid: a filling write (CL < WL) that reads no source vectors and fills every
++            // written qword from ROW/COL. Clamping it to 1 consumed data that belongs to the next
++            // VIFcode and desynced the stream (DoC Game Start prologue: STCYCL 0x3000).
+             if (wl == 0u)
+                 wl = 1u;
+             uint32_t sourceVectorCount = writeVectorCount;
+@@ -626,8 +627,9 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+             // STCYCL controls write cycles for UNPACK.
+             uint32_t cl = vif1_regs.cycle & 0xFFu;
+             uint32_t wl = (vif1_regs.cycle >> 8) & 0xFFu;
+-            if (cl == 0u)
+-                cl = 1u;
++            // CL=0 is valid: a filling write (CL < WL) that reads no source vectors and fills every
++            // written qword from ROW/COL. Clamping it to 1 consumed data that belongs to the next
++            // VIFcode and desynced the stream (DoC Game Start prologue: STCYCL 0x3000).
+             if (wl == 0u)
+                 wl = 1u;
+ 

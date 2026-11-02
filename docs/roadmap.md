@@ -141,9 +141,11 @@ Each stage is "done" when it has a checkable result, not just code.
 - **Game Start: prologue breaks, then freezes on garbage** (2026-11-02,
   stop 26): fixed by patches 0027/0028 (VU0 vf0 and MAC flags); the
   prologue plays. The smoke is fine once it builds up. Open: the prologue
-  runs far below real time (VU1 interpreter ~100% of the game thread;
-  patch 0029 takes ~14% off), and one VU1 program still builds incomplete
-  packets (XGKICK overflows).
+  runs below real time (VU1 interpreter ~100% of the game thread; patch
+  0029 takes ~14% off). The incomplete packets were a VIF stream desync
+  (CL=0), fixed by patch 0030: 0 overflows.
+- **Rainbow soldiers in the prologue's town scene** (2026-11-02): wrong
+  texture/palette or environment map; a flat yellow triangle top right.
 - **Red tint over the first Training Mode corridor shots** (2026-11-02):
   a bug; fixed by patches 0027/0028.
 - **Missing: opening cinematic, menu backdrop, some menu effects**
