@@ -1,0 +1,25 @@
+Upstream PR #363 by danfreitas97 (https://github.com/ran-j/PS2Recomp/pull/363): sceVu0MulMatrix
+operand order. libvu0 computes out = m1 * m0 in row-major memory (each row of the second source
+scales the rows of the first); the HLE stub computed m0 * m1. Only the VU.cpp change is carried;
+the PR's unit-test update is not. DoC stop 25: almost all 3D triangles reached the GS with their
+three vertices on one point and near-zero STQ (the transform matrix was wrong).
+
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/VU.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/VU.cpp
+index b7840d447..d8f8c230b 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/VU.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/VU.cpp
+@@ -699,10 +699,10 @@ namespace ps2_stubs
+         float m0[16]{}, m1[16]{}, out[16]{};
+         if (readVuMatrix4f(rdram, m0Addr, m0) && readVuMatrix4f(rdram, m1Addr, m1))
+         {
+-            // out = m0 * m1 (first source . second source), matching the
+-            // file's mulVuMatrix(lhs,rhs)=lhs.rhs convention and the RotMatrix
+-            // / ViewScreenMatrix siblings (first operand on the left).
+-            mulVuMatrix(m0, m1, out);
++            // libvu0 computes out[i] = sum_k m1[i][k] * m0[k] (each row of the
++            // second source scales the rows of the first), so in row-major
++            // memory the second source is the left factor: out = m1 * m0.
++            mulVuMatrix(m1, m0, out);
+             (void)writeVuMatrix4f(rdram, dstAddr, out);
+         }
+         setReturnS32(ctx, 0);

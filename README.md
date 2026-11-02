@@ -28,25 +28,25 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-01 (first 3D scene: Training Mode).*
+*Updated at each milestone. Last update: 2026-11-02 (3D scenes render correctly).*
 
 **Pre-alpha: not playable yet.**
 
 | Area | State |
 |---|---|
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
-| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. **The first 3D scene renders**: Training Mode opens on a textured room with subtitles. Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
+| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. **3D scenes render**: Training Mode shows a full 3D corridor with an enemy and detailed character close-ups (fixed by patch 0026; before it, most 3D geometry collapsed to points). Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
 | Speed | The title screen runs at playable speed on a modern CPU (software renderer, multithreaded) |
 | Audio | None yet (the sound driver runs; nothing reaches the speakers) |
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| Current blocker | Loading Training Mode takes about 2 minutes (a red flash, then a grey screen); then playing it. Movies (opening cinematic, menu backdrop) and audio are missing |
+| Current blocker | Checking Game Start and gameplay with the 3D fix, and a red tint on the first Training Mode shots. Movies (opening cinematic, menu backdrop) and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
 title sequence without crashes (stop 21), main menu with working controller
-input (stop 22), font text and the Tutorial Menu (stop 24), first 3D scene in Training Mode (stop 25). Every
+input (stop 22), font text and the Tutorial Menu (stop 24), 3D scenes in Training Mode (stop 25). Every
 stop and its fix is recorded in
 [ps2-recomp-toolkit's game note](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/games/SLUS-21419.md).
 
@@ -222,6 +222,10 @@ which CMake applies to the submodule at configure time:
 - `0025-load-image-host-staging.patch`: the image-upload helper
   (`sceGsExecLoadImage`) dropped large and 4-bit images, which is where the
   game's font comes from. Fixed, so text is drawn.
+- `0026-upstream-pr363-vu0-mulmatrix-order.patch`: upstream
+  [PR #363](https://github.com/ran-j/PS2Recomp/pull/363) by **danfreitas97**:
+  a matrix helper multiplied in the wrong order, which collapsed most 3D
+  geometry to single points. With it, 3D scenes render.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -230,7 +234,7 @@ here the watchdog lives in `runtime/` instead.
 
 Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
 contributors. Patch 0010 is Lautreck's upstream PR #372, patch 0011 is
-0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patches 0023 and 0024 are Lautreck's PRs #377 and #373, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
+0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patches 0023 and 0024 are Lautreck's PRs #377 and #373, patch 0026 is danfreitas97's PR #363, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
 bugs independently. The full list of projects, people and documentation this
 port draws on, and how each is used, is in
 [ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).
