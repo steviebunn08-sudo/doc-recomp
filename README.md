@@ -41,7 +41,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| Current blocker | Getting through the prologue into gameplay; smoke effects look flat. Movies (opening cinematic, menu backdrop) and audio are missing |
+| Current blocker | The prologue plays far below real time: VU1 (the 3D geometry processor, emulated in software) takes the whole game thread. One VU1 program still builds incomplete packets. Movies (opening cinematic, menu backdrop) and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -234,6 +234,10 @@ which CMake applies to the submodule at configure time:
   didn't, and comparison flags were never set. That broke the game's
   animation and lighting maths. With them the Game Start prologue plays.
   They change the recompiler, so run `scripts/recomp.ps1` again.
+- `0029-upstream-pr306-vu1-commit-skip.patch`: upstream
+  [PR #306](https://github.com/ran-j/PS2Recomp/pull/306) by
+  **VariableDeclared**: the VU1 emulator skips bookkeeping on cycles where
+  nothing is due. About 14% less VU1 time in the prologue.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -242,7 +246,7 @@ here the watchdog lives in `runtime/` instead.
 
 Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
 contributors. Patch 0010 is Lautreck's upstream PR #372, patch 0011 is
-0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patches 0023 and 0024 are Lautreck's PRs #377 and #373, patch 0026 is danfreitas97's PR #363, patch 0027 is abilliontokens' PR #320, patch 0028 is VariableDeclared's PR #292, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
+0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patches 0023 and 0024 are Lautreck's PRs #377 and #373, patch 0026 is danfreitas97's PR #363, patch 0027 is abilliontokens' PR #320, patches 0028 and 0029 are VariableDeclared's PRs #292 and #306, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
 bugs independently. The full list of projects, people and documentation this
 port draws on, and how each is used, is in
 [ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).

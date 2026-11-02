@@ -140,7 +140,10 @@ Each stage is "done" when it has a checkable result, not just code.
   `sceVu0MulMatrix` order). Fixed by patch 0026; Game Start to recheck.
 - **Game Start: prologue breaks, then freezes on garbage** (2026-11-02,
   stop 26): fixed by patches 0027/0028 (VU0 vf0 and MAC flags); the
-  prologue plays. Open: flat-looking smoke, more XGKICK overflows.
+  prologue plays. The smoke is fine once it builds up. Open: the prologue
+  runs far below real time (VU1 interpreter ~100% of the game thread;
+  patch 0029 takes ~14% off), and one VU1 program still builds incomplete
+  packets (XGKICK overflows).
 - **Red tint over the first Training Mode corridor shots** (2026-11-02):
   a bug; fixed by patches 0027/0028.
 - **Missing: opening cinematic, menu backdrop, some menu effects**
