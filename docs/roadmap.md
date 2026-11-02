@@ -138,6 +138,8 @@ Each stage is "done" when it has a checkable result, not just code.
 - **3D a "jagged mess of rainbow colors"** (playtester, 2026-11-02, Game
   Start and Training Mode): most geometry collapsed to points (wrong
   `sceVu0MulMatrix` order). Fixed by patch 0026; Game Start to recheck.
+- **Game Start: prologue breaks, then freezes on garbage** (2026-11-02,
+  stop 26): bad GIF tags from a VU1 program (XGKICK overflow guard).
 - **Red tint over the first Training Mode corridor shots** (2026-11-02):
   intro effect or bug, to compare with PCSX2.
 - **Missing: opening cinematic, menu backdrop, some menu effects**

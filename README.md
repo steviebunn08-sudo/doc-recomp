@@ -41,7 +41,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| Current blocker | Checking Game Start and gameplay with the 3D fix, and a red tint on the first Training Mode shots. Movies (opening cinematic, menu backdrop) and audio are missing |
+| Current blocker | Game Start: the prologue's first 3D shot renders, then the next scenes break and freeze (boot stop 26: a VU1 program builds bad graphics packets). Movies (opening cinematic, menu backdrop) and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
