@@ -1,0 +1,139 @@
+Upstream PR #292 by VariableDeclared (https://github.com/ran-j/PS2Recomp/pull/292): set VU0
+macro-mode MAC flags and keep VF0 constant. FMAC ops now set the MAC zero/sign bits (and status
+Z/S); an op whose destination is VF0 restores (0, 0, 0, 1) after the flags are taken; QMTC2 to
+VF0 is dropped. Recompiler and runtime-macro changes only (no tests in the PR's runtime part).
+Needs the game code regenerated. DoC stop 26: the game uses the `vsub vf0, vfA, vfB` + `cfc2 vi17`
+compare idiom; before, every such compare took the same branch and vf0 was left corrupted. With
+0027 and 0028 the Game Start prologue plays (it froze on garbage before).
+
+diff --git a/ps2xRecomp/include/ps2recomp/Translators/vu_translator.h b/ps2xRecomp/include/ps2recomp/Translators/vu_translator.h
+index fb672b604..5a58ebc2c 100644
+--- a/ps2xRecomp/include/ps2recomp/Translators/vu_translator.h
++++ b/ps2xRecomp/include/ps2recomp/Translators/vu_translator.h
+@@ -15,6 +15,8 @@ namespace ps2recomp
+         std::string translate(const Instruction &inst);
+ 
+     private:
++        std::string translateUnfixed(const Instruction &inst);
++
+         CodeGenerator &m_codeGenerator;
+     };
+ }
+diff --git a/ps2xRecomp/src/lib/vu_translator.cpp b/ps2xRecomp/src/lib/vu_translator.cpp
+index d0fc95d56..cea838537 100644
+--- a/ps2xRecomp/src/lib/vu_translator.cpp
++++ b/ps2xRecomp/src/lib/vu_translator.cpp
+@@ -16,7 +16,78 @@ namespace ps2recomp
+     {
+     }
+ 
++    namespace
++    {
++        constexpr uint32_t kCop2Co = 0x10u;
++
++        // What a COP2 macro op writes, for the epilogue below.
++        struct MacroOpDest
++        {
++            bool setsMac = false; // FMAC op: updates MAC/status from its result
++            bool toAcc = false;   // result goes to ACC rather than a VF register
++            int vf = -1;          // VF register written, if any
++        };
++
++        MacroOpDest macroOpDest(uint32_t raw)
++        {
++            MacroOpDest d;
++            const uint32_t funct = raw & 0x3Fu;
++            const int ft = static_cast<int>((raw >> 16) & 0x1Fu);
++            const int fd = static_cast<int>((raw >> 6) & 0x1Fu);
++            if (funct < 0x3Cu)
++            {
++                if (funct >= 0x30u)
++                    return d; // integer ops and VCALLMS
++                d.vf = fd;
++                // MAX/MINI (bc, i and plain forms) leave the flags alone.
++                const bool maxMin = (funct >= 0x10u && funct <= 0x17u) || funct == 0x1Du || funct == 0x1Fu ||
++                                    funct == 0x2Bu || funct == 0x2Fu;
++                d.setsMac = !maxMin;
++                return d;
++            }
++            const uint32_t op2 = (((raw >> 6) & 0x1Fu) << 2) | (raw & 0x3u);
++            const bool accOp = op2 <= 0x0Fu || (op2 >= 0x18u && op2 <= 0x1Cu) || op2 == 0x1Eu ||
++                               (op2 >= 0x20u && op2 <= 0x2Au) || op2 == 0x2Cu || op2 == 0x2Du || op2 == 0x2Eu;
++            if (accOp)
++            {
++                d.toAcc = true;
++                d.setsMac = true;
++                return d;
++            }
++            // ITOF/FTOI, ABS, MOVE, MR32, LQI, LQD, MFIR write ft.
++            if ((op2 >= 0x10u && op2 <= 0x17u) || op2 == 0x1Du || op2 == 0x30u || op2 == 0x31u ||
++                op2 == 0x34u || op2 == 0x36u || op2 == 0x3Du)
++                d.vf = ft;
++            return d;
++        }
++    }
++
++    // Applies what every COP2 macro op shares on top of its own translation:
++    // FMAC ops set the MAC flags (and status Z/S) from the fields they write,
++    // which games read with CFC2 to compare vectors (often via a write to
++    // VF0), and VF0 is hardwired to (0,0,0,1), so writes to it are dropped.
+     std::string VuTranslator::translate(const Instruction &inst)
++    {
++        std::string code = translateUnfixed(inst);
++        const uint8_t format = inst.rs;
++        if (format == COP2_QMTC2 && inst.rd == 0)
++            return "// QMTC2 to VF0 ignored";
++        if (format < kCop2Co)
++            return code;
++
++        const MacroOpDest d = macroOpDest(inst.raw);
++        const uint32_t dest = (inst.raw >> 21) & 0xFu;
++        if (d.setsMac)
++        {
++            const std::string result = d.toAcc ? "ctx->vu0_acc" : fmt::format("ctx->vu0_vf[{}]", d.vf);
++            code += fmt::format(" PS2_VU0_SET_MAC(ctx, {}, 0x{:X}u);", result, dest);
++        }
++        if (d.vf == 0)
++            code += " ctx->vu0_vf[0] = _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f);";
++        return code;
++    }
++
++    std::string VuTranslator::translateUnfixed(const Instruction &inst)
+     {
+         uint8_t format = inst.rs; // Use parsed rs field for COP2 format
+         uint8_t rt = inst.rt;
+diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
+index 0485d5006..dc6261def 100644
+--- a/ps2xRuntime/include/ps2_runtime_macros.h
++++ b/ps2xRuntime/include/ps2_runtime_macros.h
+@@ -959,6 +959,30 @@ inline __m128i ps2_qfsrv(__m128i rs, __m128i rt, uint32_t sa)
+ #define PS2_PEXEW(rs) _mm_shuffle_epi32(rs, _MM_SHUFFLE(2, 3, 0, 1))
+ #define PS2_PROT3W(rs) _mm_shuffle_epi32(rs, _MM_SHUFFLE(0, 3, 2, 1))
+ 
++// VU0 macro-mode MAC flags for the fields in dest (bit 3 = x ... bit 0 = w): zero in
++// bits 0-3, sign in bits 4-7 (overflow and underflow are not modelled). The status
++// register keeps Z/S and their sticky copies.
++static inline void ps2_vu0_set_mac(R5900Context *ctx, __m128 result, uint32_t dest)
++{
++    float lanes[4];
++    std::memcpy(lanes, &result, sizeof(lanes));
++    uint32_t mac = 0u;
++    for (int lane = 0; lane < 4; ++lane)
++    {
++        const uint32_t bit = 3u - static_cast<uint32_t>(lane);
++        if (!(dest & (1u << bit)))
++            continue;
++        if (lanes[lane] == 0.0f)
++            mac |= 1u << bit;
++        if (std::signbit(lanes[lane]))
++            mac |= 1u << (bit + 4u);
++    }
++    ctx->vu0_mac_flags = mac;
++    const uint16_t zs = static_cast<uint16_t>(((mac & 0x0Fu) ? 0x1u : 0u) | ((mac & 0xF0u) ? 0x2u : 0u));
++    ctx->vu0_status = static_cast<uint16_t>((ctx->vu0_status & ~0x3u) | zs | (zs << 6));
++}
++#define PS2_VU0_SET_MAC(ctx_ptr, result, dest) ps2_vu0_set_mac((ctx_ptr), (result), (dest))
++
+ // Additional VU0 operations
+ #define PS2_VSQRT(x) sqrtf(x)
+ #define PS2_VRSQRT(x) (1.0f / sqrtf(x))

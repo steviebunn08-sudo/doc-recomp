@@ -139,11 +139,10 @@ Each stage is "done" when it has a checkable result, not just code.
   Start and Training Mode): most geometry collapsed to points (wrong
   `sceVu0MulMatrix` order). Fixed by patch 0026; Game Start to recheck.
 - **Game Start: prologue breaks, then freezes on garbage** (2026-11-02,
-  stop 26): XGKICK starts at the wrong VU1 address, so it reads vertex
-  data as GIF tags. Ruled out so far: upstream VU1 fixes #418/#312/#305,
-  VIF1 double buffering, split VIF commands.
+  stop 26): fixed by patches 0027/0028 (VU0 vf0 and MAC flags); the
+  prologue plays. Open: flat-looking smoke, more XGKICK overflows.
 - **Red tint over the first Training Mode corridor shots** (2026-11-02):
-  intro effect or bug, to compare with PCSX2.
+  a bug; fixed by patches 0027/0028.
 - **Missing: opening cinematic, menu backdrop, some menu effects**
   (2026-11-01). The first two are probably video playback (stage 6).
 - **Menu offset and missing background** (2026-11-01, against PS2 footage):

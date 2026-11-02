@@ -28,25 +28,25 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-02 (3D scenes render correctly).*
+*Updated at each milestone. Last update: 2026-11-02 (Game Start prologue plays).*
 
 **Pre-alpha: not playable yet.**
 
 | Area | State |
 |---|---|
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
-| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. **3D scenes render**: Training Mode shows a full 3D corridor with an enemy and detailed character close-ups (fixed by patch 0026; before it, most 3D geometry collapsed to points). Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
+| Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. **3D scenes render**: Training Mode shows a full 3D corridor with an enemy and detailed character close-ups (fixed by patch 0026; before it, most 3D geometry collapsed to points). **Game Start's prologue cutscene plays** with subtitles (patches 0027/0028). Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
 | Speed | The title screen runs at playable speed on a modern CPU (software renderer, multithreaded) |
 | Audio | None yet (the sound driver runs; nothing reaches the speakers) |
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| Current blocker | Game Start: the prologue's first 3D shot renders, then the next scenes break and freeze (boot stop 26: a VU1 program builds bad graphics packets). Movies (opening cinematic, menu backdrop) and audio are missing |
+| Current blocker | Getting through the prologue into gameplay; smoke effects look flat. Movies (opening cinematic, menu backdrop) and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
 title sequence without crashes (stop 21), main menu with working controller
-input (stop 22), font text and the Tutorial Menu (stop 24), 3D scenes in Training Mode (stop 25). Every
+input (stop 22), font text and the Tutorial Menu (stop 24), 3D scenes in Training Mode (stop 25), the Game Start prologue (stop 26). Every
 stop and its fix is recorded in
 [ps2-recomp-toolkit's game note](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/games/SLUS-21419.md).
 
@@ -226,6 +226,14 @@ which CMake applies to the submodule at configure time:
   [PR #363](https://github.com/ran-j/PS2Recomp/pull/363) by **danfreitas97**:
   a matrix helper multiplied in the wrong order, which collapsed most 3D
   geometry to single points. With it, 3D scenes render.
+- `0027-upstream-pr320-vu0-vf0-hardwired.patch` and
+  `0028-upstream-pr292-vu0-mac-flags-vf0.patch`: upstream
+  [PR #320](https://github.com/ran-j/PS2Recomp/pull/320) by **abilliontokens**
+  and [PR #292](https://github.com/ran-j/PS2Recomp/pull/292) by
+  **VariableDeclared**: a vector register that must always hold (0,0,0,1)
+  didn't, and comparison flags were never set. That broke the game's
+  animation and lighting maths. With them the Game Start prologue plays.
+  They change the recompiler, so run `scripts/recomp.ps1` again.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -234,7 +242,7 @@ here the watchdog lives in `runtime/` instead.
 
 Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
 contributors. Patch 0010 is Lautreck's upstream PR #372, patch 0011 is
-0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patches 0023 and 0024 are Lautreck's PRs #377 and #373, patch 0026 is danfreitas97's PR #363, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
+0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patches 0023 and 0024 are Lautreck's PRs #377 and #373, patch 0026 is danfreitas97's PR #363, patch 0027 is abilliontokens' PR #320, patch 0028 is VariableDeclared's PR #292, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
 bugs independently. The full list of projects, people and documentation this
 port draws on, and how each is used, is in
 [ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).
