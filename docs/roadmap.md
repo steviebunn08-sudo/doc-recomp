@@ -156,6 +156,11 @@ Each stage is "done" when it has a checkable result, not just code.
 - **Subtitles missing** (playtester, 2026-11-03): some do render in scripted
   runs ("Good evening, Mr. Valentine.", "What's going on?"), so likely missing
   in particular scenes or for stretches; to narrow down.
+- **HD texture pack** (2026-11-03, for later): a 4K AI-upscaled PCSX2 pack for
+  this disc (folder `SLUS-21419`) by 1vierock, now offered through
+  [the creator's page](https://sites.google.com/view/vierockretrohd/ps2/ff7-dirge)
+  (Ko-fi). Needs PCSX2-style texture hashing and a renderer above native
+  resolution; players supply the pack themselves, never bundled.
 - **Speed** (playtester, 2026-11-03): "the speed of everything is atrocious".
   Plan: compiled VU1 (BigDaddyJRich fork / BT3 generator), then gta-vcs-recomp's
   cheaper perf fixes, then paraLLEl-GS. See the toolkit's docs/other-recomps.md.
