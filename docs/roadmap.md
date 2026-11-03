@@ -174,8 +174,11 @@ Each stage is "done" when it has a checkable result, not just code.
   tiling seams) and GPU time. Needs texture replacement (PCSX2-style hashing;
   BT3-Recomp has it) and rendering above native resolution first.
 - **Speed** (playtester, 2026-11-03): "the speed of everything is atrocious".
-  Plan: compiled VU1 (BigDaddyJRich fork / BT3 generator), then gta-vcs-recomp's
-  cheaper perf fixes, then paraLLEl-GS. See the toolkit's docs/other-recomps.md.
+  Plan (updated 2026-11-05): PCSX2's microVU through kzvu (KillzoneRecomp, as
+  packaged in PS2Recomp-Fixer) instead of interpreting VU1; then from Fixer:
+  SPU2 (sound), IPU (movies), PCSX2 hardware GS. Earlier candidates (hctp
+  compiled VU1, BT3 generator, paraLLEl-GS) stay as fallbacks. See the
+  toolkit's docs/other-recomps.md.
 - **Missing: opening cinematic, menu backdrop, some menu effects**
   (2026-11-01). The first two are probably video playback (stage 6).
 - **Menu offset and missing background** (2026-11-01, against PS2 footage):
