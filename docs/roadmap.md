@@ -164,6 +164,15 @@ Each stage is "done" when it has a checkable result, not just code.
   **Release plan:** the launcher (or installer) offers an optional "add HD
   texture pack" drop-in step, and links to the creator's page as the place to
   get it, with credit. The port works the same without a pack.
+- **Option: make HD textures locally** (2026-11-03, potential): ship a tool,
+  not a pack. An optional launcher step dumps the textures the game draws
+  (from the player's own disc), upscales them on the player's PC with a free
+  model (e.g. Real-ESRGAN; check each model's licence), and saves them in the
+  PCSX2-style layout the texture loader reads. Nothing derived from the game
+  is distributed, as with building from the player's own ISO. Hard parts:
+  coverage (only drawn textures get dumped), cleanup (alpha edges, text/HUD,
+  tiling seams) and GPU time. Needs texture replacement (PCSX2-style hashing;
+  BT3-Recomp has it) and rendering above native resolution first.
 - **Speed** (playtester, 2026-11-03): "the speed of everything is atrocious".
   Plan: compiled VU1 (BigDaddyJRich fork / BT3 generator), then gta-vcs-recomp's
   cheaper perf fixes, then paraLLEl-GS. See the toolkit's docs/other-recomps.md.
