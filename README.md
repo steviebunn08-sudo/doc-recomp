@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-02 (prologue renders Vincent and the town).*
+*Updated at each milestone. Last update: 2026-11-03 (fixes from other PS2 ports; speed is next).*
 
 **Pre-alpha: not playable yet.**
 
@@ -41,7 +41,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| Current blocker | In the prologue's town scene the soldiers have rainbow textures; the prologue still runs below real time (VU1 emulation is the cost). Movies (opening cinematic, menu backdrop) and audio are missing |
+| Current blocker | Speed: the game runs far below real time (VU1, the 3D geometry processor, is emulated instruction by instruction). Also: some subtitles missing, interlacing scanlines, rainbow textures on some characters. Movies and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -242,6 +242,15 @@ which CMake applies to the submodule at configure time:
   (write cycle CL = 0) was handled wrongly, so the stream of 3D data went
   out of step and corrupted the geometry processor's memory. This was the
   "rainbow mess" and the frozen prologue.
+- `0031`, `0032`, `0033`: fixes found by surveying other PS2 ports
+  (`docs/other-recomps.md` in the toolkit): upstream
+  [PR #316](https://github.com/ran-j/PS2Recomp/pull/316) by **abilliontokens**
+  (float-to-integer conversion truncates), upstream
+  [PR #293](https://github.com/ran-j/PS2Recomp/pull/293) by
+  **VariableDeclared** (clip tests), and four fixes from
+  [gta-vcs-recomp](https://github.com/gothamor/gta-vcs-recomp) by **gothamor**
+  (64-bit branch compares, a VU0 call address, a colour format, a draw-list
+  limit). They change the recompiler: run `scripts/recomp.ps1` again.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -250,7 +259,7 @@ here the watchdog lives in `runtime/` instead.
 
 Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
 contributors. Patch 0010 is Lautreck's upstream PR #372, patch 0011 is
-0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patches 0023 and 0024 are Lautreck's PRs #377 and #373, patch 0026 is danfreitas97's PR #363, patch 0027 is abilliontokens' PR #320, patches 0028 and 0029 are VariableDeclared's PRs #292 and #306, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
+0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patches 0023 and 0024 are Lautreck's PRs #377 and #373, patch 0026 is danfreitas97's PR #363, patch 0027 is abilliontokens' PR #320, patches 0028, 0029 and 0032 are VariableDeclared's PRs #292, #306 and #293, patch 0031 is abilliontokens' PR #316, patch 0033 carries fixes from gothamor's gta-vcs-recomp, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
 bugs independently. The full list of projects, people and documentation this
 port draws on, and how each is used, is in
 [ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).

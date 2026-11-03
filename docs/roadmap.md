@@ -148,6 +148,17 @@ Each stage is "done" when it has a checkable result, not just code.
   texture/palette or environment map; a flat yellow triangle top right.
 - **Red tint over the first Training Mode corridor shots** (2026-11-02):
   a bug; fixed by patches 0027/0028.
+- **Visible interlacing scanlines** (playtester, 2026-11-03): the game renders
+  interlaced fields (half the lines per frame). Options: blend the two fields
+  (deinterlace in the presenter) or make the game render full frames (a
+  "no-interlace" patch, as PCSX2's widescreen/no-interlace patch sets do);
+  check how gta-vcs-recomp and BT3-Recomp handle it first.
+- **Subtitles missing** (playtester, 2026-11-03): some do render in scripted
+  runs ("Good evening, Mr. Valentine.", "What's going on?"), so likely missing
+  in particular scenes or for stretches; to narrow down.
+- **Speed** (playtester, 2026-11-03): "the speed of everything is atrocious".
+  Plan: compiled VU1 (BigDaddyJRich fork / BT3 generator), then gta-vcs-recomp's
+  cheaper perf fixes, then paraLLEl-GS. See the toolkit's docs/other-recomps.md.
 - **Missing: opening cinematic, menu backdrop, some menu effects**
   (2026-11-01). The first two are probably video playback (stage 6).
 - **Menu offset and missing background** (2026-11-01, against PS2 footage):
