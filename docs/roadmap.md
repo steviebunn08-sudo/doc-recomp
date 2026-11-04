@@ -164,6 +164,11 @@ Each stage is "done" when it has a checkable result, not just code.
   **Release plan:** the launcher (or installer) offers an optional "add HD
   texture pack" drop-in step, and links to the creator's page as the place to
   get it, with credit. The port works the same without a pack.
+  **Pipeline: generic, not tied to one pack.** Texture replacement uses PCSX2's texture hashing and folder
+  layout (a `SLUS-21419` folder of replacement images), so any PCSX2-format pack for this disc works: 1vierock's,
+  another creator's, or one players make. The launcher lets players pick their pack folder. **Development and
+  testing use 1vierock's "Dirge of Cerberus: Final Fantasy VII HD 4k" (bought by the playtester; never
+  committed or shared).**
 - **Option: depth of field** (playtester wish, 2026-11-04): a post-processing pass in the GPU renderer (needs
   PCSX2's hardware GS for the depth buffer), tuned once to DoC's depth range, applied before the HUD so
   subtitles / crosshair / menus stay sharp. Optional and off by default, in the settings: an on/off toggle,
