@@ -164,6 +164,11 @@ Each stage is "done" when it has a checkable result, not just code.
   **Release plan:** the launcher (or installer) offers an optional "add HD
   texture pack" drop-in step, and links to the creator's page as the place to
   get it, with credit. The port works the same without a pack.
+- **Option: depth of field** (playtester wish, 2026-11-04): a post-processing pass in the GPU renderer (needs
+  PCSX2's hardware GS for the depth buffer), tuned once to DoC's depth range, applied before the HUD so
+  subtitles / crosshair / menus stay sharp. Optional and off by default; modes "cutscenes only" and "always"
+  (focus on what the crosshair points at, so aiming isn't hurt). A ReShade route on the DX11 renderer is a
+  cheaper first experiment.
 - **Option: make HD textures locally** (2026-11-03, potential): ship a tool,
   not a pack. An optional launcher step dumps the textures the game draws
   (from the player's own disc), upscales them on the player's PC with a free
