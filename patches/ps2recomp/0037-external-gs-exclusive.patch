@@ -1,0 +1,111 @@
+ps2-recomp-toolkit patch 0037: external GS exclusive (builds on 0035/0036).
+With an external GS attached (hooks().exclusive), the GIF arbiter hands the runtime's own GS only the packets
+whose effects the runtime reads back: A+D writes to SIGNAL / FINISH / LABEL and TRXDIR with XDIR = 1. Uploads,
+CLUT loads and draws go to the external GS alone, and local -> host transfers are filled from it (readFifo into
+the game's buffer). Filter after PS2Recomp-Fixer by She39 (dodBuiltinGsNeedsPacket, GPL-3.0), which notes
+KillzoneRecomp's "exclusive host GS" does the same. DoC: 8-18 -> 38-54 fields/s with PCSX2's GS.
+Written with Claude (Anthropic) for the DoC port.
+diff --git a/ps2xRuntime/include/runtime/ps2tk_gs_hooks.h b/ps2xRuntime/include/runtime/ps2tk_gs_hooks.h
+index 629e2ba..1f0c866 100644
+--- a/ps2xRuntime/include/runtime/ps2tk_gs_hooks.h
++++ b/ps2xRuntime/include/runtime/ps2tk_gs_hooks.h
+@@ -23,6 +23,10 @@ namespace ps2tk_gs
+         // Game thread: the next sizeBytes of a local -> host transfer already sent through gif() (drained so the
+         // external GS's transfer state advances; the runtime's own GS supplies the bytes).
+         void (*readFifo)(uint8_t *dst, uint32_t sizeBytes) = nullptr;
++        // Set with gif (patch 0037): the external GS draws everything and serves local -> host reads, so the
++        // runtime's own GS only gets the packets whose effects the runtime reads back (SIGNAL / FINISH / LABEL,
++        // TRXDIR with XDIR = 1), and readFifo fills the game's buffer (after PS2Recomp-Fixer by She39).
++        bool exclusive = false;
+     };
+ 
+     Hooks &hooks();
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 3837a1b..6340caf 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -1746,8 +1746,13 @@ uint32_t GS::consumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes)
+     const uint32_t count = m_backend ? m_backend->ConsumeLocalToHostBytes(dst, maxBytes) : 0u;
+     if (count != 0u && ps2tk_gs::hooks().readFifo)
+     {
+-        std::vector<uint8_t> scratch(count); // the external GS's copy of the same transfer, discarded
+-        ps2tk_gs::hooks().readFifo(scratch.data(), count);
++        if (ps2tk_gs::hooks().exclusive && dst)
++            ps2tk_gs::hooks().readFifo(dst, count); // the external GS drew it: its pixels (patch 0037)
++        else
++        {
++            std::vector<uint8_t> scratch(count); // the external GS's copy of the same transfer, discarded
++            ps2tk_gs::hooks().readFifo(scratch.data(), count);
++        }
+     }
+     return count;
+ }
+diff --git a/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp b/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp
+index c0507c7..34b3c98 100644
+--- a/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp
++++ b/ps2xRuntime/src/lib/gs/ps2_gif_arbiter.cpp
+@@ -1,4 +1,5 @@
+ #include "runtime/gs/ps2_gif_arbiter.h"
++#include "runtime/ps2tk_gs_hooks.h"
+ #include <algorithm>
+ #include <cstring>
+ 
+@@ -19,10 +20,58 @@ bool GifArbiter::isImagePacket(const uint8_t *data, uint32_t sizeBytes)
+     return flg == 2u || flg == 3u;
+ }
+ 
++namespace
++{
++    // External GS exclusive (patch 0037, after PS2Recomp-Fixer by She39, who notes KillzoneRecomp's "exclusive host
++    // GS" does the same): the runtime's own GS only needs packets that change state the game reads back through
++    // it: A+D writes to SIGNAL / FINISH / LABEL (0x60-0x62) and TRXDIR with XDIR = 1 (a GS -> host transfer).
++    // Uploads, CLUT loads and draws are drawn by the external GS alone.
++    bool ownGsNeedsPacket(const uint8_t *data, uint32_t size)
++    {
++        const uint32_t qwords = size / 16u;
++        uint32_t q = 0;
++        while (q < qwords)
++        {
++            uint64_t lo, hi;
++            std::memcpy(&lo, data + q * 16u, 8);
++            std::memcpy(&hi, data + q * 16u + 8u, 8);
++            ++q;
++            const uint32_t nloop = static_cast<uint32_t>(lo & 0x7FFFu);
++            const uint32_t flg = static_cast<uint32_t>((lo >> 58) & 3u);
++            uint32_t nreg = static_cast<uint32_t>((lo >> 60) & 0xFu);
++            if (nreg == 0u)
++                nreg = 16u;
++            if (flg == 0u)
++            {
++                for (uint32_t l = 0; l < nloop; ++l)
++                    for (uint32_t r = 0; r < nreg; ++r, ++q)
++                    {
++                        if (q >= qwords)
++                            return false;
++                        if (((hi >> (4u * r)) & 0xFu) != 0xEu)
++                            continue;
++                        const uint8_t addr = data[q * 16u + 8u];
++                        if (addr >= 0x60u && addr <= 0x62u)
++                            return true;
++                        if (addr == 0x53u && (data[q * 16u] & 3u) == 1u)
++                            return true;
++                    }
++            }
++            else if (flg == 1u)
++                q += (nloop * nreg + 1u) / 2u;
++            else
++                q += nloop; // IMAGE (and FLG 3, which acts like it)
++        }
++        return false;
++    }
++}
++
+ void GifArbiter::submit(GifPathId pathId, const uint8_t *data, uint32_t sizeBytes, bool path2DirectHl)
+ {
+     if (!data || sizeBytes < 16 || !m_processFn)
+         return;
++    if (ps2tk_gs::hooks().exclusive && !ownGsNeedsPacket(data, sizeBytes))
++        return;
+ 
+     GifArbiterPacket pkt;
+     pkt.pathId = pathId;

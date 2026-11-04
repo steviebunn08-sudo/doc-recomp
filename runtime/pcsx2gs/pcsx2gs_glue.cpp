@@ -119,6 +119,8 @@ namespace
         h.vsync = &dodpcsx2::vsync;
         h.reset = &countedReset;
         h.readFifo = &dodpcsx2::readFifo;
+        // PS2TK_GS_BUILTIN=1 (tests): our software GS keeps drawing everything too (slow; for comparisons).
+        h.exclusive = std::getenv("PS2TK_GS_BUILTIN") == nullptr;
         std::fprintf(stderr, "[gs] PCSX2's GS presents (pcsx2gs.dll)\n");
         return true;
     }
