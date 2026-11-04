@@ -1,0 +1,216 @@
+ps2-recomp-toolkit patch 0036: external GS picture (builds on 0035).
+- libgraph HLE register writes (draw environments via applyGsRegPairs, clears) also go to the external GS as
+  A+D packets on PATH1 (ps2tk_gs::adWrites); without them PCSX2's GS never got the context-2 FRAME/SCISSOR the
+  game's final copy uses, and the picture stayed black.
+- SMODE1 set for NTSC/PAL in GsSetCrt and the sceGsResetGraph HLE (values from PS2Recomp-Fixer by She39);
+  PCSX2's GS reads SMODE1.CMOD for the video mode.
+- Runtime frame upload always runs; hostTick while the external GS presents; native GIF shortcut chains off
+  while a gif hook is set; local->host transfers drained through hooks().readFifo.
+Written with Claude (Anthropic) for the DoC port.
+diff --git a/ps2xRuntime/include/runtime/ps2tk_gs_hooks.h b/ps2xRuntime/include/runtime/ps2tk_gs_hooks.h
+index 8912ec4..629e2ba 100644
+--- a/ps2xRuntime/include/runtime/ps2tk_gs_hooks.h
++++ b/ps2xRuntime/include/runtime/ps2tk_gs_hooks.h
+@@ -20,9 +20,17 @@ namespace ps2tk_gs
+         void (*gif)(int path, const uint8_t *data, uint32_t sizeBytes) = nullptr;
+         void (*vsync)(const GSRegisters &regs) = nullptr;
+         void (*reset)() = nullptr;
++        // Game thread: the next sizeBytes of a local -> host transfer already sent through gif() (drained so the
++        // external GS's transfer state advances; the runtime's own GS supplies the bytes).
++        void (*readFifo)(uint8_t *dst, uint32_t sizeBytes) = nullptr;
+     };
+ 
+     Hooks &hooks();
+     // The external GS presents (attach succeeded): the runtime skips its own frame upload.
+     bool &presenting();
++
++    // GS register writes the runtime makes itself, not through the GIF (libgraph HLE: draw environments, clears),
++    // handed to the external GS as one A+D packet on PATH1 (XGKICK packets arrive whole, so PATH1 is never left
++    // mid-packet). regs[i] / values[i] pairs; no-op without a gif hook.
++    void adWrites(const uint8_t *regs, const uint64_t *values, uint32_t count);
+ }
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+index 52fdd70..e8ac4e6 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+@@ -72,6 +72,13 @@ namespace ps2_stubs
+             runtime->gs().writeRegister(static_cast<uint8_t>(clear.xyz2a.reg & 0xFFu), clear.xyz2a.value);
+             runtime->gs().writeRegister(static_cast<uint8_t>(clear.xyz2b.reg & 0xFFu), clear.xyz2b.value);
+             runtime->gs().writeRegister(static_cast<uint8_t>(clear.testb.reg & 0xFFu), clear.testb.value);
++            // External GS (patch 0036): the same clear as an A+D packet.
++            const uint8_t regs[6] = {static_cast<uint8_t>(clear.testa.reg), static_cast<uint8_t>(clear.prim.reg),
++                                     static_cast<uint8_t>(clear.rgbaq.reg), static_cast<uint8_t>(clear.xyz2a.reg),
++                                     static_cast<uint8_t>(clear.xyz2b.reg), static_cast<uint8_t>(clear.testb.reg)};
++            const uint64_t values[6] = {clear.testa.value, clear.prim.value, clear.rgbaq.value,
++                                        clear.xyz2a.value, clear.xyz2b.value, clear.testb.value};
++            ps2tk_gs::adWrites(regs, values, 6u);
+         }
+ 
+         void refreshPacketBuilderPendingCount(uint8_t *rdram, PS2Runtime *runtime, uint32_t stateAddr);
+@@ -760,6 +767,12 @@ namespace ps2_stubs
+ 
+             if (runtime)
+             {
++                // SMODE1 as the BIOS SetGsCrt programs it (values from PS2Recomp-Fixer by She39). A GS that reads
++                // SMODE1.CMOD (PCSX2's GSState::GetVideoMode) takes 0 for VESA and shows nothing for NTSC output.
++                if ((omode & 0xFFu) == 3u || (omode & 0xFFu) == 1u)
++                    runtime->memory().gs().smode1 = 0x740836504ull; // CMOD 3 (PAL)
++                else
++                    runtime->memory().gs().smode1 = 0x740834504ull; // CMOD 2 (NTSC), LC 32, RC 4
+                 uint32_t pktAddr = runtime->guestMalloc(128u, 16u);
+                 if (pktAddr != 0u)
+                 {
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+index 5d6b805..dfa4d5a 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+@@ -1,6 +1,7 @@
+ #include <algorithm>
+ #include <cctype>
+ #include "doc_iso.h"
++#include "runtime/ps2tk_gs_hooks.h"
+ 
+ namespace
+ {
+@@ -1975,6 +1976,8 @@ namespace
+         for (size_t i = 0; i < pairCount; ++i)
+         {
+             runtime->gs().writeRegister(static_cast<uint8_t>(pairs[i].reg & 0xFFu), pairs[i].value);
++            const uint8_t reg = static_cast<uint8_t>(pairs[i].reg & 0xFFu);
++            ps2tk_gs::adWrites(&reg, &pairs[i].value, 1u); // external GS (patch 0036)
+         }
+     }
+ 
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+index 52c5119..e2ea45b 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+@@ -18,6 +18,22 @@ namespace ps2_syscalls
+ 
+             gs.smode2 = smode2;
+ 
++            // The BIOS also programs SMODE1 (PLL, colour subcarrier) for the mode; the kernel's mode codes are
++            // 2 = NTSC, 3 = PAL. A GS that reads SMODE1.CMOD (PCSX2's GSState::GetVideoMode) takes 0 for VESA.
++            // Values from PS2Recomp-Fixer by She39 ("as the BIOS writes it").
++            // Some callers pass 0 = NTSC / 1 = PAL instead, so both are taken.
++            if (videoMode == 2 || videoMode == 0)
++                gs.smode1 = 0x740834504ull; // CMOD 2 (NTSC), LC 32, RC 4
++            else if (videoMode == 3 || videoMode == 1)
++                gs.smode1 = 0x740836504ull; // CMOD 3 (PAL)
++            static bool logged = false;
++            if (!logged)
++            {
++                logged = true;
++                std::fprintf(stderr, "[gs] GsSetCrt interlaced %d mode %d frame %d -> smode1 %llx\n", interlaced,
++                             videoMode, frameMode, static_cast<unsigned long long>(gs.smode1));
++            }
++
+             // Keep CRT1 enabled after the BIOS syscall selects a display mode.
+             if ((gs.pmode & 0x3ull) == 0ull)
+             {
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 78101dd..3837a1b 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -1,6 +1,7 @@
+ #include <cstdlib>
+ #include "runtime/gs/gs_frontend.h"
+ #include "runtime/gs/gs_cpu_backend.h"
++#include "runtime/ps2tk_gs_hooks.h"
+ #include "ps2_log.h"
+ #include "runtime/ps2_memory.h"
+ #include <atomic>
+@@ -1742,7 +1743,13 @@ uint32_t GS::consumeLocalToHostBytes(uint8_t *dst, uint32_t maxBytes)
+ {
+     sync();
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+-    return m_backend ? m_backend->ConsumeLocalToHostBytes(dst, maxBytes) : 0u;
++    const uint32_t count = m_backend ? m_backend->ConsumeLocalToHostBytes(dst, maxBytes) : 0u;
++    if (count != 0u && ps2tk_gs::hooks().readFifo)
++    {
++        std::vector<uint8_t> scratch(count); // the external GS's copy of the same transfer, discarded
++        ps2tk_gs::hooks().readFifo(scratch.data(), count);
++    }
++    return count;
+ }
+ 
+ void GS::setRasterBackend(std::unique_ptr<GSRasterBackend> backend)
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+index 14a76df..6ee92e9 100644
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -2346,6 +2346,9 @@ bool PS2Memory::tryProcessNativeGifImageUploadChain(GS &gs, uint32_t tadr, uint3
+     static constexpr uint32_t D_STAT = 0x1000E010u;
+     static constexpr uint32_t D_CTRL = 0x1000E000u;
+ 
++    if (ps2tk_gs::hooks().gif)
++        return false; // the shortcut skips submitGifPacket, where an external GS takes the stream
++
+     if (!m_rdram || !m_gsVRAM || m_path3Masked)
+         return false;
+     if (m_gifArbiter && !m_gifArbiter->empty())
+@@ -2538,6 +2541,9 @@ bool PS2Memory::tryProcessNativeGifPackedChain(GS &gs, uint32_t tadr, uint32_t c
+     static constexpr uint32_t D_STAT = 0x1000E010u;
+     static constexpr uint32_t D_CTRL = 0x1000E000u;
+ 
++    if (ps2tk_gs::hooks().gif)
++        return false; // the shortcut skips submitGifPacket, where an external GS takes the stream
++
+     if (!m_rdram || !m_gsVRAM || m_path3Masked)
+         return false;
+     if (m_gifArbiter && !m_gifArbiter->empty())
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 9cce1af..3f95aea 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -2568,13 +2568,11 @@ void PS2Runtime::run()
+         });
+         uint32_t presentWidth = FB_WIDTH;
+         uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
+-        if (ps2tk_gs::presenting())
+-        {
+-            if (ps2tk_gs::hooks().hostTick)
+-                ps2tk_gs::hooks().hostTick();
+-        }
+-        else
+-            UploadFrame(frameTex, this, presentWidth, presentHeight);
++        // UploadFrame also latches the presentation frame (the vsync handshake the runtime paces against), so it
++        // runs even while an external GS presents; its picture is simply covered by the external GS window.
++        if (ps2tk_gs::presenting() && ps2tk_gs::hooks().hostTick)
++            ps2tk_gs::hooks().hostTick();
++        UploadFrame(frameTex, this, presentWidth, presentHeight);
+ 
+         BeginDrawing();
+         ClearBackground(BLACK);
+diff --git a/ps2xRuntime/src/lib/ps2tk_gs_hooks.cpp b/ps2xRuntime/src/lib/ps2tk_gs_hooks.cpp
+index 50bf401..7c83d81 100644
+--- a/ps2xRuntime/src/lib/ps2tk_gs_hooks.cpp
++++ b/ps2xRuntime/src/lib/ps2tk_gs_hooks.cpp
+@@ -1,5 +1,7 @@
+ #include "runtime/ps2tk_gs_hooks.h"
+ 
++#include <vector>
++
+ namespace ps2tk_gs
+ {
+     Hooks &hooks()
+@@ -13,4 +15,19 @@ namespace ps2tk_gs
+         static bool p = false;
+         return p;
+     }
++
++    void adWrites(const uint8_t *regs, const uint64_t *values, uint32_t count)
++    {
++        if (!hooks().gif || count == 0u || count > 0x7FFFu)
++            return;
++        std::vector<uint64_t> packet(2u + 2u * count);
++        packet[0] = count | (1ull << 15) | (1ull << 60); // NLOOP = count, EOP, PACKED, NREG = 1
++        packet[1] = 0xEull;                              // A+D
++        for (uint32_t i = 0; i < count; ++i)
++        {
++            packet[2u + 2u * i] = values[i];
++            packet[3u + 2u * i] = regs[i];
++        }
++        hooks().gif(1, reinterpret_cast<const uint8_t *>(packet.data()), static_cast<uint32_t>(packet.size() * 8u));
++    }
+ }

@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-04 (VU1 now runs on PCSX2's microVU).*
+*Updated at each milestone. Last update: 2026-11-04 (PCSX2's hardware GS shows the game, opt-in).*
 
 **Pre-alpha: not playable yet.**
 
@@ -41,7 +41,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| Current blocker | Speed, part 2: VU1 now runs on PCSX2's microVU (it took the whole game thread before), so drawing (our software GS) is the limit now; PCSX2's hardware GS is next. Also: some subtitles missing, interlacing scanlines, rainbow textures on some characters. Movies and audio are missing |
+| PCSX2 GS (opt-in) | `PS2TK_GS=pcsx2` draws with PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence shows sharp and correct. Still slow (8-18 fields/s after boot) because our software GS keeps drawing everything too | Also: some subtitles missing, interlacing scanlines, rainbow textures on some characters. Movies and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full

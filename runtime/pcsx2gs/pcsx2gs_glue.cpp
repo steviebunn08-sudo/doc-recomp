@@ -32,6 +32,9 @@ namespace
         return n < lo ? lo : (n > hi ? hi : n);
     }
 
+    // Bytes handed to PCSX2's GS per GIF path (logged every 10 s while PS2TK_GS_STATS is set; tests).
+    std::atomic<uint64_t> g_pathBytes[4]{};
+
     // PS2TK_GS_SNAPSHOT=250,340,... (tests): PCSX2's picture as gs_<s>.bmp at those seconds after start.
     void hostTickWithSnapshots()
     {
@@ -51,6 +54,36 @@ namespace
         }();
         static const auto start = std::chrono::steady_clock::now();
         const int sec = static_cast<int>(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        static const bool stats = std::getenv("PS2TK_GS_STATS") != nullptr;
+        static int lastStat = 0;
+        if (stats && sec >= lastStat + 10)
+        {
+            lastStat = sec;
+            std::fprintf(stderr, "[gs-stats] %d s: path1 %.2f MB, path2 %.2f MB, path3 %.2f MB, presents %llu\n", sec,
+                         g_pathBytes[1].load() / 1048576.0, g_pathBytes[2].load() / 1048576.0, g_pathBytes[3].load() / 1048576.0,
+                         static_cast<unsigned long long>(dodpcsx2::presents()));
+        }
+        // PS2TK_GS_LINECAP=<s>:<folder> (tests): the bridge's line capture (30 fields of snapshots, the draw table and
+        // PCSX2's dump of the draws) once, at that second.
+        static int linecapAt = -1;
+        static std::string linecapDir;
+        static bool linecapInit = false;
+        if (!linecapInit)
+        {
+            linecapInit = true;
+            if (const char *e = std::getenv("PS2TK_GS_LINECAP"))
+                if (const char *colon = std::strchr(e, ':'))
+                {
+                    linecapAt = std::atoi(e);
+                    linecapDir = colon + 1;
+                }
+        }
+        if (linecapAt >= 0 && sec >= linecapAt)
+        {
+            linecapAt = -1;
+            dodpcsx2::requestLineCapture(linecapDir.c_str(), false, false, "Dirge of Cerberus SLUS-21419 (ps2-recomp-toolkit test)");
+            std::fprintf(stderr, "[gs] line capture requested into %s\n", linecapDir.c_str());
+        }
         for (int &t : at)
             if (t >= 0 && sec >= t)
             {
@@ -61,14 +94,31 @@ namespace
             }
     }
 
+    void countedGif(int path, const uint8_t *data, uint32_t sizeBytes)
+    {
+        if (path >= 1 && path <= 3)
+            g_pathBytes[path].fetch_add(sizeBytes, std::memory_order_relaxed);
+        dodpcsx2::gif(path, data, sizeBytes);
+    }
+
+    std::atomic<uint64_t> g_resets{0};
+    void countedReset()
+    {
+        const uint64_t n = g_resets.fetch_add(1) + 1;
+        if (n <= 5 || (n % 100) == 0)
+            std::fprintf(stderr, "[gs] CSR.RESET #%llu\n", static_cast<unsigned long long>(n));
+        dodpcsx2::reset();
+    }
+
     bool attachGs(void *window)
     {
         if (!dodpcsx2::attach(window))
             return false;
         ps2tk_gs::Hooks &h = ps2tk_gs::hooks();
-        h.gif = &dodpcsx2::gif;
+        h.gif = &countedGif;
         h.vsync = &dodpcsx2::vsync;
-        h.reset = &dodpcsx2::reset;
+        h.reset = &countedReset;
+        h.readFifo = &dodpcsx2::readFifo;
         std::fprintf(stderr, "[gs] PCSX2's GS presents (pcsx2gs.dll)\n");
         return true;
     }
