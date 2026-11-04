@@ -1,0 +1,246 @@
+Optional external GS hooks (ours, written with Claude, an AI assistant). runtime/ps2tk_gs_hooks.h holds function
+pointers a port can set to hand the raw GIF stream (PATH1 XGKICK and PATH3 in submitGifPacket, masked PATH3 as it is
+released, PATH2 as raw VIF1 DIRECT payloads before the cut-packet stitching), the vsync (after the CSR FIELD toggle)
+and CSR.RESET to another GS, which presents into a child window (attach before the game thread, hostTick per host
+frame, shutdown after it joins; the runtime skips its own frame upload while it presents). Null hooks change nothing.
+The runtime's own GS keeps running either way. main.cpp calls the port's ps2tkGsInstall() when PS2TK_GS_INSTALL_HOOK
+is defined. DoC uses it to bring up PCSX2's GS from PS2Recomp-Fixer (opt-in; work in progress).
+
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index 589d768..f7714ca 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -393,6 +393,7 @@ add_library(ps2_runtime STATIC
+     src/lib/vu/ps2_vu1_core.cpp
+     src/lib/vu/ps2_vu1_upper.cpp
+     src/lib/vu/ps2_vu1_lower.cpp
++    src/lib/ps2tk_gs_hooks.cpp
+     src/lib/games_database.cpp
+ )
+ 
+diff --git a/b/ps2xRuntime/include/runtime/ps2tk_gs_hooks.h b/ps2xRuntime/include/runtime/ps2tk_gs_hooks.h
+new file mode 100644
+index 0000000..8912ec4
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/ps2tk_gs_hooks.h
+@@ -0,0 +1,28 @@
++#pragma once
++// Optional external GS (ps2-recomp-toolkit patch 0035): a port can hand the raw GIF stream and the vsync to another
++// GS implementation (DoC: PCSX2's GS through pcsx2gs.dll) and let it present into a child window. All hooks are null
++// unless the port sets them; the runtime's own GS keeps running either way.
++#include <cstdint>
++
++struct GSRegisters;
++
++namespace ps2tk_gs
++{
++    struct Hooks
++    {
++        // Main thread, before the game thread starts: create the external GS for this window. True = it presents.
++        bool (*attach)(void *nativeWindow) = nullptr;
++        // Main thread, every host frame / after the game thread has joined.
++        void (*hostTick)() = nullptr;
++        void (*shutdown)() = nullptr;
++        // Game thread, set by attach() when it succeeds: the raw stream per path (1 XGKICK, 2 VIF1 DIRECT,
++        // 3 GIF DMA / FIFO), vsync start, CSR.RESET.
++        void (*gif)(int path, const uint8_t *data, uint32_t sizeBytes) = nullptr;
++        void (*vsync)(const GSRegisters &regs) = nullptr;
++        void (*reset)() = nullptr;
++    };
++
++    Hooks &hooks();
++    // The external GS presents (attach succeeded): the runtime skips its own frame upload.
++    bool &presenting();
++}
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index 5b25547..523849a 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -1,4 +1,5 @@
+ #include "runtime/ee_scheduler.h"
++#include "runtime/ps2tk_gs_hooks.h"
+ 
+ #include "ps2_log.h"
+ #include "ps2_runtime_macros.h"
+@@ -1895,6 +1896,8 @@ void EeScheduler::processEvent(const EeEvent &event)
+         {
+             m_runtime.memory().gs().csr.fetch_and(~0x2000ull, std::memory_order_acq_rel);
+         }
++        if (ps2tk_gs::hooks().vsync) // external GS composes and presents the field
++            ps2tk_gs::hooks().vsync(m_runtime.memory().gs());
+         writeGuestU32(m_vsyncFlagAddress, 1u);
+         if (m_vsyncTickAddress != 0u)
+         {
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+index dc59265..14a76df 100644
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -1,4 +1,5 @@
+ #include "runtime/ps2_memory.h"
++#include "runtime/ps2tk_gs_hooks.h"
+ #include "runtime/ps2_address.h"
+ #include "runtime/gs/gs_frontend.h"
+ #include "ps2_log.h"
+@@ -114,6 +115,8 @@ namespace
+         {
+             if (off == 0u)
+             {
++                if ((value & 0x200u) != 0u && ps2tk_gs::hooks().reset) // CSR.RESET
++                    ps2tk_gs::hooks().reset();
+                 uint32_t oldLow = static_cast<uint32_t>(expected & 0xFFFFFFFFull);
+                 uint32_t mergedLow = (oldLow & kW1cMask) | (value & ~kW1cMask);
+                 desired = (expected & 0xFFFFFFFF00000000ull) | static_cast<uint64_t>(mergedLow);
+@@ -132,6 +135,8 @@ namespace
+     inline void writeCsrFull(std::atomic<uint64_t> &csr, uint64_t value)
+     {
+         constexpr uint64_t kW1cMask = 0x3ull;
++        if ((value & 0x200ull) != 0u && ps2tk_gs::hooks().reset) // CSR.RESET
++            ps2tk_gs::hooks().reset();
+         uint64_t expected = csr.load();
+         uint64_t desired;
+         do
+@@ -2260,7 +2265,11 @@ void PS2Memory::flushMaskedPath3Packets(bool drainImmediately)
+     for (const auto &packet : m_path3MaskedFifo)
+     {
+         if (packet.size() >= 16u)
++        {
++            if (ps2tk_gs::hooks().gif) // external GS: the PATH3 stream as it is released
++                ps2tk_gs::hooks().gif(3, packet.data(), static_cast<uint32_t>(packet.size()));
+             emit(packet.data(), static_cast<uint32_t>(packet.size()));
++        }
+     }
+     m_path3MaskedFifo.clear();
+ 
+@@ -2283,6 +2292,11 @@ void PS2Memory::submitGifPacket(GifPathId pathId, const uint8_t *data, uint32_t
+         flushMaskedPath3Packets(false);
+     }
+ 
++    // External GS: PATH1 / PATH3 raw. PATH2 is handed over in forwardPath2Payload before the cut-packet stitching,
++    // since an external GS keeps each path's tag state itself.
++    if (pathId != GifPathId::Path2 && ps2tk_gs::hooks().gif)
++        ps2tk_gs::hooks().gif(pathId == GifPathId::Path1 ? 1 : 3, data, sizeBytes);
++
+     if (m_gifArbiter)
+         m_gifArbiter->submit(pathId, data, sizeBytes, path2DirectHl);
+     else if (m_gifPacketCallback)
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 1d9fb10..9cce1af 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1,4 +1,5 @@
+ #include "ps2_runtime.h"
++#include "runtime/ps2tk_gs_hooks.h"
+ #include "ps2_log.h"
+ #include "ps2_stubs.h"
+ #include "ps2_syscalls.h"
+@@ -2505,6 +2506,10 @@ void PS2Runtime::run()
+ 
+     std::atomic<bool> gameThreadFinished{false};
+ 
++    // External GS (patch 0035): it presents into a child window over this one.
++    if (ps2tk_gs::hooks().attach && ps2tk_gs::hooks().attach(GetWindowHandle()))
++        ps2tk_gs::presenting() = true;
++
+     std::thread gameThread([&]()
+                            {
+         ThreadNaming::SetCurrentThreadName("GameThread");
+@@ -2563,7 +2568,13 @@ void PS2Runtime::run()
+         });
+         uint32_t presentWidth = FB_WIDTH;
+         uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
+-        UploadFrame(frameTex, this, presentWidth, presentHeight);
++        if (ps2tk_gs::presenting())
++        {
++            if (ps2tk_gs::hooks().hostTick)
++                ps2tk_gs::hooks().hostTick();
++        }
++        else
++            UploadFrame(frameTex, this, presentWidth, presentHeight);
+ 
+         BeginDrawing();
+         ClearBackground(BLACK);
+@@ -2600,6 +2611,8 @@ void PS2Runtime::run()
+     {
+         gameThread.join();
+     }
++    if (ps2tk_gs::presenting() && ps2tk_gs::hooks().shutdown)
++        ps2tk_gs::hooks().shutdown();
+ 
+     if (m_debugUiInitialized && m_debugUiShutdownCallback)
+     {
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+index a59e0ce..3f0516c 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+@@ -1,5 +1,6 @@
+ // Based on Blackline Interactive implementation
+ #include "runtime/ps2_memory.h"
++#include "runtime/ps2tk_gs_hooks.h"
+ #include <cstring>
+ 
+ enum VIFCmd : uint8_t
+@@ -160,6 +161,8 @@ void PS2Memory::continuePath2Packet(const uint8_t *data, uint32_t sizeBytes, boo
+ // DIRECT continues at the start of this one, and this one's last packet may be cut off in turn.
+ void PS2Memory::forwardPath2Payload(const uint8_t *payload, uint32_t bytes, bool directHl)
+ {
++    if (ps2tk_gs::hooks().gif && bytes != 0u) // external GS: the DIRECT payload as it is
++        ps2tk_gs::hooks().gif(2, payload, bytes);
+     if (m_path2CutRemainingBytes != 0u)
+     {
+         const uint32_t take = std::min(m_path2CutRemainingBytes, bytes);
+@@ -413,6 +416,8 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+             if (available == 0u)
+                 break;
+             const uint32_t take = std::min(m_path2CutRemainingBytes, available);
++            if (ps2tk_gs::hooks().gif)
++                ps2tk_gs::hooks().gif(2, data + pos, take);
+             continuePath2Packet(data + pos, take, m_path2CutDirectHl);
+             pos += take;
+             continue;
+diff --git a/b/ps2xRuntime/src/lib/ps2tk_gs_hooks.cpp b/ps2xRuntime/src/lib/ps2tk_gs_hooks.cpp
+new file mode 100644
+index 0000000..50bf401
+--- /dev/null
++++ b/ps2xRuntime/src/lib/ps2tk_gs_hooks.cpp
+@@ -0,0 +1,16 @@
++#include "runtime/ps2tk_gs_hooks.h"
++
++namespace ps2tk_gs
++{
++    Hooks &hooks()
++    {
++        static Hooks h;
++        return h;
++    }
++
++    bool &presenting()
++    {
++        static bool p = false;
++        return p;
++    }
++}
+diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
+index 822b0f3..0003c68 100644
+--- a/ps2xRuntime/src/main.cpp
++++ b/ps2xRuntime/src/main.cpp
+@@ -2,6 +2,9 @@
+ #ifdef PS2TK_VU1_INSTALL_HOOK
+ bool ps2tkVu1Install(PS2Runtime &runtime); // defined by the port
+ #endif
++#ifdef PS2TK_GS_INSTALL_HOOK
++void ps2tkGsInstall(); // defined by the port: sets ps2tk_gs::hooks() (runtime/ps2tk_gs_hooks.h)
++#endif
+ #include "doc_iso.h"
+ #include "doc_diag.h"
+ #include "games_database.h"
+@@ -261,6 +264,10 @@ int main(int argc, char *argv[])
+         // A port can replace the VU1 interpreter before the game runs (e.g. PCSX2 microVU through kzvu).
+         ps2tkVu1Install(runtime);
+ #endif
++#ifdef PS2TK_GS_INSTALL_HOOK
++        // A port can attach an external GS (e.g. PCSX2's GS); it is created in run(), before the game thread.
++        ps2tkGsInstall();
++#endif
+ 
+         if (!isoPath.empty())
+         {

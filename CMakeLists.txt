@@ -130,6 +130,16 @@ if(DOC_PCSX2_GS AND WIN32)
     target_sources(doc_recomp PRIVATE ${DOC_PCSX2GS_SOURCES})
     set_source_files_properties(${DOC_PCSX2GS_SOURCES} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
     target_include_directories(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/pcsx2gs" "${PS2X_ROOT}/ps2xRuntime/include")
+    set_property(SOURCE "${PS2X_ROOT}/ps2xRuntime/src/main.cpp" APPEND PROPERTY COMPILE_DEFINITIONS PS2TK_GS_INSTALL_HOOK=1)
+    # pcsx2gs.dll and its resources next to the exe (built separately: toolkit docs/pcsx2gs-plan.md)
+    set(DOC_PCSX2GS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/out/pcsx2gs/Release" CACHE PATH "folder with pcsx2gs.dll")
+    if(EXISTS "${DOC_PCSX2GS_DIR}/pcsx2gs.dll")
+        add_custom_command(TARGET doc_recomp POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DOC_PCSX2GS_DIR}/pcsx2gs.dll" "$<TARGET_FILE_DIR:doc_recomp>"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${DOC_PCSX2GS_DIR}/resources" "$<TARGET_FILE_DIR:doc_recomp>/resources"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${DOC_PCSX2GS_DIR}/shadercache_pcsx2" "$<TARGET_FILE_DIR:doc_recomp>/shadercache_pcsx2")
+        message(STATUS "GS: pcsx2gs.dll will be copied next to the exe")
+    endif()
 endif()
 
 if(TARGET rlImGui AND NOT ANDROID)
