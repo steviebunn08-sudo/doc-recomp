@@ -122,6 +122,16 @@ else()
     message(STATUS "VU1: PS2Recomp interpreter (no kzvu.lib at ${DOC_KZVU_LIB})")
 endif()
 
+# PCSX2's GS (work in progress, docs/pcsx2gs-plan.md in the toolkit): the bridge from PS2Recomp-Fixer. It loads
+# pcsx2gs.dll at run time and falls back to the software GS without it.
+option(DOC_PCSX2_GS "Build the PCSX2 GS bridge" ON)
+if(DOC_PCSX2_GS AND WIN32)
+    file(GLOB DOC_PCSX2GS_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/runtime/pcsx2gs/*.cpp")
+    target_sources(doc_recomp PRIVATE ${DOC_PCSX2GS_SOURCES})
+    set_source_files_properties(${DOC_PCSX2GS_SOURCES} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
+    target_include_directories(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/pcsx2gs" "${PS2X_ROOT}/ps2xRuntime/include")
+endif()
+
 if(TARGET rlImGui AND NOT ANDROID)
     target_sources(doc_recomp PRIVATE "${PS2X_ROOT}/ps2xRuntime/src/lib/ps2_debug_panel.cpp")
     target_link_libraries(doc_recomp PRIVATE rlImGui imgui)
