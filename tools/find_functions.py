@@ -280,6 +280,14 @@ def main():
     data_words = []  # (list of words) per data section, for pointer scans
     for st, en, off in data:
         data_words.append([struct.unpack_from("<I", d, off + o)[0] for o in range(0, en - st - 3, 4)])
+    # Read-only executable sections can hold vtables too (DoC: .kel_extended_program_section, flags AX, has
+    # gcc-2 vtables of {0, method} pairs). A frameless method there (`jr ra` + `move v0, a0` at 0x54d4b0) was
+    # reached only through such a vtable; it stayed glued to the function before it and the game hung in the
+    # prologue on a jalr to it. Pass 6 below checks each pointer (lands right after a return, decodes as code),
+    # so scanning code words as possible pointers is safe enough there.
+    for st, en, off in code:
+        if not any(st == ds and en == de for ds, de, _ in data):
+            data_words.append([struct.unpack_from("<I", d, off + o)[0] for o in range(0, en - st - 3, 4)])
 
     # 5. tail calls: a plain `j` that leaves its own function lands on the start
     #    of another one (the recompiler can only dispatch to registered starts)
