@@ -174,6 +174,10 @@ Each stage is "done" when it has a checkable result, not just code.
   extracts only what the build needs (the executable and a few system files), and the port reads everything
   else straight from the ISO, as now. No full extraction. A loose-file mod/override folder is low priority (DoC
   has little modding community); texture packs keep their own folder.
+  Checked 2026-11-04: no broad mod scene, but an **undub patch** exists (Japanese voices, English text; Surihia,
+  Anon, swosho, June 2023) for the US disc and the International version. The launcher should accept a list of
+  known-good hashes, including the undubbed US ISO, once we confirm the patch leaves the executable unchanged.
+  The International version (Japanese disc, different executable) is a later, separate target.
 - **Option: depth of field** (playtester wish, 2026-11-04): a post-processing pass in the GPU renderer (needs
   PCSX2's hardware GS for the depth buffer), tuned once to DoC's depth range, applied before the HUD so
   subtitles / crosshair / menus stay sharp. Optional and off by default, in the settings: an on/off toggle,
