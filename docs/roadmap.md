@@ -205,3 +205,15 @@ Each stage is "done" when it has a checkable result, not just code.
 ## Open decisions
 
 - **Graphics API.** PS2Recomp's runtime currently draws through raylib/OpenGL. Keep that, or move to Vulkan / D3D12 later.
+
+## Long-term direction (agreed 2026-11-04)
+
+- **Hybrid: recompilation first, targeted decompilation where it pays off.** Reach a playable game and a release with
+  the static recompilation. Afterwards, decompile and override only the functions a PC feature needs (true 60 fps:
+  timing code; widescreen: camera / HUD; controls: input), through PS2Recomp's function overrides. A full matching
+  decompilation is not planned unless a community effort for DoC appears; we would then adopt it piece by piece.
+- **Base: possibly PS2Recomp-Fixer later.** Keep taking Fixer's pieces (microVU done; hardware GS, SPU2, IPU next) into
+  our tree and testing each on DoC. If we end up carrying most of Fixer, dry-run DoC on Fixer plus our DoC-only fixes
+  (alarm syscalls, LoadImage, MulMatrix, CL=0, VCLIP) in a separate folder, compare title / menu / Tutorial /
+  prologue with the current build, and switch only if it is at least as good. The toolkit stays documented against
+  upstream PS2Recomp.
