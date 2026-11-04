@@ -41,7 +41,8 @@ compiled together with a runtime that stands in for the rest of the console
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| PCSX2 GS (opt-in) | `PS2TK_GS=pcsx2` draws with PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence shows sharp and correct. Still slow (8-18 fields/s after boot) because our software GS keeps drawing everything too | Also: some subtitles missing, interlacing scanlines, rainbow textures on some characters. Movies and audio are missing |
+| PCSX2 GS (opt-in) | `PS2TK_GS=pcsx2` draws with PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence and main menu show sharp and correct (the menu's background and position too, both wrong with our software GS). 38-54 fields/s at the menu since patch 0037 (our software GS no longer draws while PCSX2's presents; `PS2TK_GS_BUILTIN=1` brings it back for comparisons). Skipping into gameplay hangs during a load (under investigation) |
+| Current blocker | Speed, part 2: VU1 runs on PCSX2's microVU and drawing moved to PCSX2's hardware GS (opt-in). Next: fix the hang when skipping into gameplay with PCSX2's GS, then make it the default. Also: some subtitles missing, interlacing scanlines, rainbow textures on some characters. Movies and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
