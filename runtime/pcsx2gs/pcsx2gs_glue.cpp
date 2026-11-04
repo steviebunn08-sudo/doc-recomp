@@ -6,7 +6,7 @@ std::atomic<uint64_t> g_dodIopEeCyclesTotal{0}; // Fixer counts EE cycles handed
 extern "C" void ps2_ipu_report(void) {}         // Fixer's IPU (movies) report; no IPU here yet
 
 // Ours: DoC's external-GS install (main.cpp patch 0035 calls it before PS2Runtime::run). PCSX2's GS is used when
-// pcsx2gs.dll sits next to the exe and PS2TK_GS=pcsx2 is set (opt-in for now). Settings:
+// pcsx2gs.dll sits next to the exe (the default; PS2TK_GS=soft keeps the software GS). Settings:
 //   PS2TK_GS_SCALE   internal resolution 1..8 (default 4)
 //   PS2TK_GS_VSYNC   0 off / 1 on (default) / 2 mailbox
 //   PS2TK_GS_TEXTURES  folder holding replacements/ (an HD texture pack in PCSX2's layout, e.g. ...\SLUS-21419)
@@ -128,9 +128,10 @@ namespace
 
 void ps2tkGsInstall()
 {
-    // Opt-in while it is being brought up (the toolkit's docs/pcsx2gs-plan.md: the picture is still black).
+    // Default since 2026-11-04. PS2TK_GS=soft keeps the runtime's software GS (also used when pcsx2gs.dll is missing
+    // or fails to open: attach() then returns false and the runtime presents as before).
     const char *mode = std::getenv("PS2TK_GS");
-    if (!mode || std::strcmp(mode, "pcsx2") != 0)
+    if (mode && (std::strcmp(mode, "soft") == 0 || std::strcmp(mode, "software") == 0))
         return;
     // PCSX2 GameIndex, SLUS-21419: autoFlush 1 (lighting), halfPixelOffset 5 (ghosting), nativeScaling 2
     // (post-processing), recommendedBlendingLevel 4 (light brightness).

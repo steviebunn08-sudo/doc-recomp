@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-04 (Game Start reaches gameplay; PCSX2's hardware GS, opt-in).*
+*Updated at each milestone. Last update: 2026-11-04 (Game Start reaches gameplay; PCSX2's hardware GS is now the default).*
 
 **Pre-alpha: not playable yet.**
 
@@ -41,8 +41,8 @@ compiled together with a runtime that stands in for the rest of the console
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| PCSX2 GS (opt-in) | `PS2TK_GS=pcsx2` draws with PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence and main menu show sharp and correct (the menu's background and position too, both wrong with our software GS). 38-54 fields/s at the menu since patch 0037 (our software GS no longer draws while PCSX2's presents; `PS2TK_GS_BUILTIN=1` brings it back for comparisons). With it, Game Start plays the prologue and **reaches gameplay** (Vincent on the rooftop, HUD, shooting, pause menu) |
-| Current blocker | Speed, part 2: VU1 runs on PCSX2's microVU and drawing moved to PCSX2's hardware GS (opt-in). The prologue hang (stop 27: a function reached only through a vtable in a read-only code section was missing from the function map) is fixed. Next: make PCSX2's GS the default, then audio. Also: some subtitles missing, interlacing scanlines, rainbow textures on some characters. Movies and audio are missing |
+| Graphics renderer | **Default:** drawn by PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence and main menu show sharp and correct (the menu's background and position too, both wrong with our software GS). 38-54 fields/s at the menu since patch 0037 (our software GS no longer draws while PCSX2's presents; `PS2TK_GS_BUILTIN=1` brings it back for comparisons). With it, Game Start plays the prologue and **reaches gameplay** (Vincent on the rooftop, HUD, shooting, pause menu) |
+| Current blocker | Speed, part 2: VU1 runs on PCSX2's microVU and drawing moved to PCSX2's hardware GS (the default; `PS2TK_GS=soft` for the old software GS). The prologue hang (stop 27: a function reached only through a vtable in a read-only code section was missing from the function map) is fixed. Next: audio (SPU2 from PS2Recomp-Fixer), then movies. Also: some subtitles missing, interlacing scanlines, rainbow textures on some characters. Movies and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -118,6 +118,12 @@ Set these environment variables before running (all are off by default):
 | `PS2TK_WATCH_WORD=4faf50` | Log each change of one guest word, with the branches around it (finds who writes a value) |
 | `PS2TK_GS_THREADS=8` | Worker threads for large sprite and triangle draws (0 = draw serially) |
 | `PS2TK_GS_THREAD=0` | Draw on the game thread instead of the GS thread (for comparison) |
+| `PS2TK_GS=soft` | Draw with the runtime's software GS instead of PCSX2's hardware GS (which is the default whenever `pcsx2gs.dll` sits next to the exe) |
+| `PS2TK_GS_SCALE=4` | PCSX2 GS internal resolution, 1-8 (default 4) |
+| `PS2TK_GS_VSYNC=1` | PCSX2 GS vsync: 0 off, 1 on (default), 2 mailbox |
+| `PS2TK_GS_TEXTURES=<folder>` | PCSX2 GS: load an HD texture pack in PCSX2's layout (e.g. `...\SLUS-21419`) |
+| `PS2TK_GS_BUILTIN=1` | Keep the software GS drawing alongside PCSX2's (slow; for comparisons) |
+| `PS2TK_GS_SNAPSHOT=30,60` | Save PCSX2's picture as `gs_<s>.bmp` at those seconds after start |
 | `PS2TK_PAD_SCRIPT=200:down,203:cross` | Press pad buttons that many seconds after start (each held 0.15 s) |
 | `PS2TK_PROFILE=200,30` | Sample the game thread from 200 s for 30 s into `profile.txt`; name the hot functions with `python -I tools/profile_report.py profile.txt doc_recomp.map` |
 
