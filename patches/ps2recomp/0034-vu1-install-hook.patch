@@ -1,0 +1,29 @@
+Optional VU1 install hook in the runner (ours, written with Claude, an AI assistant). With PS2TK_VU1_INSTALL_HOOK
+defined (DoC sets it on main.cpp only), main() calls the port's ps2tkVu1Install(runtime) after loadELF, before
+the game runs. DoC uses it to replace the VU1 interpreter with PCSX2's microVU through kzvu (runtime/kzvu_vu1.cpp,
+adapted from PS2Recomp-Fixer). Without the define nothing changes.
+
+diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
+index fc6b6f4..822b0f3 100644
+--- a/ps2xRuntime/src/main.cpp
++++ b/ps2xRuntime/src/main.cpp
+@@ -1,4 +1,7 @@
+ #include "ps2_runtime.h"
++#ifdef PS2TK_VU1_INSTALL_HOOK
++bool ps2tkVu1Install(PS2Runtime &runtime); // defined by the port
++#endif
+ #include "doc_iso.h"
+ #include "doc_diag.h"
+ #include "games_database.h"
+@@ -254,6 +257,11 @@ int main(int argc, char *argv[])
+             return 1;
+         }
+ 
++#ifdef PS2TK_VU1_INSTALL_HOOK
++        // A port can replace the VU1 interpreter before the game runs (e.g. PCSX2 microVU through kzvu).
++        ps2tkVu1Install(runtime);
++#endif
++
+         if (!isoPath.empty())
+         {
+             PS2Runtime::IoPaths paths = PS2Runtime::getIoPaths();

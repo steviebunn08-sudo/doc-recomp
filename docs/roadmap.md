@@ -174,8 +174,8 @@ Each stage is "done" when it has a checkable result, not just code.
   tiling seams) and GPU time. Needs texture replacement (PCSX2-style hashing;
   BT3-Recomp has it) and rendering above native resolution first.
 - **Speed** (playtester, 2026-11-03): "the speed of everything is atrocious".
-  Plan (updated 2026-11-05): PCSX2's microVU through kzvu (KillzoneRecomp, as
-  packaged in PS2Recomp-Fixer) instead of interpreting VU1; then from Fixer:
+  Done 2026-11-04: PCSX2's microVU through kzvu (VU1 went from ~100% of the
+  game thread to ~3%; the game thread now waits 75% of the time). Next from Fixer:
   SPU2 (sound), IPU (movies), PCSX2 hardware GS. Earlier candidates (hctp
   compiled VU1, BT3 generator, paraLLEl-GS) stay as fallbacks. See the
   toolkit's docs/other-recomps.md.

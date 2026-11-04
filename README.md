@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-03 (fixes from other PS2 ports; speed is next).*
+*Updated at each milestone. Last update: 2026-11-04 (VU1 now runs on PCSX2's microVU).*
 
 **Pre-alpha: not playable yet.**
 
@@ -41,7 +41,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
-| Current blocker | Speed: the game runs far below real time (VU1, the 3D geometry processor, is emulated instruction by instruction). Also: some subtitles missing, interlacing scanlines, rainbow textures on some characters. Movies and audio are missing |
+| Current blocker | Speed, part 2: VU1 now runs on PCSX2's microVU (it took the whole game thread before), so drawing (our software GS) is the limit now; PCSX2's hardware GS is next. Also: some subtitles missing, interlacing scanlines, rainbow textures on some characters. Movies and audio are missing |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -251,6 +251,13 @@ which CMake applies to the submodule at configure time:
   [gta-vcs-recomp](https://github.com/gothamor/gta-vcs-recomp) by **gothamor**
   (64-bit branch compares, a VU0 call address, a colour format, a draw-list
   limit). They change the recompiler: run `scripts/recomp.ps1` again.
+- `0034-vu1-install-hook.patch` (ours) plus `runtime/kzvu_vu1.cpp` and
+  `external/kzvu`: VU1 now runs on **PCSX2's microVU** through kzvu (from
+  KillzoneRecomp, as packaged and wired in
+  [PS2Recomp-Fixer](https://github.com/w1284603830/PS2Recomp-Fixer) by
+  **She39**). Run `scripts/fetch_pcsx2.ps1` once: it fetches PCSX2's source at
+  a pinned commit and builds kzvu; without it the port keeps the old VU1
+  interpreter. `PS2TK_VU1=builtin` switches back for comparison.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -259,7 +266,7 @@ here the watchdog lives in `runtime/` instead.
 
 Built on [PS2Recomp](https://github.com/ran-j/PS2Recomp) by ran-j and
 contributors. Patch 0010 is Lautreck's upstream PR #372, patch 0011 is
-0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patches 0023 and 0024 are Lautreck's PRs #377 and #373, patch 0026 is danfreitas97's PR #363, patch 0027 is abilliontokens' PR #320, patches 0028, 0029 and 0032 are VariableDeclared's PRs #292, #306 and #293, patch 0031 is abilliontokens' PR #316, patch 0033 carries fixes from gothamor's gta-vcs-recomp, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
+0xLeathery's PR #413, patch 0014 is yanm1103's PR #311, patch 0016 is drakolordx7's PR #270, patches 0018 and 0019 are abilliontokens' PRs #336/#331 and #344, patches 0023 and 0024 are Lautreck's PRs #377 and #373, patch 0026 is danfreitas97's PR #363, patch 0027 is abilliontokens' PR #320, patches 0028, 0029 and 0032 are VariableDeclared's PRs #292, #306 and #293, patch 0031 is abilliontokens' PR #316, patch 0033 carries fixes from gothamor's gta-vcs-recomp, VU1 runs PCSX2's microVU through kzvu (KillzoneRecomp) as wired in She39's PS2Recomp-Fixer, and patch 0009 follows abilliontokens' PR #342; other upstream contributors found some of the same
 bugs independently. The full list of projects, people and documentation this
 port draws on, and how each is used, is in
 [ps2-recomp-toolkit's CREDITS.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/CREDITS.md).

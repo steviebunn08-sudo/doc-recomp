@@ -106,6 +106,22 @@ target_include_directories(doc_recomp PRIVATE
 
 target_link_libraries(doc_recomp PRIVATE ps2_runtime)
 
+# PCSX2's VU1 (microVU) through kzvu (KillzoneRecomp, GPL-3.0+; via PS2Recomp-Fixer). Build it first:
+#   cmake -S external/kzvu -B out/kzvu -DKZVU_PCSX2_DIR=<PCSX2 646df006a4> && cmake --build out/kzvu --config Release
+# (scripts/fetch_pcsx2.ps1 fetches that PCSX2 commit). Without the library the port keeps the VU1 interpreter.
+set(DOC_KZVU_LIB "${CMAKE_CURRENT_SOURCE_DIR}/out/kzvu/Release/kzvu.lib" CACHE FILEPATH "kzvu.lib")
+if(EXISTS "${DOC_KZVU_LIB}")
+    target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/kzvu_vu1.cpp")
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/kzvu_vu1.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
+    target_include_directories(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/external/kzvu/include")
+    target_link_libraries(doc_recomp PRIVATE "${DOC_KZVU_LIB}" pathcch)
+    # only main.cpp needs the hook; a target-wide define would recompile all generated code
+    set_source_files_properties("${PS2X_ROOT}/ps2xRuntime/src/main.cpp" PROPERTIES COMPILE_DEFINITIONS PS2TK_VU1_INSTALL_HOOK=1 SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
+    message(STATUS "VU1: PCSX2 microVU through kzvu (${DOC_KZVU_LIB})")
+else()
+    message(STATUS "VU1: PS2Recomp interpreter (no kzvu.lib at ${DOC_KZVU_LIB})")
+endif()
+
 if(TARGET rlImGui AND NOT ANDROID)
     target_sources(doc_recomp PRIVATE "${PS2X_ROOT}/ps2xRuntime/src/lib/ps2_debug_panel.cpp")
     target_link_libraries(doc_recomp PRIVATE rlImGui imgui)
