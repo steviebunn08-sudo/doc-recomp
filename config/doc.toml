@@ -21,6 +21,9 @@ patch_cache = true
 
 # Functions to stub (only names with runtime syscall/stub handlers)
 stubs = [
+  # doc-recomp (2026-11-05): libvu0 (sceVu0*, _sceVu0ecossin, sceVpu0Reset) is no longer stubbed: the game's
+  # own library code runs (VU0 macro ops are exact since patch 0048). The host replacements could differ from
+  # DoC's library version (e.g. sceVu0MulMatrix operand order) and sceVpu0Reset was empty (VIF0 never set up).
   # doc-recomp: SDK DelayThread -> runtime timed sleep (Timer 1 alarm never fires under PS2Recomp)
   "DelayThread@0x004092B8",
   "sceGsResetGraph@0x0043F668",
@@ -84,36 +87,6 @@ stubs = [
   "scePadGetSlotMax@0x004439B0",
   "scePadGetModVersion@0x00443A18",
   "scePadSetWarningLevel@0x00443A80",
-  "sceVu0ApplyMatrix@0x00443C10",
-  "sceVu0MulMatrix@0x00443C40",
-  "sceVu0InnerProduct@0x00443CA8",
-  "sceVu0Normalize@0x00443CD0",
-  "sceVu0TransposeMatrix@0x00443D08",
-  "sceVu0InversMatrix@0x00443D50",
-  "sceVu0DivVector@0x00443DC0",
-  "sceVu0DivVectorXYZ@0x00443DE0",
-  "sceVu0InterVector@0x00443E00",
-  "sceVu0TransMatrix@0x00443E88",
-  "sceVu0CopyMatrix@0x00443EC8",
-  "sceVu0UnitMatrix@0x00443F30",
-  "_sceVu0ecossin@0x00443F58",
-  "sceVu0RotMatrixZ@0x00443FD0",
-  "sceVu0RotMatrixX@0x00444078",
-  "sceVu0RotMatrixY@0x00444120",
-  "sceVu0RotMatrix@0x004441C8",
-  "sceVu0ClampVector@0x00444218",
-  "sceVu0CameraMatrix@0x00444240",
-  "sceVu0NormalLightMatrix@0x004442F0",
-  "sceVu0LightColorMatrix@0x004443B0",
-  "sceVu0ViewScreenMatrix@0x00444418",
-  "sceVu0DropShadowMatrix@0x00444520",
-  "sceVu0RotTransPersN@0x004446B0",
-  "sceVu0RotTransPers@0x00444708",
-  "sceVu0InterVectorXYZ@0x00444770",
-  "sceVu0ClipScreen@0x004447B8",
-  "sceVu0ClipScreen3@0x00444800",
-  "sceVu0ClipAll@0x00444860",
-  "sceVpu0Reset@0x004448F0",
   "sceCdDelayThread@0x00444978",
   "sceCdCallback@0x004449E0",
   "sceCdInitEeCB@0x00444B98",
