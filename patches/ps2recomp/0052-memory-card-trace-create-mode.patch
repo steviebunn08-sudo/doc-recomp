@@ -1,0 +1,122 @@
+ps2-recomp-toolkit patch 0052 (Dirge of Cerberus stop 31: first autosave).
+
+Memory card: PS2TK_MC_LOG=1 prints every card call with its guest caller, path and result to stderr (idea from PS2Recomp-Fixer's DOD_MC_TRACE; diagnostic only, it never changes card state). Also carries Fixer's openMcHostFile fix: MCMAN makes sceMcFileCreateFile (0x0200) writable even with no access bits, so a create-only open must not fall back to "rb".
+
+The autosave hang itself is fixed in the game's function map (tools/find_functions.py), not here. This patch is what showed it working: the playtest log has one 14256-byte write to scene000, which changed on disk, and no format call.
+
+Written with Claude Code (Claude Opus 5.5). Create-only fix from PS2Recomp-Fixer (w1284603830, GPL-3.0).
+
+Verified by the playtester: the level carries on past the first autosave, about 7 more minutes at 60 fields/s.
+
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
+index 564d873..1ae6358 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/MemoryCard.cpp
+@@ -360,6 +360,22 @@ namespace ps2_stubs
+             return patternPos == pattern.size();
+         }
+ 
++        // Diagnostic only (PS2TK_MC_LOG=1): every card call with its guest caller and result. Idea from
++        // PS2Recomp-Fixer's DOD_MC_TRACE. Never changes card state.
++        void traceMc(const char *op, R5900Context *ctx, int32_t port, const std::string &path, uint32_t arg, int32_t result)
++        {
++            static const bool enabled = []()
++            {
++                const char *value = std::getenv("PS2TK_MC_LOG");
++                return value && value[0] != '\0' && value[0] != '0';
++            }();
++            if (enabled)
++            {
++                std::fprintf(stderr, "[mc] %s ra=%08x port=%d path='%.256s' arg=0x%x result=%d\n",
++                             op, getRegU32(ctx, 31), port, path.c_str(), arg, result);
++            }
++        }
++
+         void setMcCommandResultLocked(int32_t cmd, int32_t result)
+         {
+             g_mcLastCmd = cmd;
+@@ -432,6 +448,12 @@ namespace ps2_stubs
+ 
+         FILE *openMcHostFile(const std::filesystem::path &hostPath, uint32_t flags)
+         {
++            // From PS2Recomp-Fixer: MCMAN makes sceMcFileCreateFile (0x0200) writable even with no access
++            // bits. libmc callers use that create-only mode before sceMcWrite; "rb" would lose it.
++            if ((flags & PS2_FIO_O_CREAT) != 0u)
++            {
++                flags |= PS2_FIO_O_WRONLY;
++            }
+             const uint32_t access = flags & PS2_FIO_O_RDWR;
+             const bool read = (access == PS2_FIO_O_RDONLY) || (access == PS2_FIO_O_RDWR);
+             const bool write = (access == PS2_FIO_O_WRONLY) || (access == PS2_FIO_O_RDWR);
+@@ -577,6 +599,7 @@ namespace ps2_stubs
+                 g_mcFiles.erase(it);
+             }
+             setMcCommandResultLocked(kMcCmdClose, result);
++            traceMc("Close", ctx, 0, "", static_cast<uint32_t>(fd), result);
+         }
+         setReturnS32(ctx, 0);
+     }
+@@ -625,6 +648,7 @@ namespace ps2_stubs
+             }
+ 
+             setMcCommandResultLocked(kMcCmdDelete, result);
++            traceMc("Delete", ctx, port, path, 0u, result);
+         }
+         setReturnS32(ctx, 0);
+     }
+@@ -690,6 +714,7 @@ namespace ps2_stubs
+             }
+ 
+             setMcCommandResultLocked(kMcCmdFormat, result);
++            traceMc("FORMAT", ctx, port, "", 0u, result);
+         }
+         setReturnS32(ctx, 0);
+     }
+@@ -841,6 +866,7 @@ namespace ps2_stubs
+             }
+ 
+             setMcCommandResultLocked(kMcCmdGetDir, result);
++            traceMc("GetDir", ctx, port, rawPath, static_cast<uint32_t>(maxEntries), result);
+         }
+         RUNTIME_LOG("[MC] GetDir port=" << port << " '" << rawPath
+                                         << "' maxent=" << maxEntries << " -> result=" << result);
+@@ -881,6 +907,7 @@ namespace ps2_stubs
+             }
+ 
+             setMcCommandResultLocked(kMcCmdGetInfo, result);
++            traceMc("GetInfo", ctx, port, "", static_cast<uint32_t>(format), result);
+         }
+ 
+         if (typePtr != 0u)
+@@ -976,6 +1003,7 @@ namespace ps2_stubs
+             }
+ 
+             setMcCommandResultLocked(kMcCmdMkdir, result);
++            traceMc("Mkdir", ctx, port, path, 0u, result);
+         }
+         setReturnS32(ctx, 0);
+     }
+@@ -1039,6 +1067,7 @@ namespace ps2_stubs
+                 }
+             }
+             setMcCommandResultLocked(kMcCmdOpen, result);
++            traceMc("Open", ctx, port, path, flags, result);
+         }
+         setReturnS32(ctx, 0);
+     }
+@@ -1077,6 +1106,7 @@ namespace ps2_stubs
+             }
+ 
+             setMcCommandResultLocked(kMcCmdRead, result);
++            traceMc("Read", ctx, 0, "", static_cast<uint32_t>(fd), result);
+         }
+         setReturnS32(ctx, 0);
+     }
+@@ -1302,6 +1332,7 @@ namespace ps2_stubs
+             }
+ 
+             setMcCommandResultLocked(kMcCmdWrite, result);
++            traceMc("Write", ctx, 0, "", static_cast<uint32_t>(fd), result);
+         }
+         setReturnS32(ctx, 0);
+     }

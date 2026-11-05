@@ -169,6 +169,13 @@ def main():
         return p is not None and p != 0 and (is_j(p) or is_jal(p) or is_jr(p) or (p >> 26 == 0 and p & 0x3F == 0x09)
                                             or branch_target(a - 4, p) is not None)
 
+    def in_conditional_delay_slot(a):
+        """True if `a` is the delay slot of a call or conditional branch, so execution carries
+        on past it. Nothing real calls such a word; only false jal reads land there. (A delay
+        slot after `jr ra` or `b` is different: compilers do share those, see stop 18.)"""
+        p = word(a - 4)
+        return (in_delay_slot(a) and not (is_j(p) or is_jr(p) or is_uncond_branch(p)))
+
     starts = {entry}
 
     # 1. jal targets
@@ -176,8 +183,14 @@ def main():
         for a in range(st, en, 4):
             w = word(a)
             if is_jal(w):
+                # A real call has a real delay slot. Tables inside .text can read as jal: DoC's
+                # 0x2df694.. holds 0x0C090001, 0x0C090002.. with undecodable words between, which
+                # cut the save routine at 0x23ffd8 into one-word functions, one of them on a
+                # branch delay slot, so the fall-through had nowhere to go (stop 31).
                 t = jump_target(a, w)
-                if in_code(t) and looks_like_code(t):
+                d_slot = word(a + 4)
+                if (in_code(t) and looks_like_code(t) and d_slot is not None and valid(d_slot)
+                        and not in_conditional_delay_slot(t)):
                     starts.add(t)
 
     # 2. function pointers stored in data, accepted only if they look like a prologue
