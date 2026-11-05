@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-05 (ladders work: VIF0 now delivers the game's collision data to VU0).*
+*Updated at each milestone. Last update: 2026-11-05 (rainbow soldiers fixed: VIF1 now does the UNPACK fill the game uses for flat vertex colours).*
 
 **Pre-alpha: not playable yet.**
 
@@ -42,7 +42,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Movies, saves | Not started |
 
 | Graphics renderer | **Default:** drawn by PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence and main menu show sharp and correct (the menu's background and position too, both wrong with our software GS). 38-54 fields/s at the menu since patch 0037 (our software GS no longer draws while PCSX2's presents; `PS2TK_GS_BUILTIN=1` brings it back for comparisons). With it, Game Start plays the prologue and **reaches gameplay** (Vincent on the rooftop, HUD, shooting, pause menu) |
-| Current blocker | Playtesting the first level (controls and the first ladder work). Open: red flash on scene changes, rainbow textures on some soldiers, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
+| Current blocker | Playtesting the first level (controls, the first ladder and soldier colours work). Open: the game hangs at the first autosave, a settings window that should open on New Game does not, red flash on scene changes, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full

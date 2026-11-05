@@ -1,0 +1,102 @@
+ps2-recomp-toolkit patch 0051 (Dirge of Cerberus stop 30: rainbow soldiers).
+
+VIF1 UNPACK skipped its general loop when totalBytes was 0, which is every UNPACK with CL=0 (STCYCL 0x3000 and the like): it reads no source data but still writes NUM qwords from ROW/COL. DoC gives meshes a flat vertex colour this way: a masked V4-8 UNPACK with CL=0, WL=NUM, mask 0xAAAAAA0F, COL = 0x80, which fills the colour slots before the UV and index UNPACKs overwrite the others. Skipped, those slots kept whatever was in VU1 memory, often signed skinning normals uploaded for VU1 program 0x60. VU1 program 0x30 multiplied them by the light as colours and clamped only at the top (MINIi 255), so negative values wrapped to bright bytes: rainbow soldiers, and whichever other objects used this path, depending on what the buffer held last. Patch 0030 had stopped CL=0 desyncing the VIF stream, but it did not make the write happen. VIF0 (patch 0050) has no such guard. The loop itself already handled CL=0. PS2Recomp-Fixer by She39 rewrote this UNPACK after PCSX2, with no such guard; this fix is our own one-line change to the condition.
+
+Verified by the playtester: no rainbow colours from the rooftop to the first autosave; 60 fields/s (one 53.4 and one 59.0 sample in about 53 readings).
+
+Diagnostic (off unless set): PS2TK_VIF1_LOG=<file>:<seconds>:<codes> writes VIF1 codes as text with the registers an UNPACK reads and its first source bytes.
+
+Investigated and left out: DMA tag / MADR / TADR bit 31 (SPR) is dropped in ps2_memory.cpp although PS2Recomp-Fixer honours it, but DoC never set it in the logged rooftop stretch (0 hits). The GIF arbiter's path-priority sort (upstream #299) does not reach the external GS, which takes the stream in submission order.
+
+Written with Claude Code (Claude Opus 5.5); the playtester (Armored Wheels) reported and confirmed the fix.
+
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+index 480b831..9d166b4 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+@@ -1,9 +1,13 @@
+ // Based on Blackline Interactive implementation
+ #include "runtime/ps2_memory.h"
+ #include "runtime/ps2tk_gs_hooks.h"
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <string>
+ #include <vector>
+ #include <functional>
+ 
+@@ -561,6 +565,50 @@ void PS2Memory::processVIF0Data(const uint8_t *data, uint32_t sizeBytes)
+     }
+ }
+ 
++// PS2TK_VIF1_LOG=<file>:<seconds>:<codes> (diagnostics): VIF1 codes as text, with the registers an UNPACK reads and
++// its first source bytes.
++namespace
++{
++    struct Ps2tkVif1Log
++    {
++        FILE *file = nullptr;
++        std::chrono::steady_clock::time_point at;
++        uint64_t left = 0u;
++    };
++    Ps2tkVif1Log g_ps2tkVif1Log = []()
++    {
++        Ps2tkVif1Log l;
++        if (const char *e = std::getenv("PS2TK_VIF1_LOG"))
++        {
++            std::string spec(e);
++            const size_t b = spec.rfind(':');
++            const size_t a = spec.rfind(':', b - 1);
++            l.at = std::chrono::steady_clock::now() + std::chrono::seconds(std::atoi(spec.c_str() + a + 1));
++            l.left = std::strtoull(spec.c_str() + b + 1, nullptr, 10);
++            l.file = std::fopen(spec.substr(0, a).c_str(), "w");
++        }
++        return l;
++    }();
++    void ps2tkVif1LogCode(const VIFRegisters &regs, uint32_t cmd, const uint8_t *next, uint32_t available)
++    {
++        Ps2tkVif1Log &l = g_ps2tkVif1Log;
++        if (std::chrono::steady_clock::now() < l.at)
++            return;
++        if (l.left == 0u)
++        {
++            std::fclose(l.file);
++            l.file = nullptr;
++            return;
++        }
++        --l.left;
++        std::fprintf(l.file, "%08X cyc %04X mode %u mask %08X row %08X %08X %08X %08X tops %03X",
++                     cmd, regs.cycle & 0xFFFFu, regs.mode, regs.mask, regs.row[0], regs.row[1], regs.row[2], regs.row[3], regs.tops);
++        for (uint32_t i = 0; i < 16u && i < available; ++i)
++            std::fprintf(l.file, " %02X", next[i]);
++        std::fprintf(l.file, "\n");
++    }
++}
++
+ void PS2Memory::processVIF1Data(uint32_t srcPhys, uint32_t sizeBytes)
+ {
+     if (sizeBytes == 0u || srcPhys >= PS2_RAM_SIZE)
+@@ -612,6 +660,8 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         vif1_regs.num = num;
+         if (irq)
+             vif1_regs.stat |= (1u << 11); // INT
++        if (g_ps2tkVif1Log.file)
++            ps2tkVif1LogCode(vif1_regs, cmd, data + pos, sizeBytes - pos);
+ 
+         if (opcode == VIF_NOP)
+         {
+@@ -858,7 +908,10 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+                 }
+             }
+ 
+-            if (m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes)
++            // CL=0 (WL=N) reads no source data, so totalBytes is 0, but it still writes NUM qwords from ROW/COL: DoC fills
++            // vertex colours this way (masked V4-8, STCYCL 0x3000). Skipping it left stale skinning normals in the colour
++            // slots of VU1 memory, drawn as rainbow vertex colours (stop 30).
++            if (m_vu1Data && pos + totalBytes <= sizeBytes)
+             {
+                 const uint8_t *srcBase = data + pos;
+                 uint32_t srcIndex = 0u;
