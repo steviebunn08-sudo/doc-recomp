@@ -26,6 +26,16 @@ Each stage is "done" when it has a checkable result, not just code.
      to the exe (portable; later also holds graphics/input options). Verify the
      disc is SLUS-21419 NTSC-U 1.00 (SYSTEM.CNF + boot ELF checksum) and say
      clearly when it isn't. Point at the ISO, don't copy it.
+   - **Auto-update (later; Armored Wheels, 2026-11-04).** The launcher checks
+     for a newer release and installs it in place, so players never re-download
+     the whole thing: it fetches only our own files (exe, DLLs, patches), keeps
+     the user's ISO, settings, saves and texture packs untouched, and can roll
+     back. Ships no game data, so updates stay small and legal.
+   - **Tutorial / button prompts (later; Armored Wheels, 2026-11-04).** Upscale
+     the game's tutorial prompts for HD, and add prompt sets for other
+     controllers (Xbox, Switch, generic) and keyboard + mouse, picked from the
+     active input device. Original art or art read from the user's ISO at
+     runtime, never shipped Square Enix assets.
    - **Movable install.** The finished game will live in the user's `RECOMPS`
      folder, possibly on another drive later. Every runtime path (ISO lookup,
      settings, `cache`, `mc0` saves) must be relative to the exe; nothing

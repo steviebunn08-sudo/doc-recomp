@@ -1,0 +1,6 @@
+ps2-recomp-toolkit patch 0042 (ours): g_ps2tkVu0MicroHook, defined in ps2_runtime.cpp (no header, so generated code is
+not rebuilt): a port can run VU0 micro mode (VCALLMS/VCALLMSR) itself. DoC runs it on PCSX2's microVU0 through kzvu
+(runtime/kzvu_vu1.cpp); PS2Recomp's interpreter for VU0 programs took ~45% of the game thread in gameplay.
+Written with Claude (Anthropic) for the DoC port.
+
+

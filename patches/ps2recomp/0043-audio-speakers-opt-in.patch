@@ -1,0 +1,5 @@
+ps2-recomp-toolkit patch 0043 (ours, DoC-specific for now): the SPU2's speaker output is off unless PS2TK_AUDIO=on
+(movie sound is garbage until the IPU is in). The SPU2 still runs and PS2TK_AUDIO_DUMP still works.
+Written with Claude (Anthropic) for the DoC port.
+
+

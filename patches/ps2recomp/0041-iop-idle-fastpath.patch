@@ -1,0 +1,8 @@
+ps2-recomp-toolkit patch 0041: IOP idle fast path, after PS2Recomp-Fixer by She39 (GPL-3.0, cc3b5e1). The EE scheduler
+calls the IOP's runCycles with small slices; while every IOP thread sleeps until a known time, such a call now only
+adds the cycles and keeps the SPU2 playing, instead of rescanning every thread and timer. Entry points that can wake
+a thread (RPC, SIF, module load, memory writes) end it. Also drops 0040's SPU2-chunk cap on idle steps.
+PS2TK_IOP_IDLE_FASTPATH=0 turns it off. DoC gameplay: the IOP's thread scans fell from ~34% to ~7% of the game
+thread. Adapted with Claude (Anthropic) for the DoC port.
+
+

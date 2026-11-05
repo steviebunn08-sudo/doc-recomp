@@ -36,11 +36,11 @@ compiled together with a runtime that stands in for the rest of the console
 |---|---|
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
 | Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. **3D scenes render**: Training Mode shows a full 3D corridor with an enemy and detailed character close-ups (fixed by patch 0026; before it, most 3D geometry collapsed to points). **Game Start's prologue cutscene plays** with subtitles: Vincent on the rooftop, then the town at night (patches 0027, 0028, 0030). Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
-| Speed | The title screen runs at playable speed on a modern CPU (software renderer, multithreaded) |
-| Audio | **Music and sound effects play** (2026-11-04): the SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040), so the game's own sound driver and CRI ADX music work. Open: loud distorted sound while the movies would play (no movie decoding yet), and the IOP runs slower than real time, so sound may lag |
+| Speed | **Menus and cutscenes: a steady 60 fields/s; gameplay: 42-48** (2026-11-04, was ~18). VU1 and VU0 run on PCSX2's microVU (kzvu), drawing on PCSX2's hardware GS, and the IOP skips its idle scans (patch 0041). Not yet a locked 60 in gameplay: the IOP scheduler, EE timers and VIF1 unpacking are the next costs |
+| Audio | **Music and sound effects play** (2026-11-04): the SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040), so the game's own sound driver and CRI ADX music work. Open: loud distorted sound while the movies would play (no movie decoding yet), and the IOP runs slower than real time, so sound may lag. **Speakers are off by default** until movie sound works (`PS2TK_AUDIO=on`) |
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
-| Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
+
 | Graphics renderer | **Default:** drawn by PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence and main menu show sharp and correct (the menu's background and position too, both wrong with our software GS). 38-54 fields/s at the menu since patch 0037 (our software GS no longer draws while PCSX2's presents; `PS2TK_GS_BUILTIN=1` brings it back for comparisons). With it, Game Start plays the prologue and **reaches gameplay** (Vincent on the rooftop, HUD, shooting, pause menu) |
 | Current blocker | Speed, part 2: VU1 runs on PCSX2's microVU and drawing moved to PCSX2's hardware GS (the default; `PS2TK_GS=soft` for the old software GS). The prologue hang (stop 27: a function reached only through a vtable in a read-only code section was missing from the function map) is fixed. Next: audio (SPU2 from PS2Recomp-Fixer), then movies. Also: some subtitles missing, interlacing scanlines, rainbow textures on some characters. Movies and audio are missing |
 
@@ -124,6 +124,10 @@ Set these environment variables before running (all are off by default):
 | `PS2TK_GS_TEXTURES=<folder>` | PCSX2 GS: load an HD texture pack in PCSX2's layout (e.g. `...\SLUS-21419`) |
 | `PS2TK_GS_BUILTIN=1` | Keep the software GS drawing alongside PCSX2's (slow; for comparisons) |
 | `PS2TK_GS_SNAPSHOT=30,60` | Save PCSX2's picture as `gs_<s>.bmp` at those seconds after start |
+| `PS2TK_AUDIO=on` | Play the SPU2's sound through the speakers (off by default until movie sound works) |
+| `PS2TK_AUDIO_DUMP=<file>` | Also write the SPU2's output as raw 48 kHz 16-bit stereo PCM (for tests) |
+| `PS2TK_VU1=builtin` / `PS2TK_VU0=builtin` | Use PS2Recomp's VU interpreter instead of PCSX2's microVU (slow; for comparisons) |
+| `PS2TK_IOP_IDLE_FASTPATH=0` | Turn off the IOP idle fast path (for comparisons) |
 | `PS2TK_PAD_SCRIPT=200:down,203:cross` | Press pad buttons that many seconds after start (each held 0.15 s) |
 | `PS2TK_PROFILE=200,30` | Sample the game thread from 200 s for 30 s into `profile.txt`; name the hot functions with `python -I tools/profile_report.py profile.txt doc_recomp.map` |
 
