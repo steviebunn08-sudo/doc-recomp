@@ -1,0 +1,209 @@
+ps2-recomp-toolkit patch 0047 (ours): one emulated <-> host timeline for every EE pacing deadline, plus wait counters.
+- Alarms (SetAlarm), DelayThread and the idle wait for an EE timer took "now + duration" as their host deadline, so
+  when guest work ran long, the idle wait that followed still slept its full length and the lost time was never made
+  up. DoC's prologue cutscenes idled half of the time yet ran at 53-56 fields/s, and the VBlank chain fell up to
+  5.4 s behind real time. Every deadline is now the host time of its EE cycle on one anchored timeline, so after an
+  overrun the next waits are shorter (or skipped) and the field still lands on time; a VBlank more than 100 ms behind
+  its slot re-anchors the timeline (no fast-forward after a load). The anchor is file-local (single scheduler; no
+  header change). PS2TK_EE_PACING=now restores the old deadlines. DoC: menus, prologue and the first gameplay run
+  at 59.8-60.2 fields/s from 25 s to 200 s, VBlanks ~1 ms from their slots (were seconds late).
+- Diagnostics for a port's stats line: host time in the scheduler's pacing wait and idle wait, VBlank lateness, and
+  time callers wait in GS::sync (g_ps2tk* atomics in EeScheduler.cpp and gs_frontend.cpp).
+Written with Claude (Anthropic).
+
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index e75a87c..dc8ee58 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -55,6 +55,10 @@ namespace
+     constexpr uint64_t kVBlankDurationCycles = microsecondsToEeCycles(500u);
+     constexpr uint64_t kAlarmTickCycles = microsecondsToEeCycles(kAlarmTickMicroseconds);
+ 
++    // Patch 0047: the emulated <-> host timeline (defined further down).
++    void anchorTimeline(std::chrono::steady_clock::time_point host, uint64_t cycle);
++    std::chrono::steady_clock::time_point timelineHostTime(uint64_t cycle, std::chrono::steady_clock::time_point fallback);
++
+     template <typename Map>
+     int allocatePositiveId(int &nextId, const Map &objects)
+     {
+@@ -147,8 +151,9 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
+     main.status = EeThreadStatus::Ready;
+     m_threads.emplace(main.id, std::move(main));
+     m_readyQueues[0].push_back(kMainThreadId);
++    anchorTimeline(std::chrono::steady_clock::now(), m_eeCycle); // patch 0047
+     scheduleEvent(m_eeCycle + kVBlankPeriodCycles,
+-                  std::chrono::steady_clock::now() + kVBlankPeriod,
++                  timelineHostTime(m_eeCycle + kVBlankPeriodCycles, std::chrono::steady_clock::now() + kVBlankPeriod),
+                   EeEvent{EeEventType::VBlankStart, 0, 0});
+     publishSnapshot();
+ }
+@@ -410,6 +415,58 @@ namespace
+ }
+ extern void (*g_ps2tkEeTimerSync)(); // ps2_memory.cpp
+ 
++// Patch 0047 (ours, diagnostics read by the port's PS2TK_GS_STATS line): host time the game thread spends in the
++// scheduler's pacing wait (the EE is ahead of real time) and idle wait (no EE thread can run), and VBlank lateness.
++std::atomic<uint64_t> g_ps2tkEePacingWaitNs{0};
++std::atomic<uint64_t> g_ps2tkEeIdleWaitNs{0};
++std::atomic<uint64_t> g_ps2tkVblankLateNs{0};
++std::atomic<uint64_t> g_ps2tkVblanks{0};
++
++// Patch 0047 (ours): one emulated <-> host timeline for every pacing deadline (VBlank, alarms, DelayThread, EE timer
++// waits). Before, alarms, DelayThread and the idle wait for an EE timer used "now + duration", so when guest work ran
++// long, the idle wait that followed still slept its full length and the lost time was never made up: DoC's prologue
++// cutscenes idled half of the time yet ran at 53-56 fields/s, while the VBlank chain fell seconds behind real time.
++// Now a deadline is the host time its cycle has on the timeline: after an overrun, the next waits are shorter (or
++// skipped) and the field still lands on time. A VBlank more than kMaxTimelineLag behind its slot re-anchors the
++// timeline (the lag is dropped, so a long load is not followed by a fast-forward). The scheduler is single-instance,
++// so the anchor is file-local (no header change). PS2TK_EE_PACING=now restores the old "now + duration" deadlines.
++namespace
++{
++    constexpr auto kMaxTimelineLag = std::chrono::milliseconds(100);
++    std::chrono::steady_clock::time_point g_timelineHost{};
++    uint64_t g_timelineCycle = 0;
++    bool g_timelineSet = false;
++
++    bool timelinePacing()
++    {
++        static const bool on = []()
++        {
++            const char *v = std::getenv("PS2TK_EE_PACING");
++            return !(v && std::strcmp(v, "now") == 0);
++        }();
++        return on;
++    }
++
++    void anchorTimeline(std::chrono::steady_clock::time_point host, uint64_t cycle)
++    {
++        g_timelineHost = host;
++        g_timelineCycle = cycle;
++        g_timelineSet = true;
++    }
++
++    // Host time of an EE cycle on the timeline; `fallback` (the old now-relative deadline) when it is off or unset.
++    std::chrono::steady_clock::time_point timelineHostTime(uint64_t cycle, std::chrono::steady_clock::time_point fallback)
++    {
++        if (!timelinePacing() || !g_timelineSet)
++            return fallback;
++        if (cycle >= g_timelineCycle)
++            return g_timelineHost + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
++                                        eeCyclesToHostDuration(cycle - g_timelineCycle));
++        return g_timelineHost - std::chrono::duration_cast<std::chrono::steady_clock::duration>(
++                                    eeCyclesToHostDuration(g_timelineCycle - cycle));
++    }
++}
++
+ void EeScheduler::syncCycleDebt() noexcept
+ {
+     if (m_cycleDebt != 0u)
+@@ -1117,7 +1174,8 @@ int EeScheduler::setAlarm(uint16_t ticks,
+     m_alarms.emplace(id, EeAlarm{id, ticks, handler, argument, gp, sp});
+     const uint64_t tickCount = ticks == 0u ? 1u : static_cast<uint64_t>(ticks);
+     scheduleEvent(m_eeCycle + tickCount * kAlarmTickCycles,
+-                  std::chrono::steady_clock::now() + std::chrono::microseconds(tickCount * kAlarmTickMicroseconds),
++                  timelineHostTime(m_eeCycle + tickCount * kAlarmTickCycles, // patch 0047
++                                   std::chrono::steady_clock::now() + std::chrono::microseconds(tickCount * kAlarmTickMicroseconds)),
+                   EeEvent{EeEventType::Alarm, static_cast<uint32_t>(id), 0});
+     return id;
+ }
+@@ -1441,7 +1499,8 @@ void EeScheduler::completeExternalWait(uint32_t type, uint64_t token, int result
+     const uint64_t token = ++s_delayToken;
+     const uint64_t cycles = std::max<uint64_t>(1u, microseconds * kEeClockHz / 1000000ull);
+     scheduleEvent(m_eeCycle + cycles,
+-                  std::chrono::steady_clock::now() + std::chrono::microseconds(microseconds),
++                  timelineHostTime(m_eeCycle + cycles, // patch 0047
++                                   std::chrono::steady_clock::now() + std::chrono::microseconds(microseconds)),
+                   EeEvent{EeEventType::ExternalWake, kDelayThreadWaitType, token});
+     waitExternal(EeWaitReason::External, kDelayThreadWaitType, token);
+ }
+@@ -1854,9 +1913,13 @@ void EeScheduler::processDueDeadlines()
+ 
+             if (now < pacingDeadline)
+             {
++                const auto waitStart = std::chrono::steady_clock::now();
+                 m_eventCv.wait_until(lock, pacingDeadline, [this]()
+                                      { return !m_events.empty() ||
+                                               m_stopRequested.load(std::memory_order_acquire); });
++                g_ps2tkEePacingWaitNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                                    std::chrono::steady_clock::now() - waitStart).count()),
++                                                std::memory_order_relaxed);
+                 if (!m_events.empty() || m_stopRequested.load(std::memory_order_acquire))
+                 {
+                     updateNextDeadline();
+@@ -1901,11 +1964,24 @@ void EeScheduler::processDueDeadlines()
+         {
+             if (scheduled.event.type == EeEventType::VBlankStart)
+             {
++                // Stats (PS2TK_GS_STATS): how late this VBlank runs against its real-time slot.
++                const auto now = std::chrono::steady_clock::now();
++                const auto late = now - scheduled.hostDeadline;
++                if (late > std::chrono::nanoseconds(0))
++                    g_ps2tkVblankLateNs.fetch_add(static_cast<uint64_t>(
++                                                      std::chrono::duration_cast<std::chrono::nanoseconds>(late).count()),
++                                                  std::memory_order_relaxed);
++                g_ps2tkVblanks.fetch_add(1u, std::memory_order_relaxed);
++                // Patch 0047: too far behind the timeline (a load, a stall): drop the lag instead of fast-forwarding.
++                if (timelinePacing() && late > kMaxTimelineLag)
++                    anchorTimeline(now, scheduled.deadlineCycle);
+                 scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
+-                              scheduled.hostDeadline + kVBlankDuration,
++                              timelineHostTime(scheduled.deadlineCycle + kVBlankDurationCycles,
++                                               scheduled.hostDeadline + kVBlankDuration),
+                               EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
+                 scheduleEvent(scheduled.deadlineCycle + kVBlankPeriodCycles,
+-                              scheduled.hostDeadline + kVBlankPeriod,
++                              timelineHostTime(scheduled.deadlineCycle + kVBlankPeriodCycles,
++                                               scheduled.hostDeadline + kVBlankPeriod),
+                               EeEvent{EeEventType::VBlankStart, 0, 0});
+             }
+             processEvent(scheduled.event);
+@@ -2090,7 +2166,8 @@ void EeScheduler::waitForEvent()
+     }
+     if (hasTimerDeadline)
+     {
+-        const auto timerHostDeadline = std::chrono::steady_clock::now() + eeCyclesToHostDuration(timerCycles);
++        const auto timerHostDeadline = timelineHostTime(m_eeCycle + timerCycles, // patch 0047
++                                                        std::chrono::steady_clock::now() + eeCyclesToHostDuration(timerCycles));
+         if (timerHostDeadline < hostDeadline)
+         {
+             deadlineCycle = m_eeCycle + timerCycles;
+@@ -2098,9 +2175,13 @@ void EeScheduler::waitForEvent()
+         }
+     }
+ 
++    const auto idleStart = std::chrono::steady_clock::now();
+     const bool signaled = m_eventCv.wait_until(lock, hostDeadline, [this]()
+                                                { return !m_events.empty() ||
+                                                         m_stopRequested.load(std::memory_order_acquire); });
++    g_ps2tkEeIdleWaitNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                      std::chrono::steady_clock::now() - idleStart).count()),
++                                  std::memory_order_relaxed);
+     if (!signaled)
+     {
+         const uint64_t elapsed = deadlineCycle > m_eeCycle ? deadlineCycle - m_eeCycle : 0u;
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 6340caf..9047eb2 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -183,12 +183,21 @@ void GS::workerLoop()
+     }
+ }
+ 
++// Patch 0047 (diagnostics, PS2TK_GS_STATS): host time callers spent waiting in GS::sync for the GS thread.
++std::atomic<uint64_t> g_ps2tkGsSyncWaitNs{0};
++
+ void GS::sync()
+ {
+     if (!m_worker.joinable() || std::this_thread::get_id() == m_workerId)
+         return;
+     std::unique_lock<std::mutex> lock(m_queueMutex);
++    if (m_queue.empty() && !m_workerBusy)
++        return;
++    const auto waitStart = std::chrono::steady_clock::now();
+     m_idleCv.wait(lock, [this] { return m_queue.empty() && !m_workerBusy; });
++    g_ps2tkGsSyncWaitNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                      std::chrono::steady_clock::now() - waitStart).count()),
++                                  std::memory_order_relaxed);
+ }
+ 
+ void GS::init(uint8_t *vram, uint32_t vramSize, GSRegisters *privRegs)

@@ -137,7 +137,9 @@ if(DOC_PCSX2_GS AND WIN32)
         add_custom_command(TARGET doc_recomp POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DOC_PCSX2GS_DIR}/pcsx2gs.dll" "$<TARGET_FILE_DIR:doc_recomp>"
             COMMAND ${CMAKE_COMMAND} -E copy_directory "${DOC_PCSX2GS_DIR}/resources" "$<TARGET_FILE_DIR:doc_recomp>/resources"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory "${DOC_PCSX2GS_DIR}/shadercache_pcsx2" "$<TARGET_FILE_DIR:doc_recomp>/shadercache_pcsx2")
+            # Seed the shader cache only once: the game adds to it while it plays (cmake/copy_dir_if_missing.cmake).
+            COMMAND ${CMAKE_COMMAND} -DSRC=${DOC_PCSX2GS_DIR}/shadercache_pcsx2 -DDST=$<TARGET_FILE_DIR:doc_recomp>/shadercache_pcsx2
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_dir_if_missing.cmake)
         message(STATUS "GS: pcsx2gs.dll will be copied next to the exe")
     endif()
 endif()

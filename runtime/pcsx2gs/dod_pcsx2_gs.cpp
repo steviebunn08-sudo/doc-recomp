@@ -700,6 +700,8 @@ namespace dodpcsx2
 
         void loop()
         {
+            // Ours: a name for profilers (runtime/profiler.cpp: PS2TK_PROFILE_THREAD=PCSX2GS).
+            ::SetThreadDescription(::GetCurrentThread(), L"PCSX2GS");
             for (;;)
             {
                 QwordChunk chunk;

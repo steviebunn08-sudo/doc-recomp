@@ -125,13 +125,21 @@ namespace
     {
         const auto programStart = std::chrono::steady_clock::now();
         std::this_thread::sleep_for(std::chrono::seconds(startSeconds));
-        HANDLE thread = findThreadByName(L"GameThread");
+        // PS2TK_PROFILE_THREAD=<name> samples another named thread (e.g. PCSX2GS, the PCSX2 GS worker).
+        std::wstring threadName = L"GameThread";
+        if (const char *v = std::getenv("PS2TK_PROFILE_THREAD"); v && *v)
+            threadName.assign(v, v + std::strlen(v));
+        HANDLE thread = findThreadByName(threadName.c_str());
         if (!thread)
         {
-            std::fprintf(stderr, "[profile] GameThread not found\n");
+            std::fprintf(stderr, "[profile] thread %ls not found\n", threadName.c_str());
             return;
         }
         const auto base = reinterpret_cast<uintptr_t>(::GetModuleHandleW(nullptr));
+        // The exe's extent, read once from its headers (no loader call per sample).
+        const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
+        const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(base + dos->e_lfanew);
+        const uintptr_t imageEnd = base + nt->OptionalHeader.SizeOfImage;
         Samples all, minute;
         ::timeBeginPeriod(1);
         const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
@@ -151,23 +159,29 @@ namespace
         };
         while (std::chrono::steady_clock::now() < end)
         {
+            // Only the context read happens while the game thread is suspended. Anything that takes a lock there (the
+            // heap through a map insert, the loader lock through GetModuleHandleEx) deadlocks if the game thread was
+            // suspended holding that lock; that froze the game at the start of DoC's prologue (2026-11-05).
+            uintptr_t rip = 0;
+            bool sampled = false;
             if (::SuspendThread(thread) != static_cast<DWORD>(-1))
             {
                 CONTEXT context{};
                 context.ContextFlags = CONTEXT_CONTROL;
                 if (::GetThreadContext(thread, &context))
                 {
-                    const uintptr_t rip = static_cast<uintptr_t>(context.Rip);
-                    HMODULE module = nullptr;
-                    ::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                         reinterpret_cast<LPCWSTR>(rip), &module);
-                    if (reinterpret_cast<uintptr_t>(module) == base)
-                        ++minute.inside[static_cast<uint32_t>(rip - base)];
-                    else
-                        ++minute.outside[rip];
-                    ++minute.total;
+                    rip = static_cast<uintptr_t>(context.Rip);
+                    sampled = true;
                 }
                 ::ResumeThread(thread);
+            }
+            if (sampled)
+            {
+                if (rip >= base && rip < imageEnd)
+                    ++minute.inside[static_cast<uint32_t>(rip - base)];
+                else
+                    ++minute.outside[rip];
+                ++minute.total;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             if (std::chrono::steady_clock::now() >= nextWrite)

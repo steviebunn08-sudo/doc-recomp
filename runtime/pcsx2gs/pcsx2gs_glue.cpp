@@ -34,6 +34,16 @@ namespace
 
     // Bytes handed to PCSX2's GS per GIF path (logged every 10 s while PS2TK_GS_STATS is set; tests).
     std::atomic<uint64_t> g_pathBytes[4]{};
+    // GS -> host readbacks (each one makes the game thread wait until the GS worker has drained its queue).
+    std::atomic<uint64_t> g_readFifoCalls{0}, g_readFifoBytes{0};
+}
+
+// The runtime's wait counters (patch 0047): EeScheduler.cpp and gs_frontend.cpp.
+extern std::atomic<uint64_t> g_ps2tkEePacingWaitNs, g_ps2tkEeIdleWaitNs, g_ps2tkVblankLateNs, g_ps2tkVblanks;
+extern std::atomic<uint64_t> g_ps2tkGsSyncWaitNs;
+
+namespace
+{
 
     // PS2TK_GS_SNAPSHOT=250,340,... (tests): PCSX2's picture as gs_<s>.bmp at those seconds after start.
     void hostTickWithSnapshots()
@@ -56,12 +66,28 @@ namespace
         const int sec = static_cast<int>(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
         static const bool stats = std::getenv("PS2TK_GS_STATS") != nullptr;
         static int lastStat = 0;
-        if (stats && sec >= lastStat + 10)
+        if (stats && sec >= lastStat + 5)
         {
+            const int span = sec - lastStat;
             lastStat = sec;
-            std::fprintf(stderr, "[gs-stats] %d s: path1 %.2f MB, path2 %.2f MB, path3 %.2f MB, presents %llu\n", sec,
-                         g_pathBytes[1].load() / 1048576.0, g_pathBytes[2].load() / 1048576.0, g_pathBytes[3].load() / 1048576.0,
-                         static_cast<unsigned long long>(dodpcsx2::presents()));
+            static uint64_t lastPresents = 0, lastCalls = 0, lastBytes = 0;
+            const uint64_t presents = dodpcsx2::presents();
+            const uint64_t calls = g_readFifoCalls.load(), bytes = g_readFifoBytes.load();
+            // Game thread time spent waiting for the GS worker (fields in flight, queue full, readback flushes).
+            const double waitMs = dodpcsx2::takeGuestWaitNs() / 1e6;
+            const double pacingMs = g_ps2tkEePacingWaitNs.exchange(0) / 1e6;
+            const double idleMs = g_ps2tkEeIdleWaitNs.exchange(0) / 1e6;
+            const double syncMs = g_ps2tkGsSyncWaitNs.exchange(0) / 1e6;
+            const double lateMs = g_ps2tkVblankLateNs.exchange(0) / 1e6;
+            const uint64_t vblanks = g_ps2tkVblanks.exchange(0);
+            std::fprintf(stderr,
+                         "[gs-stats] %d s: %.1f presents/s; game thread waits ms/s: GS worker %.0f, EE pacing %.0f, EE idle "
+                         "%.0f, own GS sync %.0f; VBlank late avg %.2f ms; readbacks %.1f/s\n",
+                         sec, double(presents - lastPresents) / span, waitMs / span, pacingMs / span, idleMs / span,
+                         syncMs / span, vblanks ? lateMs / double(vblanks) : 0.0, double(calls - lastCalls) / span);
+            lastPresents = presents;
+            lastCalls = calls;
+            lastBytes = bytes;
         }
         // PS2TK_GS_LINECAP=<s>:<folder> (tests): the bridge's line capture (30 fields of snapshots, the draw table and
         // PCSX2's dump of the draws) once, at that second.
@@ -94,6 +120,13 @@ namespace
             }
     }
 
+    void countedReadFifo(uint8_t *dst, uint32_t sizeBytes)
+    {
+        g_readFifoCalls.fetch_add(1, std::memory_order_relaxed);
+        g_readFifoBytes.fetch_add(sizeBytes, std::memory_order_relaxed);
+        dodpcsx2::readFifo(dst, sizeBytes);
+    }
+
     void countedGif(int path, const uint8_t *data, uint32_t sizeBytes)
     {
         if (path >= 1 && path <= 3)
@@ -118,7 +151,7 @@ namespace
         h.gif = &countedGif;
         h.vsync = &dodpcsx2::vsync;
         h.reset = &countedReset;
-        h.readFifo = &dodpcsx2::readFifo;
+        h.readFifo = &countedReadFifo;
         // PS2TK_GS_BUILTIN=1 (tests): our software GS keeps drawing everything too (slow; for comparisons).
         h.exclusive = std::getenv("PS2TK_GS_BUILTIN") == nullptr;
         std::fprintf(stderr, "[gs] PCSX2's GS presents (pcsx2gs.dll)\n");
