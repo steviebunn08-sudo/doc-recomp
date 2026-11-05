@@ -131,7 +131,7 @@ Each stage is "done" when it has a checkable result, not just code.
 
 ## Known issues (what the playtester sees)
 
-- **Gameplay controls broken (2026-11-04, playtester; tabled).** Vincent
+- **Fixed 2026-11-05 (patch 0048):** ~~Gameplay controls broken (2026-11-04, playtester).~~ Cause: `sqrt.s` read $f0 instead of its operand (357 sites). Original report: Vincent
   drifts left by himself; the left stick does not move him (Y only starts a
   step animation); shots go straight up whatever the aim; the red reticle
   shows only now and then; camera rotation works. Host pad is fine

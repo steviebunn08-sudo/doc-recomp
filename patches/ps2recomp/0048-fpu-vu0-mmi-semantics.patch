@@ -1,0 +1,732 @@
+ps2-recomp-toolkit patch 0048: EE FPU, VU0 macro-mode and MMI semantics, ported from PS2Recomp-Fixer by She39
+(GPL-3.0, commit cc3b5e1), which carries these from upstream PRs and KillzoneRecomp:
+- SQRT.S takes its operand from the ft field (fs is 0 in the encoding); every sqrt.s read $f0 before. DoC: 357 sites
+  in 188 functions (vector lengths, normalisation, distances: player movement, aiming, lock-on).
+- VDIV / VSQRT / VRSQRT with the PS2's float rules through ps2_fdiv / ps2_fsqrt / ps2_frsqrt; VRSQRT computes
+  fs / sqrt(ft) (it ignored fs) (KillzoneRecomp patch 0009).
+- FPU compares, MIN.S and MAX.S order PS2 floats as sign-magnitude numbers, no NaN/Inf (upstream PR #321 by
+  abilliontokens); VU MAX/MINI compare lanes as integers (PCSX2 VUops.cpp).
+- VFTOI saturates by sign (upstream PR #318 by abilliontokens).
+- ps2_fnormal keeps zero results on the fast path (upstream PR #357 by kswilliames).
+- MAC flags count exponent-0 lanes as zero; CFC2/CTC2 R keep only the 23-bit mantissa; RNEXT/RINIT/RXOR as PCSX2.
+- MMI: PADDUH/PSUBUH saturate, PMFHL.LW/UW/SH use LO1/HI1, PMULTH/PHMADH products, PEXEH/PEXCH/PEXCW/PEXEW/PREVH/
+  PROT3W lane orders, PSRAH shift mask (PCSX2 MMI.cpp).
+- MOVZ/MOVN move 64 bits, not 128.
+- LQ/SQ/LQC2/SQC2 ignore the low four address bits (KillzoneRecomp patch 0010).
+Kept from our tree instead of Fixer's: VCALLMSR through CMSAR0 (gothamor's fix, patch 0033) and the LQC2-to-vf0 guard.
+The CVT.W.S helper of upstream PR #316 (patch 0031) stays as well.
+Ported with Claude (Anthropic) for the DoC port.
+
+diff --git a/ps2xRecomp/src/lib/fpu_translator.cpp b/ps2xRecomp/src/lib/fpu_translator.cpp
+index 435db3a..e371246 100644
+--- a/ps2xRecomp/src/lib/fpu_translator.cpp
++++ b/ps2xRecomp/src/lib/fpu_translator.cpp
+@@ -58,7 +58,8 @@ namespace ps2recomp
+                                    "ctx->f[{}] = FPU_DIV_S(ctx->f[{}], ctx->f[{}]); }}",
+                                    ft, fd, fs, ft);
+             case COP1_S_SQRT:
+-                return fmt::format("ctx->f[{}] = FPU_SQRT_S(ctx->f[{}]);", fd, fs);
++                // [DoD] EE SQRT.S fd, ft takes its operand from the ft field (fs is 0 in the encoding).
++                return fmt::format("ctx->f[{}] = FPU_SQRT_S(ctx->f[{}]);", fd, ft);
+             case COP1_S_ABS:
+                 return fmt::format("ctx->f[{}] = FPU_ABS_S(ctx->f[{}]);", fd, fs);
+             case COP1_S_MOV:
+@@ -74,7 +75,12 @@ namespace ps2recomp
+             case COP1_S_FLOOR_W:
+                 return fmt::format("{{ int32_t tmp = FPU_FLOOR_W_S(ctx->f[{}]); std::memcpy(&ctx->f[{}], &tmp, sizeof(tmp)); }}", fs, fd);
+             case COP1_S_CVT_W:
+-                return fmt::format("{{ int32_t tmp = FPU_CVT_W_S(ctx->f[{}]); std::memcpy(&ctx->f[{}], &tmp, sizeof(tmp)); }}", fs, fd);
++                // [DoD] EE CVT.W.S truncates toward zero and saturates (PCSX2: exponent above 0x4E800000 gives
++                // 0x7FFFFFFF / 0x80000000); the shared macro rounded to nearest.
++                return fmt::format("{{ uint32_t bits; std::memcpy(&bits, &ctx->f[{}], sizeof(bits)); int32_t tmp; "
++                                   "if ((bits & 0x7F800000u) <= 0x4E800000u) tmp = (int32_t)ctx->f[{}]; "
++                                   "else tmp = (bits & 0x80000000u) ? (int32_t)0x80000000u : 0x7FFFFFFF; "
++                                   "std::memcpy(&ctx->f[{}], &tmp, sizeof(tmp)); }}", fs, fs, fd);
+             case COP1_S_RSQRT:
+                 // RSQRT.S fd, fs, ft computes fs / sqrt(ft), not 1 / sqrt(fs).
+                 return fmt::format("ctx->f[{}] = FPU_RSQRT_S(ctx->f[{}], ctx->f[{}]);", fd, fs, ft);
+@@ -93,9 +99,9 @@ namespace ps2recomp
+             case COP1_S_MSUBA:
+                 return fmt::format("FPU_SET_ACC(ctx, FPU_SUB_S(ctx->f_acc, FPU_MUL_S(ctx->f[{}], ctx->f[{}])));", fs, ft);
+             case COP1_S_MAX:
+-                return fmt::format("ctx->f[{}] = std::max(ctx->f[{}], ctx->f[{}]);", fd, fs, ft);
++                return fmt::format("ctx->f[{}] = FPU_MAX_S(ctx->f[{}], ctx->f[{}]);", fd, fs, ft);
+             case COP1_S_MIN:
+-                return fmt::format("ctx->f[{}] = std::min(ctx->f[{}], ctx->f[{}]);", fd, fs, ft);
++                return fmt::format("ctx->f[{}] = FPU_MIN_S(ctx->f[{}], ctx->f[{}]);", fd, fs, ft);
+             case COP1_S_C_F:
+                 return fmt::format("ctx->fcr31 &= ~0x800000;");
+             case COP1_S_C_UN:
+diff --git a/ps2xRecomp/src/lib/instruction_translator.cpp b/ps2xRecomp/src/lib/instruction_translator.cpp
+index d7ba022..fc99f4d 100644
+--- a/ps2xRecomp/src/lib/instruction_translator.cpp
++++ b/ps2xRecomp/src/lib/instruction_translator.cpp
+@@ -73,14 +73,23 @@ namespace ps2recomp
+         return memoryHint;
+     }
+ 
++    // [DoD] LQ/SQ/LQC2/SQC2 ignore the low four address bits on the EE (the address is forced to a quadword
++    // boundary). Code relies on it: "lq t0,0(a); lq t1,16(a); mtsab a,0; qfsrv t0,t1,t0" loads an unaligned vector.
++    // (KillzoneRecomp patch 0010.)
++    static std::string alignQuadwordAddress(int width, const std::string &addr)
++    {
++        return width == 128 ? fmt::format("(({}) & ~0xFu)", addr) : addr;
++    }
++
+     std::string InstructionTranslator::translateMemoryRead(const Instruction &inst,
+                                                            const MemoryAccessHint &memoryHint,
+                                                            int width,
+-                                                           const std::string &addr) const
++                                                           const std::string &rawAddr) const
+     {
++        const std::string addr = alignQuadwordAddress(width, rawAddr);
+         if (memoryHint.hasAddress)
+         {
+-            const uint32_t resolvedAddress = memoryHint.address;
++            const uint32_t resolvedAddress = width == 128 ? (memoryHint.address & ~0xFu) : memoryHint.address;
+             const std::string resolvedAddressExpr = addressLiteral(resolvedAddress);
+             if (inst.isMmio || Ps2IsSpecialAddress(resolvedAddress))
+             {
+@@ -99,12 +108,13 @@ namespace ps2recomp
+     std::string InstructionTranslator::translateMemoryWrite(const Instruction &inst,
+                                                             const MemoryAccessHint &memoryHint,
+                                                             int width,
+-                                                            const std::string &addr,
++                                                            const std::string &rawAddr,
+                                                             const std::string &value) const
+     {
++        const std::string addr = alignQuadwordAddress(width, rawAddr);
+         if (memoryHint.hasAddress)
+         {
+-            const uint32_t resolvedAddress = memoryHint.address;
++            const uint32_t resolvedAddress = width == 128 ? (memoryHint.address & ~0xFu) : memoryHint.address;
+             const std::string resolvedAddressExpr = addressLiteral(resolvedAddress);
+             if (inst.isMmio || Ps2IsSpecialAddress(resolvedAddress))
+             {
+diff --git a/ps2xRecomp/src/lib/mmi_translation_helpers.cpp b/ps2xRecomp/src/lib/mmi_translation_helpers.cpp
+index a2bcb77..854248a 100644
+--- a/ps2xRecomp/src/lib/mmi_translation_helpers.cpp
++++ b/ps2xRecomp/src/lib/mmi_translation_helpers.cpp
+@@ -105,9 +105,9 @@ namespace ps2recomp
+         case MMI1_PEXTUW:
+             return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PEXTUW(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
+         case MMI1_PADDUH:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_add_epi16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_adds_epu16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt); // [DoD] PADDUH saturates
+         case MMI1_PSUBUH:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_sub_epi16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_subs_epu16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt); // [DoD] PSUBUH saturates
+         case MMI1_PEXTUH:
+             return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PEXTUH(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
+         case MMI1_PADDUB:
+@@ -227,16 +227,23 @@ namespace ps2recomp
+         uint8_t subfunc = inst.sa;
+         switch (subfunc)
+         {
++        // [DoD] PMFHL.LW/UW take the lower/upper word of LO0, HI0, LO1, HI1 (in that order, as four 32-bit words).
++        // The shared PS2_PMFHL_LW/UW macros interleave 64-bit lanes and never see LO1/HI1 (this broke DoD's
++        // softfloat double multiply at 0x12E930); emitted inline so the generated code's headers stay unchanged.
+         case PMFHL_LW:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PMFHL_LW(ctx->hi, ctx->lo));", inst.rd);
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_set_epi32(static_cast<int32_t>(ctx->hi1), static_cast<int32_t>(ctx->lo1), static_cast<int32_t>(ctx->hi), static_cast<int32_t>(ctx->lo)));", inst.rd);
+         case PMFHL_UW:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PMFHL_UW(ctx->hi, ctx->lo));", inst.rd);
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_set_epi32(static_cast<int32_t>(ctx->hi1 >> 32), static_cast<int32_t>(ctx->lo1 >> 32), static_cast<int32_t>(ctx->hi >> 32), static_cast<int32_t>(ctx->lo >> 32)));", inst.rd);
+         case PMFHL_SLW:
+             return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PMFHL_SLW(ctx->hi, ctx->lo));", inst.rd);
+         case PMFHL_LH:
+             return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PMFHL_LH(ctx->hi, ctx->lo));", inst.rd);
+         case PMFHL_SH:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PMFHL_SH(ctx->hi, ctx->lo));", inst.rd);
++            // [DoD] LO/HI are 128-bit (upper halves in lo1/hi1): sat16(LO.w0, LO.w1, HI.w0, HI.w1, LO.w2, LO.w3, HI.w2, HI.w3).
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_packs_epi32("
++                               "_mm_set_epi64x((int64_t)ctx->hi, (int64_t)ctx->lo), "
++                               "_mm_set_epi64x((int64_t)ctx->hi1, (int64_t)ctx->lo1)));",
++                               inst.rd);
+         default:
+             return emitUnhandledInstruction(inst, fmt::format("Unhandled PMFHL instruction: function 0x{:X}", subfunc));
+         }
+@@ -400,21 +407,18 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translatePHMADH(const Instruction &inst)
+     {
+-        // Parallel Horizontal Multiply Add Halfword -> results to HI/LO and rd
+-        return fmt::format("{{ __m128i evens = _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(2,0,2,0)); \n" // Select even halfwords
+-                           "   __m128i odds  = _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(3,1,3,1)); \n" // Select odd halfwords
+-                           "   __m128i prod_ev = _mm_mullo_epi16(evens, _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(2,0,2,0))); \n"
+-                           "   __m128i prod_od = _mm_mullo_epi16(odds,  _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(3,1,3,1))); \n"
+-                           "   __m128i sum_pairs = _mm_add_epi16(prod_ev, prod_od); \n"                            // Add rs[0]*rt[0] + rs[1]*rt[1], etc.
+-                           "   int32_t h0 = _mm_extract_epi16(sum_pairs, 0) + _mm_extract_epi16(sum_pairs, 1); \n" // Horizontal add within low 32b
+-                           "   int32_t h1 = _mm_extract_epi16(sum_pairs, 2) + _mm_extract_epi16(sum_pairs, 3); \n" // Horizontal add within next 32b
+-                           "   int32_t h2 = _mm_extract_epi16(sum_pairs, 4) + _mm_extract_epi16(sum_pairs, 5); \n"
+-                           "   int32_t h3 = _mm_extract_epi16(sum_pairs, 6) + _mm_extract_epi16(sum_pairs, 7); \n"
+-                           "   int64_t acc = Ps2HiLoToU64(ctx->hi, ctx->lo); \n"
+-                           "   acc += (int64_t)h0 + (int64_t)h1 + (int64_t)h2 + (int64_t)h3; \n"
+-                           "   ctx->lo = (uint32_t)acc; ctx->hi = (uint32_t)(acc >> 32); \n"
+-                           "   SET_GPR_U64(ctx, {}, acc); }}",
+-                           inst.rs, inst.rt, inst.rs, inst.rt, inst.rd);
++        // [DoD] EE PHMADH (PCSX2 MMI.cpp): for each word i, t = rs.h[2i+1]*rt.h[2i+1], s = t + rs.h[2i]*rt.h[2i];
++        // LO.w0 = s0, LO.w1 = t0, HI.w0 = s1, HI.w1 = t1, LO.w2 = s2, LO.w3 = t2, HI.w2 = s3, HI.w3 = t3;
++        // rd = {s0, s1, s2, s3}. It used to sum everything into one value.
++        return fmt::format("{{ alignas(16) int16_t a[8]; alignas(16) int16_t b[8]; int32_t s[4]; int32_t t[4]; \n"
++                           "   _mm_store_si128((__m128i *)a, GPR_VEC(ctx, {})); _mm_store_si128((__m128i *)b, GPR_VEC(ctx, {})); \n"
++                           "   for (int i = 0; i < 4; ++i) {{ t[i] = (int32_t)a[2 * i + 1] * (int32_t)b[2 * i + 1]; s[i] = (int32_t)((uint32_t)t[i] + (uint32_t)((int32_t)a[2 * i] * (int32_t)b[2 * i])); }} \n"
++                           "   ctx->lo = (uint64_t)(uint32_t)s[0] | ((uint64_t)(uint32_t)t[0] << 32); \n"
++                           "   ctx->hi = (uint64_t)(uint32_t)s[1] | ((uint64_t)(uint32_t)t[1] << 32); \n"
++                           "   ctx->lo1 = (uint64_t)(uint32_t)s[2] | ((uint64_t)(uint32_t)t[2] << 32); \n"
++                           "   ctx->hi1 = (uint64_t)(uint32_t)s[3] | ((uint64_t)(uint32_t)t[3] << 32); \n"
++                           "   SET_GPR_VEC(ctx, {}, _mm_set_epi32(s[3], s[2], s[1], s[0])); }}",
++                           inst.rs, inst.rt, inst.rd);
+     }
+ 
+ 
+@@ -454,32 +458,30 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translatePEXEH(const Instruction &inst)
+     {
+-        // Swaps halfwords 1<->3 and 5<->7 within the 128-bit register
+-        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shufflelo_epi16(_mm_shufflehi_epi16(GPR_VEC(ctx, {}), _MM_SHUFFLE(2,3,0,1)), _MM_SHUFFLE(2,3,0,1)));",
++        // [DoD] Parallel Exchange Even Halfword: h0<->h2 in each doubleword.
++        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shufflelo_epi16(_mm_shufflehi_epi16(GPR_VEC(ctx, {}), _MM_SHUFFLE(3,0,1,2)), _MM_SHUFFLE(3,0,1,2)));",
+                            inst.rd, inst.rt);
+     }
+ 
+ 
+     std::string CodeGenerator::translatePREVH(const Instruction &inst)
+     {
+-        // Reverses the order of the 8 halfwords
+-        return fmt::format("{{ __m128i mask = _mm_setr_epi8(14,15, 12,13, 10,11, 8,9, 6,7, 4,5, 2,3, 0,1); "
+-                           "SET_GPR_VEC(ctx, {}, PS2_SHUFFLE_EPI8(GPR_VEC(ctx, {}), mask)); }}",
++        // [DoD] Reverses the 4 halfwords of each doubleword (EE Core manual; not all 8).
++        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shufflelo_epi16(_mm_shufflehi_epi16(GPR_VEC(ctx, {}), _MM_SHUFFLE(0,1,2,3)), _MM_SHUFFLE(0,1,2,3)));",
+                            inst.rd, inst.rt);
+     }
+ 
+ 
+     std::string CodeGenerator::translatePMULTH(const Instruction &inst)
+     {
+-        // Parallel multiply halfword, results sum to HI/LO and rd
+-        return fmt::format("{{ __m128i prod = _mm_madd_epi16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})); \n"
+-                           "   int32_t p0 = _mm_cvtsi128_si32(prod); \n"
+-                           "   int32_t p1 = _mm_cvtsi128_si32(_mm_srli_si128(prod, 4)); \n"
+-                           "   int32_t p2 = _mm_cvtsi128_si32(_mm_srli_si128(prod, 8)); \n"
+-                           "   int32_t p3 = _mm_cvtsi128_si32(_mm_srli_si128(prod, 12)); \n"
+-                           "   int64_t result = (int64_t)p0 + (int64_t)p1 + (int64_t)p2 + (int64_t)p3; \n"
+-                           "   ctx->lo = (uint32_t)result; ctx->hi = (uint32_t)(result >> 32); \n"
+-                           "   SET_GPR_U64(ctx, {}, result); }}",
++        // [DoD] EE PMULTH: the 8 signed products Pi = rs.h[i] * rt.h[i] as words; rd = {P0, P2, P4, P6},
++        // LO = {P0, P1, P4, P5}, HI = {P2, P3, P6, P7} (LO/HI bits 127:64 are lo1/hi1). It summed all products before.
++        return fmt::format("{{ __m128i a = GPR_VEC(ctx, {}), b = GPR_VEC(ctx, {}); \n"
++                           "   __m128i lo16 = _mm_mullo_epi16(a, b), hi16 = _mm_mulhi_epi16(a, b); \n"
++                           "   __m128i p0123 = _mm_unpacklo_epi16(lo16, hi16), p4567 = _mm_unpackhi_epi16(lo16, hi16); \n"
++                           "   ctx->lo = (uint64_t)_mm_cvtsi128_si64(p0123); ctx->hi = (uint64_t)_mm_cvtsi128_si64(_mm_srli_si128(p0123, 8)); \n"
++                           "   ctx->lo1 = (uint64_t)_mm_cvtsi128_si64(p4567); ctx->hi1 = (uint64_t)_mm_cvtsi128_si64(_mm_srli_si128(p4567, 8)); \n"
++                           "   SET_GPR_VEC(ctx, {}, _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(p0123), _mm_castsi128_ps(p4567), _MM_SHUFFLE(2, 0, 2, 0)))); }}",
+                            inst.rs, inst.rt, inst.rd);
+     }
+ 
+@@ -513,15 +515,16 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translatePEXEW(const Instruction &inst)
+     {
+-        return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PEXEW(GPR_VEC(ctx, {})));",
++        // [DoD] EE PEXEW: rd.w0 = rt.w2, rd.w2 = rt.w0, w1/w3 unchanged (the macro swapped adjacent words).
++        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(3,0,1,2)));",
+                            inst.rd, inst.rt);
+     }
+ 
+ 
+     std::string CodeGenerator::translatePROT3W(const Instruction &inst)
+     {
+-        // Rotates words left by 3: [d,c,b,a] -> [a,d,c,b]
+-        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(0,3,2,1)));",
++        // [DoD] Rotates the low 3 words (w0<-w1, w1<-w2, w2<-w0); w3 is kept (PCSX2 MMI.cpp PROT3W).
++        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(3,0,2,1)));",
+                            inst.rd, inst.rt);
+     }
+ 
+@@ -560,8 +563,8 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translatePEXCH(const Instruction &inst)
+     {
+-        // Parallel Exchange Center Halfword (same as MMI2 PEXEH)
+-        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shufflelo_epi16(_mm_shufflehi_epi16(GPR_VEC(ctx, {}), _MM_SHUFFLE(2,3,0,1)), _MM_SHUFFLE(2,3,0,1)));",
++        // [DoD] Parallel Exchange Center Halfword: h1<->h2 in each doubleword.
++        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shufflelo_epi16(_mm_shufflehi_epi16(GPR_VEC(ctx, {}), _MM_SHUFFLE(3,1,2,0)), _MM_SHUFFLE(3,1,2,0)));",
+                            inst.rd, inst.rt);
+     }
+ 
+@@ -577,8 +580,8 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translatePEXCW(const Instruction &inst)
+     {
+-        // Parallel Exchange Center Word (Swaps words 0<>2, 1<>3)
+-        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(1,0,3,2)));",
++        // [DoD] Parallel Exchange Center Word: w1<->w2.
++        return fmt::format("SET_GPR_VEC(ctx, {}, _mm_shuffle_epi32(GPR_VEC(ctx, {}), _MM_SHUFFLE(3,1,2,0)));",
+                            inst.rd, inst.rt);
+     }
+ 
+diff --git a/ps2xRecomp/src/lib/mmi_translator.cpp b/ps2xRecomp/src/lib/mmi_translator.cpp
+index d8b3cbc..10ec63a 100644
+--- a/ps2xRecomp/src/lib/mmi_translator.cpp
++++ b/ps2xRecomp/src/lib/mmi_translator.cpp
+@@ -112,7 +112,7 @@ namespace ps2recomp
+         case MMI_PSRLH:
+             return fmt::format("SET_GPR_VEC(ctx, {}, _mm_srli_epi16(GPR_VEC(ctx, {}), {}));", rd, rt, sa);
+         case MMI_PSRAH:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_srai_epi16(GPR_VEC(ctx, {}), {}));", rd, rt, sa);
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_srai_epi16(GPR_VEC(ctx, {}), {}));", rd, rt, sa & 0xF); // [DoD] PCSX2: sa & 0xF
+         case MMI_PSLLW:
+             return fmt::format("SET_GPR_VEC(ctx, {}, _mm_slli_epi32(GPR_VEC(ctx, {}), {}));", rd, rt, sa);
+         case MMI_PSRLW:
+diff --git a/ps2xRecomp/src/lib/special_translator.cpp b/ps2xRecomp/src/lib/special_translator.cpp
+index b01a937..e119f65 100644
+--- a/ps2xRecomp/src/lib/special_translator.cpp
++++ b/ps2xRecomp/src/lib/special_translator.cpp
+@@ -121,9 +121,9 @@ namespace ps2recomp
+         case SPECIAL_SLTU:
+             return fmt::format("SET_GPR_U64(ctx, {}, ((uint64_t)GPR_U64(ctx, {}) < (uint64_t)GPR_U64(ctx, {})) ? 1 : 0);", inst.rd, inst.rs, inst.rt);
+         case SPECIAL_MOVZ:
+-            return fmt::format("if (GPR_U64(ctx, {}) == 0) SET_GPR_VEC(ctx, {}, GPR_VEC(ctx, {}));", inst.rt, inst.rd, inst.rs);
++            return fmt::format("if (GPR_U64(ctx, {}) == 0) SET_GPR_U64(ctx, {}, GPR_U64(ctx, {}));", inst.rt, inst.rd, inst.rs);
+         case SPECIAL_MOVN:
+-            return fmt::format("if (GPR_U64(ctx, {}) != 0) SET_GPR_VEC(ctx, {}, GPR_VEC(ctx, {}));", inst.rt, inst.rd, inst.rs);
++            return fmt::format("if (GPR_U64(ctx, {}) != 0) SET_GPR_U64(ctx, {}, GPR_U64(ctx, {}));", inst.rt, inst.rd, inst.rs);
+         case SPECIAL_MFSA:
+             return fmt::format("SET_GPR_U32(ctx, {}, ctx->sa);", inst.rd);
+         case SPECIAL_MTSA:
+diff --git a/ps2xRecomp/src/lib/vu_translation_helpers.cpp b/ps2xRecomp/src/lib/vu_translation_helpers.cpp
+index 8e45ec2..ca12cb5 100644
+--- a/ps2xRecomp/src/lib/vu_translation_helpers.cpp
++++ b/ps2xRecomp/src/lib/vu_translation_helpers.cpp
+@@ -68,28 +68,31 @@ namespace ps2recomp
+         return fmt::format("{{ __m128 res = PS2_VMUL(ctx->vu0_vf[{}], ctx->vu0_vf[{}]); __m128i mask = _mm_set_epi32({}, {}, {}, {}); ctx->vu0_vf[{}] = PS2_VBLEND(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); }}", vfs, vft, (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0, (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0, vfd, vfd);
+     }
+ 
++    // [DoD] VDIV/VSQRT/VRSQRT with the PS2's float rules (x/0 = +-max, sqrt of |x|, RSQRT = fs / sqrt(ft)), through
++    // the runtime's ps2_fdiv / ps2_fsqrt / ps2_frsqrt (KillzoneRecomp patch 0009). VRSQRT used to ignore fs.
+     std::string CodeGenerator::translateVU_VDIV(const Instruction &inst)
+     {
+         uint8_t fsf = inst.vectorInfo.fsf;
+         uint8_t ftf = inst.vectorInfo.ftf;
+         uint8_t fs_reg = inst.rd;
+         uint8_t ft_reg = inst.rt;
+-
+-        return fmt::format("{{ float fs = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = (ft != 0.0f) ? (fs / ft) : 0.0f; }}", fs_reg, fs_reg, fsf, ft_reg, ft_reg, ftf);
++        return fmt::format("{{ float fs = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = ps2_fdiv(fs, ft); }}", fs_reg, fs_reg, fsf, ft_reg, ft_reg, ftf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VSQRT(const Instruction &inst)
+     {
+         uint8_t ftf = inst.vectorInfo.ftf;
+         uint8_t ft_reg = inst.rt;
+-        return fmt::format("{{ float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = sqrtf(std::max(0.0f, ft)); }}", ft_reg, ft_reg, ftf);
++        return fmt::format("{{ float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = ps2_fsqrt(ft); }}", ft_reg, ft_reg, ftf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VRSQRT(const Instruction &inst)
+     {
++        uint8_t fsf = inst.vectorInfo.fsf;
+         uint8_t ftf = inst.vectorInfo.ftf;
++        uint8_t fs_reg = inst.rd;
+         uint8_t ft_reg = inst.rt;
+-        return fmt::format("{{ float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = (ft > 0.0f) ? (1.0f / sqrtf(ft)) : 0.0f; }}", ft_reg, ft_reg, ftf);
++        return fmt::format("{{ float fs = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = ps2_frsqrt(fs, ft); }}", fs_reg, fs_reg, fsf, ft_reg, ft_reg, ftf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VMTIR(const Instruction &inst)
+@@ -177,21 +180,21 @@ namespace ps2recomp
+     }
+ 
+     std::string CodeGenerator::translateVU_VRNEXT(const Instruction &inst)
++    // [DoD] R is one 32-bit register, 0x3F800000 | 23-bit mantissa (a float in [1, 2)), kept in every lane of vu0_r.
++    // RNEXT advances it as PCSX2's mVU_RNEXT / AdvanceLFSR and writes it to the dest fields of VF[ft]
++    // (tools/scripts/apply_vu0_random.py patches already generated code the same way).
+     {
+-        return fmt::format(
++        uint8_t dest_mask = inst.vectorInfo.vectorField;
++        uint8_t ft_reg = inst.rt;
++        std::string code = fmt::format(
+             "{{\n"
+-            "    uint32_t r_vals[4];\n"
+-            "    _mm_storeu_si128((__m128i*)r_vals, _mm_castps_si128(ctx->vu0_r));\n"
+-            "\n"
+-            "    // Simple LFSR-based random number generation (PS2-like behavior)\n"
+-            "    uint32_t feedback = r_vals[0] ^ (r_vals[0] << 13) ^ (r_vals[1] >> 19) ^ (r_vals[2] << 7);\n"
+-            "    r_vals[0] = r_vals[1];\n"
+-            "    r_vals[1] = r_vals[2];\n"
+-            "    r_vals[2] = r_vals[3];\n"
+-            "    r_vals[3] = feedback;\n"
+-            "\n"
+-            "    ctx->vu0_r = _mm_castsi128_ps(_mm_loadu_si128((__m128i*)r_vals));\n"
+-            "}}");
++            "    uint32_t r = static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_castps_si128(ctx->vu0_r)));\n"
++            "    r = (((r << 1) ^ (((r >> 4) ^ (r >> 22)) & 1u)) & 0x007FFFFFu) | 0x3F800000u;\n"
++            "    ctx->vu0_r = _mm_castsi128_ps(_mm_set1_epi32(static_cast<int32_t>(r)));\n");
++        if (ft_reg != 0)
++            code += fmt::format("    ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], ctx->vu0_r, _mm_castsi128_ps(_mm_set_epi32({}, {}, {}, {})));\n",
++                                ft_reg, ft_reg, (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0, (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0);
++        return code + "}";
+     }
+ 
+     std::string CodeGenerator::translateVU_VMADD_Field(const Instruction &inst)
+@@ -245,7 +248,7 @@ namespace ps2recomp
+ 
+         std::string shuffle_pattern = fmt::format("_MM_SHUFFLE({},{},{},{})", field, field, field, field);
+ 
+-        return fmt::format("{{ __m128 res = _mm_min_ps(ctx->vu0_vf[{}], _mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], {})); "
++        return fmt::format("{{ __m128 res = ps2_vu_min_ps(ctx->vu0_vf[{}], _mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], {})); "
+                            "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+                            "ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); }}",
+                            vfs, vft, vft, shuffle_pattern,
+@@ -264,7 +267,7 @@ namespace ps2recomp
+ 
+         std::string shuffle_pattern = fmt::format("_MM_SHUFFLE({},{},{},{})", field, field, field, field);
+ 
+-        return fmt::format("{{ __m128 res = _mm_max_ps(ctx->vu0_vf[{}], _mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], {})); "
++        return fmt::format("{{ __m128 res = ps2_vu_max_ps(ctx->vu0_vf[{}], _mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], {})); "
+                            "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+                            "ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); }}",
+                            vfs, vft, vft, shuffle_pattern,
+@@ -325,7 +328,7 @@ namespace ps2recomp
+         uint8_t vfs = inst.rd;
+         uint8_t vft = inst.rt;
+         uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ __m128 res = _mm_max_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}]); "
++        return fmt::format("{{ __m128 res = ps2_vu_max_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}]); "
+                            "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+                            "ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); }}",
+                            vfs, vft,
+@@ -339,7 +342,7 @@ namespace ps2recomp
+         uint8_t vfd = inst.sa;
+         uint8_t vfs = inst.rd;
+         uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ __m128 res = _mm_max_ps(ctx->vu0_vf[{}], _mm_set1_ps(ctx->vu0_i)); "
++        return fmt::format("{{ __m128 res = ps2_vu_max_ps(ctx->vu0_vf[{}], _mm_set1_ps(ctx->vu0_i)); "
+                            "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+                            "ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); }}",
+                            vfs,
+@@ -353,7 +356,7 @@ namespace ps2recomp
+         uint8_t vfd = inst.sa;
+         uint8_t vfs = inst.rd;
+         uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ __m128 res = _mm_min_ps(ctx->vu0_vf[{}], _mm_set1_ps(ctx->vu0_i)); "
++        return fmt::format("{{ __m128 res = ps2_vu_min_ps(ctx->vu0_vf[{}], _mm_set1_ps(ctx->vu0_i)); "
+                            "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+                            "ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); }}",
+                            vfs,
+@@ -458,7 +461,7 @@ namespace ps2recomp
+         uint8_t vfs = inst.rd;
+         uint8_t vft = inst.rt;
+         uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ __m128 res = _mm_min_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}]); "
++        return fmt::format("{{ __m128 res = ps2_vu_min_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}]); "
+                            "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+                            "ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); }}",
+                            vfs, vft,
+@@ -752,10 +755,8 @@ namespace ps2recomp
+         uint8_t dest_mask = inst.vectorInfo.vectorField;
+         float scale = (shift == 0) ? 1.0f : static_cast<float>(1 << shift);
+ 
+-        return fmt::format("{{ __m128 src = ctx->vu0_vf[{}]; "
+-                           "src = _mm_mul_ps(src, _mm_set1_ps({})); "
+-                           "__m128i res_i = _mm_cvttps_epi32(src); "
+-                           "__m128 res = _mm_castsi128_ps(res_i); "
++        // [DoD] Upstream PR #318: saturate by sign (cvttps alone gives 0x80000000 for both signs).
++        return fmt::format("{{ __m128 res = _mm_castsi128_ps(ps2_vu_ftoi(ctx->vu0_vf[{}], {})); "
+                            "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+                            "ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); }}",
+                            vfs, codegen::formatFloatLiteral(scale),
+@@ -841,19 +842,11 @@ namespace ps2recomp
+         uint8_t fsf = inst.vectorInfo.fsf;
+ 
+         return fmt::format(
++        // [DoD] As PCSX2's mVU_RINIT: R = 0x3F800000 | (VF[fs].fsf & 0x7FFFFF).
+             "{{\n"
+             "    float src = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{})));\n"
+             "    uint32_t seed; std::memcpy(&seed, &src, sizeof(seed));\n"
+-            "\n"
+-            "    // PS2 uses a specific LFSR initialization pattern\n"
+-            "    if (seed == 0) seed = 1;\n"
+-            "\n"
+-            "    uint32_t r0 = seed;\n"
+-            "    uint32_t r1 = seed * 0x41C64E6D + 0x3039;\n"
+-            "    uint32_t r2 = r1 * 0x41C64E6D + 0x3039;\n"
+-            "    uint32_t r3 = r2 * 0x41C64E6D + 0x3039;\n"
+-            "\n"
+-            "    ctx->vu0_r = _mm_castsi128_ps(_mm_set_epi32(r3, r2, r1, r0));\n"
++            "    ctx->vu0_r = _mm_castsi128_ps(_mm_set1_epi32(static_cast<int32_t>((seed & 0x007FFFFFu) | 0x3F800000u)));\n"
+             "}}",
+             fs_reg, fs_reg, fsf);
+     }
+@@ -864,20 +857,12 @@ namespace ps2recomp
+         uint8_t fsf = inst.vectorInfo.fsf;
+ 
+         return fmt::format(
++        // [DoD] As PCSX2's mVU_RXOR: R ^= VF[fs].fsf & 0x7FFFFF (the exponent stays 0x3F800000).
+             "{{\n"
+             "    float src = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{})));\n"
+             "    uint32_t src_bits; std::memcpy(&src_bits, &src, sizeof(src_bits));\n"
+-            "    __m128i r_current = _mm_castps_si128(ctx->vu0_r);\n"
+-            "    __m128i fs_data = _mm_set1_epi32((int)src_bits);\n"
+-            "\n"
+-            "    // XOR the current random value with the data from the VU vector register\n"
+-            "    __m128i xored = _mm_xor_si128(r_current, fs_data);\n"
+-            "\n"
+-            "    // Apply a simple mixing function similar to PS2's LFSR\n"
+-            "    __m128i mixed = _mm_xor_si128(xored, _mm_slli_epi32(xored, 7));\n"
+-            "    mixed = _mm_xor_si128(mixed, _mm_srli_epi32(mixed, 9));\n"
+-            "\n"
+-            "    ctx->vu0_r = _mm_castsi128_ps(mixed);\n"
++            "    uint32_t r = static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_castps_si128(ctx->vu0_r)));\n"
++            "    ctx->vu0_r = _mm_castsi128_ps(_mm_set1_epi32(static_cast<int32_t>(0x3F800000u | ((r ^ src_bits) & 0x007FFFFFu))));\n"
+             "}}",
+             fs_reg, fs_reg, fsf);
+     }
+diff --git a/ps2xRecomp/src/lib/vu_translator.cpp b/ps2xRecomp/src/lib/vu_translator.cpp
+index 2dd4f26..7c85ee8 100644
+--- a/ps2xRecomp/src/lib/vu_translator.cpp
++++ b/ps2xRecomp/src/lib/vu_translator.cpp
+@@ -20,7 +20,7 @@ namespace ps2recomp
+     {
+         constexpr uint32_t kCop2Co = 0x10u;
+ 
+-        // What a COP2 macro op writes, for the epilogue below.
++        // What a COP2 macro op writes, for the epilogue in translate() (upstream PS2Recomp PR #292).
+         struct MacroOpDest
+         {
+             bool setsMac = false; // FMAC op: updates MAC/status from its result
+@@ -62,10 +62,10 @@ namespace ps2recomp
+         }
+     }
+ 
+-    // Applies what every COP2 macro op shares on top of its own translation:
+-    // FMAC ops set the MAC flags (and status Z/S) from the fields they write,
+-    // which games read with CFC2 to compare vectors (often via a write to
+-    // VF0), and VF0 is hardwired to (0,0,0,1), so writes to it are dropped.
++    // [DoD] Upstream PR #292: what every COP2 macro op shares on top of its own translation. FMAC ops set the MAC
++    // flags (and status Z/S with their sticky copies) from the fields they write; games read them with CFC2 $vi17
++    // to compare vectors (Dawn of Dreams: 28 sites, e.g. plane tests at 0x17C464 that read the sign bits). VF0 is
++    // hardwired to (0,0,0,1): a write to it is undone after the flags are taken, QMTC2 to VF0 is dropped.
+     std::string VuTranslator::translate(const Instruction &inst)
+     {
+         std::string code = translateUnfixed(inst);
+@@ -80,10 +80,10 @@ namespace ps2recomp
+         if (d.setsMac)
+         {
+             const std::string result = d.toAcc ? "ctx->vu0_acc" : fmt::format("ctx->vu0_vf[{}]", d.vf);
+-            code += fmt::format(" PS2_VU0_SET_MAC(ctx, {}, 0x{:X}u);", result, dest);
++            code += fmt::format("\nPS2_VU0_SET_MAC(ctx, {}, 0x{:X}u);", result, dest);
+         }
+         if (d.vf == 0)
+-            code += " ctx->vu0_vf[0] = _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f);";
++            code += "\nctx->vu0_vf[0] = _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f);";
+         return code;
+     }
+ 
+@@ -115,7 +115,8 @@ namespace ps2recomp
+             case VU0_CR_CLIP:
+                 return fmt::format("SET_GPR_U32(ctx, {}, ctx->vu0_clip_flags & 0x00FFFFFFu);", rt);
+             case VU0_CR_R:
+-                return fmt::format("SET_GPR_U32(ctx, {}, static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_castps_si128(ctx->vu0_r))));", rt);
++                // [DoD] Only the 23-bit mantissa; the 0x3F800000 exponent is implied (PCSX2 #8409).
++                return fmt::format("SET_GPR_U32(ctx, {}, static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_castps_si128(ctx->vu0_r))) & 0x007FFFFFu);", rt);
+             case VU0_CR_I:
+                 return fmt::format("{{ uint32_t bits; std::memcpy(&bits, &ctx->vu0_i, sizeof(bits)); SET_GPR_U32(ctx, {}, bits); }}", rt);
+             case VU0_CR_Q:
+@@ -158,7 +159,8 @@ namespace ps2recomp
+             case VU0_CR_CLIP:
+                 return fmt::format("ctx->vu0_clip_flags = GPR_U32(ctx, {}) & 0x00FFFFFFu;", rt);
+             case VU0_CR_R:
+-                return fmt::format("ctx->vu0_r = _mm_castsi128_ps(_mm_set1_epi32(static_cast<int32_t>(GPR_U32(ctx, {}))));", rt);
++                // [DoD] The written mantissa with R's fixed 0x3F800000 exponent.
++                return fmt::format("ctx->vu0_r = _mm_castsi128_ps(_mm_set1_epi32(static_cast<int32_t>((GPR_U32(ctx, {}) & 0x007FFFFFu) | 0x3F800000u)));", rt);
+             case VU0_CR_I:
+                 return fmt::format("{{ uint32_t tmp = GPR_U32(ctx, {}); std::memcpy(&ctx->vu0_i, &tmp, sizeof(tmp)); }}", rt);
+             case VU0_CR_Q:
+@@ -338,8 +340,9 @@ namespace ps2recomp
+                     std::string shuffle_pattern = fmt::format("_MM_SHUFFLE({},{},{},{})", field, field, field, field);
+ 
+                     return fmt::format(
++                        // [DoD] Upstream PR #293: judge fs.xyz against |ft.w|, bit 0 = +x, 1 = -x, 2 = +y, 3 = -y,
++                        // 4 = +z, 5 = -z (the +/- bits were swapped and w was signed).
+                         "{{ __m128 fs = ctx->vu0_vf[{}]; "
+-                        // Judge fs.xyz against |ft.w|: bit 0 = +x, 1 = -x, 2 = +y, 3 = -y, 4 = +z, 5 = -z.
+                         "__m128 ft = _mm_and_ps(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], {}), _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF))); "
+                         "__m128 neg_ft = _mm_xor_ps(ft, _mm_castsi128_ps(_mm_set1_epi32(0x80000000))); "
+                         "__m128 gt = _mm_cmpgt_ps(fs, ft); "
+diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
+index 9c10a57..34a52ad 100644
+--- a/ps2xRuntime/include/ps2_runtime_macros.h
++++ b/ps2xRuntime/include/ps2_runtime_macros.h
+@@ -272,7 +272,10 @@ inline bool ps2_fall_normal(float a, float b, float r)
+ // of an addition, subtraction or multiplication (Inf or NaN), so this finds those operands as well.
+ inline bool ps2_fnormal(float r)
+ {
+-    return (std::bit_cast<uint32_t>(r) * 2u + 0x01000000u) >= 0x02000000u;
++    // [DoD] Upstream PR #357: a zero result stays on the fast path. It needs no exponent-255 operand (that gives
++    // Inf or NaN), and the double path returns the same signed zero; zeros are common in game maths.
++    const uint32_t doubled = std::bit_cast<uint32_t>(r) * 2u;
++    return doubled == 0u || (doubled + 0x01000000u) >= 0x02000000u;
+ }
+ 
+ inline float ps2_fadd(float a, float b)
+@@ -322,6 +325,64 @@ inline int32_t ps2_fcvt_w(float a)
+     return (bits & PS2_FLOAT_SIGN_MASK) ? INT32_MIN : INT32_MAX;
+ }
+ 
++// [DoD] Upstream PR #321: FPU comparisons, MIN.S and MAX.S order PS2 floats as sign-magnitude numbers. The EE has
++// no NaN or Inf: an exponent-255 pattern (what ps2_fdiv returns for x / 0) is the largest magnitude, and any
++// exponent-0 pattern is zero (the FPU flushes denormals).
++inline int32_t ps2_fkey(float a)
++{
++    const uint32_t bits = std::bit_cast<uint32_t>(a);
++    if ((bits & PS2_FLOAT_EXP_MASK) == 0u)
++        return 0;
++    const int32_t magnitude = static_cast<int32_t>(bits & ~PS2_FLOAT_SIGN_MASK);
++    return (bits & PS2_FLOAT_SIGN_MASK) ? -magnitude : magnitude;
++}
++
++// The selected operand, an exponent-0 pattern flushed to a signed zero (PCSX2 MAX_S/MIN_S). A tie keeps the first.
++inline float ps2_fflush(float a)
++{
++    const uint32_t bits = std::bit_cast<uint32_t>(a);
++    return (bits & PS2_FLOAT_EXP_MASK) == 0u ? std::bit_cast<float>(bits & PS2_FLOAT_SIGN_MASK) : a;
++}
++
++inline float ps2_fmax(float a, float b)
++{
++    return ps2_fflush(ps2_fkey(a) < ps2_fkey(b) ? b : a);
++}
++
++inline float ps2_fmin(float a, float b)
++{
++    return ps2_fflush(ps2_fkey(b) < ps2_fkey(a) ? b : a);
++}
++
++// [DoD] Upstream PR #318. VFTOIn: x * 2^n truncated toward zero; |x * 2^n| >= 2^31 (exponent 158 or more, so the
++// VU's exponent-255 numbers too) saturates by sign to 0x7FFFFFFF / 0x80000000 (PCSX2 VUops.cpp floatToInt).
++inline __m128i ps2_vu_ftoi(__m128 value, float scale)
++{
++    const __m128 scaled = _mm_mul_ps(value, _mm_set1_ps(scale));
++    const __m128i bits = _mm_castps_si128(scaled);
++    const __m128i big = _mm_cmpgt_epi32(_mm_and_si128(bits, _mm_set1_epi32(0x7FFFFFFF)), _mm_set1_epi32(0x4EFFFFFF));
++    const __m128i saturated = _mm_xor_si128(_mm_set1_epi32(0x7FFFFFFF), _mm_srai_epi32(bits, 31));
++    return _mm_or_si128(_mm_and_si128(big, saturated), _mm_andnot_si128(big, _mm_cvttps_epi32(scaled)));
++}
++
++// VU MAX/MINI compare the raw lanes as integers, the larger magnitude winning among two negative values (PCSX2
++// VUops.cpp fp_max/fp_min). Exponent-255 lanes are numbers here too; nothing is flushed.
++inline __m128 ps2_vu_max_ps(__m128 a, __m128 b)
++{
++    const __m128i ai = _mm_castps_si128(a);
++    const __m128i bi = _mm_castps_si128(b);
++    const __m128i bothNegative = _mm_srai_epi32(_mm_and_si128(ai, bi), 31);
++    return _mm_castsi128_ps(_mm_blendv_epi8(_mm_max_epi32(ai, bi), _mm_min_epi32(ai, bi), bothNegative));
++}
++
++inline __m128 ps2_vu_min_ps(__m128 a, __m128 b)
++{
++    const __m128i ai = _mm_castps_si128(a);
++    const __m128i bi = _mm_castps_si128(b);
++    const __m128i bothNegative = _mm_srai_epi32(_mm_and_si128(ai, bi), 31);
++    return _mm_castsi128_ps(_mm_blendv_epi8(_mm_min_epi32(ai, bi), _mm_max_epi32(ai, bi), bothNegative));
++}
++
+ enum class Ps2VecOp
+ {
+     Add,
+@@ -867,21 +928,26 @@ inline __m128i ps2_u64_to_epi64_pair(uint64_t value)
+ #define FPU_CVT_W_S(a) ps2_fcvt_w((float)(a))
+ #define FPU_CVT_L_S(a) ((int64_t)(float)(a))
+ #define FPU_C_F_S(a, b) (0)
+-#define FPU_C_UN_S(a, b) (isnan((float)(a)) || isnan((float)(b)))
+-#define FPU_C_EQ_S(a, b) ((float)(a) == (float)(b))
+-#define FPU_C_UEQ_S(a, b) ((float)(a) == (float)(b) || isnan((float)(a)) || isnan((float)(b)))
+-#define FPU_C_OLT_S(a, b) ((float)(a) < (float)(b))
+-#define FPU_C_ULT_S(a, b) ((float)(a) < (float)(b) || isnan((float)(a)) || isnan((float)(b)))
+-#define FPU_C_OLE_S(a, b) ((float)(a) <= (float)(b))
+-#define FPU_C_ULE_S(a, b) ((float)(a) <= (float)(b) || isnan((float)(a)) || isnan((float)(b)))
++// [DoD] Upstream PR #321: the R5900 FPU implements only C.F, C.EQ, C.LT and C.LE (on the codes MIPS gives C.F,
++// C.EQ, C.OLT, C.OLE). Its numbers are always ordered sign-magnitude (ps2_fkey), so the unordered forms reduce to
++// those four; a host compare would see a NaN in an exponent-255 pattern (x / 0) and answer false.
++#define FPU_C_UN_S(a, b) (0)
++#define FPU_C_EQ_S(a, b) (ps2_fkey((float)(a)) == ps2_fkey((float)(b)))
++#define FPU_C_UEQ_S(a, b) FPU_C_EQ_S(a, b)
++#define FPU_C_OLT_S(a, b) FPU_C_LT_S(a, b)
++#define FPU_C_ULT_S(a, b) FPU_C_LT_S(a, b)
++#define FPU_C_OLE_S(a, b) FPU_C_LE_S(a, b)
++#define FPU_C_ULE_S(a, b) FPU_C_LE_S(a, b)
+ #define FPU_C_SF_S(a, b) (0)
+-#define FPU_C_NGLE_S(a, b) (isnan((float)(a)) || isnan((float)(b)))
+-#define FPU_C_SEQ_S(a, b) ((float)(a) == (float)(b))
+-#define FPU_C_NGL_S(a, b) ((float)(a) == (float)(b) || isnan((float)(a)) || isnan((float)(b)))
+-#define FPU_C_LT_S(a, b) ((float)(a) < (float)(b))
+-#define FPU_C_NGE_S(a, b) ((float)(a) < (float)(b) || isnan((float)(a)) || isnan((float)(b)))
+-#define FPU_C_LE_S(a, b) ((float)(a) <= (float)(b))
+-#define FPU_C_NGT_S(a, b) ((float)(a) <= (float)(b) || isnan((float)(a)) || isnan((float)(b)))
++#define FPU_C_NGLE_S(a, b) (0)
++#define FPU_C_SEQ_S(a, b) FPU_C_EQ_S(a, b)
++#define FPU_C_NGL_S(a, b) FPU_C_EQ_S(a, b)
++#define FPU_C_LT_S(a, b) (ps2_fkey((float)(a)) < ps2_fkey((float)(b)))
++#define FPU_C_NGE_S(a, b) FPU_C_LT_S(a, b)
++#define FPU_C_LE_S(a, b) (ps2_fkey((float)(a)) <= ps2_fkey((float)(b)))
++#define FPU_C_NGT_S(a, b) FPU_C_LE_S(a, b)
++#define FPU_MAX_S(a, b) ps2_fmax((float)(a), (float)(b))
++#define FPU_MIN_S(a, b) ps2_fmin((float)(a), (float)(b))
+ 
+ // QFSRV: Quadword Funnel Shift Right Variable
+ // Concatenates rs || rt (256 bits) and right-shifts by SA bits, taking lower 128 bits.
+@@ -965,35 +1031,30 @@ inline __m128i ps2_qfsrv(__m128i rs, __m128i rt, uint32_t sa)
+     return result;
+ }
+ #define PS2_QFSRV(rs, rt, sa) ps2_qfsrv((__m128i)(rs), (__m128i)(rt), (uint32_t)(sa))
+-#define PS2_PCPYLD(rs, rt) _mm_unpacklo_epi64(rt, rs)
+-#define PS2_PEXEH(rs) _mm_shufflelo_epi16(_mm_shufflehi_epi16(rs, _MM_SHUFFLE(2, 3, 0, 1)), _MM_SHUFFLE(2, 3, 0, 1))
+-#define PS2_PEXEW(rs) _mm_shuffle_epi32(rs, _MM_SHUFFLE(2, 3, 0, 1))
+-#define PS2_PROT3W(rs) _mm_shuffle_epi32(rs, _MM_SHUFFLE(0, 3, 2, 1))
+ 
+-// VU0 macro-mode MAC flags for the fields in dest (bit 3 = x ... bit 0 = w): zero in
+-// bits 0-3, sign in bits 4-7 (overflow and underflow are not modelled). The status
+-// register keeps Z/S and their sticky copies.
+-static inline void ps2_vu0_set_mac(R5900Context *ctx, __m128 result, uint32_t dest)
++// [DoD] VU0 macro-mode MAC flags for the fields in dest (upstream PR #292; dest bit 3 = x ... bit 0 = w): zero in
++// bits 0-3, sign in bits 4-7, x in the high bit of each nibble; overflow/underflow are not modelled. An exponent-0
++// lane counts as zero (the VU has no denormals). Status keeps Z/S (bits 0-1) and their sticky copies (bits 6-7).
++inline void ps2_vu0_set_mac(R5900Context *ctx, __m128 result, uint32_t dest)
+ {
+-    float lanes[4];
+-    std::memcpy(lanes, &result, sizeof(lanes));
+-    uint32_t mac = 0u;
+-    for (int lane = 0; lane < 4; ++lane)
+-    {
+-        const uint32_t bit = 3u - static_cast<uint32_t>(lane);
+-        if (!(dest & (1u << bit)))
+-            continue;
+-        if (lanes[lane] == 0.0f)
+-            mac |= 1u << bit;
+-        if (std::signbit(lanes[lane]))
+-            mac |= 1u << (bit + 4u);
+-    }
++    static constexpr uint8_t kReverse4[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
++    const __m128i bits = _mm_castps_si128(result);
++    const __m128i exponent = _mm_and_si128(bits, _mm_set1_epi32(0x7F800000));
++    const int zero = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(exponent, _mm_setzero_si128())));
++    const int sign = _mm_movemask_ps(result);
++    const uint32_t mac = (static_cast<uint32_t>(kReverse4[zero]) | (static_cast<uint32_t>(kReverse4[sign]) << 4)) &
++                         (dest | (dest << 4));
+     ctx->vu0_mac_flags = mac;
+     const uint16_t zs = static_cast<uint16_t>(((mac & 0x0Fu) ? 0x1u : 0u) | ((mac & 0xF0u) ? 0x2u : 0u));
+     ctx->vu0_status = static_cast<uint16_t>((ctx->vu0_status & ~0x3u) | zs | (zs << 6));
+ }
+ #define PS2_VU0_SET_MAC(ctx_ptr, result, dest) ps2_vu0_set_mac((ctx_ptr), (result), (dest))
+ 
++#define PS2_PCPYLD(rs, rt) _mm_unpacklo_epi64(rt, rs)
++#define PS2_PEXEH(rs) _mm_shufflelo_epi16(_mm_shufflehi_epi16(rs, _MM_SHUFFLE(2, 3, 0, 1)), _MM_SHUFFLE(2, 3, 0, 1))
++#define PS2_PEXEW(rs) _mm_shuffle_epi32(rs, _MM_SHUFFLE(2, 3, 0, 1))
++#define PS2_PROT3W(rs) _mm_shuffle_epi32(rs, _MM_SHUFFLE(0, 3, 2, 1))
++
+ // Additional VU0 operations
+ #define PS2_VSQRT(x) sqrtf(x)
+ #define PS2_VRSQRT(x) (1.0f / sqrtf(x))

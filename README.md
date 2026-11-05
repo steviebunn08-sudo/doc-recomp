@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-05 (a steady 60 fields/s through menus, prologue and first gameplay).*
+*Updated at each milestone. Last update: 2026-11-05 (gameplay controls work: Vincent runs, aims, shoots and reloads).*
 
 **Pre-alpha: not playable yet.**
 
@@ -38,11 +38,11 @@ compiled together with a runtime that stands in for the rest of the console
 | Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. **3D scenes render**: Training Mode shows a full 3D corridor with an enemy and detailed character close-ups (fixed by patch 0026; before it, most 3D geometry collapsed to points). **Game Start's prologue cutscene plays** with subtitles: Vincent on the rooftop, then the town at night (patches 0027, 0028, 0030). Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
 | Speed | **A steady 60 fields/s through menus, the prologue cutscenes and the first gameplay** (2026-11-05: 59.8-60.2 from 25 s to 200 s, VBlanks ~1 ms from their real-time slots). Was ~18 in gameplay on 2026-11-04 morning. VU1 and VU0 run on PCSX2's microVU (kzvu), drawing on PCSX2's hardware GS, the IOP skips its idle scans (0041), EE timers / IOP get time in batches (0044), VIF1 UNPACK has a verified fast path (0046), and every EE wait is paced on one timeline so overruns are made up (0047). The game thread is ~95% busy in gameplay, so heavy fights may still dip: next is the recompiled code itself. PCSX2's shader cache now survives rebuilds (fewer first-time hitches at scene changes) |
 | Audio | **Music and sound effects play** (2026-11-04): the SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040), so the game's own sound driver and CRI ADX music work. Open: loud distorted sound while the movies would play (no movie decoding yet), and the IOP runs slower than real time, so sound may lag. **Speakers are off by default** until movie sound works (`PS2TK_AUDIO=on`) |
-| Input | A controller drives the menus. **In gameplay the controls are broken** (2026-11-04): Vincent drifts left on his own, the left stick does not move him (only the Y axis starts a step animation), shots go straight up whatever the aim, and the red reticle shows only now and then; camera rotation works. The pad itself reads correctly (`PS2TK_PAD_LOG=1`: sticks rest at 0, full range) and the bug stays with VU0 on the interpreter, so it is inside the game's input path, not the host pad or microVU0. LT/RT (analog triggers) now reach the game as L2/R2 (patch 0045) |
+| Input | A controller drives the menus and **gameplay** (2026-11-05): Vincent runs with the left stick, the right stick turns the camera and aim, R1 fires and R2 reloads (checked with a scripted run on the rooftop). The broken controls were a recompiler bug: `sqrt.s` read register $f0 instead of its operand, so all 357 square roots in the game (vector lengths, normalisation) were wrong; fixed with PS2Recomp-Fixer's FPU/VU0/MMI fixes (patch 0048). LT/RT reach the game as L2/R2 (patch 0045) |
 | Movies, saves | Not started |
 
 | Graphics renderer | **Default:** drawn by PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence and main menu show sharp and correct (the menu's background and position too, both wrong with our software GS). 38-54 fields/s at the menu since patch 0037 (our software GS no longer draws while PCSX2's presents; `PS2TK_GS_BUILTIN=1` brings it back for comparisons). With it, Game Start plays the prologue and **reaches gameplay** (Vincent on the rooftop, HUD, shooting, pause menu) |
-| Current blocker | **Gameplay controls** (see Input). Also open: red flash on scene changes, rainbow textures on some soldiers, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
+| Current blocker | Playtesting the first level with working controls. Open: red flash on scene changes, rainbow textures on some soldiers, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -131,7 +131,7 @@ Set these environment variables before running (all are off by default):
 | `PS2TK_EE_PACING=now` | Old EE pacing (alarms, DelayThread and timer waits from "now") instead of one timeline (for comparisons) |
 | `PS2TK_VIF_FASTPATH=0` / `=verify` | VIF1 UNPACK without the fast path / with both paths compared on every UNPACK (tests) |
 | `PS2TK_GS_STATS=1` | Every 5 s: presents/s, where the game thread waited (GS worker, EE pacing, EE idle, own GS sync), VBlank lateness, readbacks |
-| `PS2TK_PAD_SCRIPT=200:down,203:cross` | Press pad buttons that many seconds after start (each held 0.15 s) |
+| `PS2TK_PAD_SCRIPT=200:down,203:cross,210:ly-:3` | Press pad buttons that many seconds after start (each held 0.15 s, or the third field's seconds); sticks: `lx-` `lx+` `ly-` `ly+` `rx-` `rx+` `ry-` `ry+` push one fully (`ly-` = left stick up) |
 | `PS2TK_PROFILE=200,30` | Sample the game thread from 200 s for 30 s into `profile.txt`; name the hot functions with `python -I tools/profile_report.py profile.txt doc_recomp.map`. `PS2TK_PROFILE_THREAD=PCSX2GS` samples the PCSX2 GS worker instead |
 
 PS2Recomp's very verbose per-call logs are compiled out by default (they cost the
