@@ -1,0 +1,34 @@
+ps2-recomp-toolkit patch 0039 (tests): PS2TK_AUDIO_DUMP=<file> also writes the SPU2 output (PR #308's pushPcm) as raw
+48 kHz 16-bit stereo PCM, so sound can be checked without listening. Written with Claude (Anthropic) for the DoC port.
+
+diff --git a/ps2xRuntime/src/lib/ps2_audio.cpp b/ps2xRuntime/src/lib/ps2_audio.cpp
+index 363b694..ce950d8 100644
+--- a/ps2xRuntime/src/lib/ps2_audio.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio.cpp
+@@ -2,6 +2,8 @@
+ #include "runtime/ps2_memory.h"
+ #include "ps2_host_backend.h"
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <vector>
+ 
+@@ -145,6 +147,17 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
+     (void)samples;
+     (void)frames;
+ #else
++    // ps2-recomp-toolkit patch 0039 (tests): PS2TK_AUDIO_DUMP=<file> also appends the SPU2 output as raw 48 kHz
++    // 16-bit stereo PCM, so sound can be checked without listening.
++    static FILE *dump = []() -> FILE * {
++        const char *path = std::getenv("PS2TK_AUDIO_DUMP");
++        return (path && *path) ? std::fopen(path, "wb") : nullptr;
++    }();
++    if (dump && samples && frames != 0)
++    {
++        std::fwrite(samples, 4u, frames, dump);
++        std::fflush(dump);
++    }
+     if (!samples || frames == 0 || !m_audioReady)
+         return;
+     PcmStream &pcm = *m_pcm;

@@ -37,7 +37,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
 | Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. **3D scenes render**: Training Mode shows a full 3D corridor with an enemy and detailed character close-ups (fixed by patch 0026; before it, most 3D geometry collapsed to points). **Game Start's prologue cutscene plays** with subtitles: Vincent on the rooftop, then the town at night (patches 0027, 0028, 0030). Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
 | Speed | The title screen runs at playable speed on a modern CPU (software renderer, multithreaded) |
-| Audio | None yet (the sound driver runs; nothing reaches the speakers) |
+| Audio | **First sound** (2026-11-04): the SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038), so the game's own sound driver plays sound effects. No music or voices yet: they stream through CRI ADX over the SPU2's AutoDMA, which PS2Recomp-Fixer adds next. The IOP also runs slower than real time (about 55%), so sound is slow |
 | Input | A controller drives the menu, now with little lag |
 | Movies, saves | Not started |
 | Speed at the menu | About 41 fps (the real game: 60). Was 8–15; logging off, faster drawing and a separate GS thread got it here |
