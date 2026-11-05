@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-05 (gameplay controls work: Vincent runs, aims, shoots and reloads).*
+*Updated at each milestone. Last update: 2026-11-05 (ladders work: VIF0 now delivers the game's collision data to VU0).*
 
 **Pre-alpha: not playable yet.**
 
@@ -42,12 +42,12 @@ compiled together with a runtime that stands in for the rest of the console
 | Movies, saves | Not started |
 
 | Graphics renderer | **Default:** drawn by PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence and main menu show sharp and correct (the menu's background and position too, both wrong with our software GS). 38-54 fields/s at the menu since patch 0037 (our software GS no longer draws while PCSX2's presents; `PS2TK_GS_BUILTIN=1` brings it back for comparisons). With it, Game Start plays the prologue and **reaches gameplay** (Vincent on the rooftop, HUD, shooting, pause menu) |
-| Current blocker | Playtesting the first level with working controls. Open: red flash on scene changes, rainbow textures on some soldiers, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
+| Current blocker | Playtesting the first level (controls and the first ladder work). Open: red flash on scene changes, rainbow textures on some soldiers, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
 title sequence without crashes (stop 21), main menu with working controller
-input (stop 22), font text and the Tutorial Menu (stop 24), 3D scenes in Training Mode (stop 25), the Game Start prologue (stop 26), first gameplay with PCSX2's GS (stop 27). Every
+input (stop 22), font text and the Tutorial Menu (stop 24), 3D scenes in Training Mode (stop 25), the Game Start prologue (stop 26), first gameplay with PCSX2's GS (stop 27), working gameplay controls (stop 28), ladder climbing: VIF0 collision data reaches VU0 (stop 29). Every
 stop and its fix is recorded in
 [ps2-recomp-toolkit's game note](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/games/SLUS-21419.md).
 

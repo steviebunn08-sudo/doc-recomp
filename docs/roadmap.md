@@ -132,6 +132,7 @@ Each stage is "done" when it has a checkable result, not just code.
 ## Known issues (what the playtester sees)
 
 - **Fixed 2026-11-05 (patch 0048):** ~~Gameplay controls broken (2026-11-04, playtester).~~ Cause: `sqrt.s` read $f0 instead of its operand (357 sites). Original report: Vincent
+- **Fixed 2026-11-05 (patch 0050):** ~~Vincent clips through the first ladder (stop 29).~~ Cause: the runtime's VIF0 UNPACK skipped 16/8-bit formats and mask/mode and ended packets at MSCAL/MSCNT, so the game's collision data never reached VU0 and the head-height wall test after each rung found nothing (climb-off after one rung).
   drifts left by himself; the left stick does not move him (Y only starts a
   step animation); shots go straight up whatever the aim; the red reticle
   shows only now and then; camera rotation works. Host pad is fine

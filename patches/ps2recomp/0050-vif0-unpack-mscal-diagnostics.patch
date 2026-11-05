@@ -1,0 +1,499 @@
+ps2-recomp-toolkit patch 0050 (Dirge of Cerberus stop 29: ladder climb).
+
+VIF0 UNPACK only copied 32-bit components in lane order: 16-bit and 8-bit formats were skipped, S-x was not
+broadcast, STMASK/STMOD (row add and accumulate) were ignored, and MSCAL/MSCALF/MSCNT ended the whole VIF0 packet.
+DoC streams its collision triangles to VU0 with UNPACK S-16 and V3-16 under STMOD 2 and continues the VU0 program
+with MSCNT, so collision queries such as the head-height wall test after each ladder rung (0x346AB8 -> 0x26A060)
+found nothing: the game took the top of the ladder as reached after one rung and played the climb-off move, which
+carried Vincent through the ladder onto the roof behind it. VIF0 now uses the same rules as the VIF1 general loop
+(PCSX2 semantics) into VU0 data memory (4 KB, wrap at 256 qwords), and MSCAL/MSCALF/MSCNT run or continue the VU0
+micro program on the current guest context through a hook set in PS2Runtime::initialize (no header change).
+Verified by the playtester: Vincent climbs the first ladder normally; 60 fields/s.
+
+Diagnostics (all off unless set):
+- PS2TK_COVERAGE=1: counts guest call targets; F9 writes coverage_<n>.txt (since the previous F9), F10 writes
+  ram_<n>.bin. Diffing windows (idle at the ladder vs grabbing it) named the ladder code.
+- PS2TK_TRACE_PEEK="78>30:4f,@133ac8>30:4f": with PS2TK_TRACE_CALLS, prints memory reached from a0 or an absolute
+  address ('>' follows pointers; <n>f floats, <n>x hex words).
+- PS2TK_TRACE_FROM=<hex call sites>: logs every call made from those sites with its target (vtable jalr).
+
+Investigation and code by Claude (Anthropic, AI) with Armored Wheels.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index b0b6ef0..b19b88e 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -27,6 +27,9 @@
+ #include <thread>
+ #include <unordered_map>
+ #include <sstream>
++#include <mutex>
++#include <functional>
++extern std::function<void(uint32_t, bool, uint32_t)> g_ps2tkVif0MicroHook; // patch 0051, defined below
+ 
+ namespace ps2_stubs
+ {
+@@ -676,6 +679,14 @@ bool PS2Runtime::syncCoreSubsystems()
+     m_gifArbiter.setProcessPacketFn([this](const uint8_t *data, uint32_t size)
+                                     { m_gs.processGIFPacket(data, size); });
+     m_memory.setGifArbiter(&m_gifArbiter);
++    g_ps2tkVif0MicroHook = [this](uint32_t startPC, bool resume, uint32_t itop)
++    {
++        R5900Context *ctx = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
++        if (!ctx)
++            ctx = &m_cpuContext;
++        ctx->vu0_itop = itop;
++        executeVU0Microprogram(nullptr, ctx, resume ? ctx->vu0_tpc : startPC);
++    };
+     m_memory.setVu1MscalCallback([this](uint32_t startPC, uint32_t top, uint32_t itop)
+                                  {
+                                      R5900Context *cpuContext = m_eeScheduler ? m_eeScheduler->currentContext() : nullptr;
+@@ -721,6 +732,10 @@ bool PS2Runtime::syncCoreSubsystems()
+     return true;
+ }
+ 
++// ps2-recomp-toolkit patch 0051: VIF0 MSCAL/MSCALF/MSCNT start or continue the VU0 micro program on the current
++// guest thread's context (set in initialize; declared extern in ps2_vif1_interpreter.cpp, no header change).
++std::function<void(uint32_t, bool, uint32_t)> g_ps2tkVif0MicroHook;
++
+ bool PS2Runtime::initialize(const char *title)
+ {
+     try
+@@ -1385,14 +1400,39 @@ namespace
+         }
+     };
+ 
+-    void traceGuestBranch(R5900Context *ctx, uint32_t targetPc, uint32_t sourcePc, uint32_t fallthroughPc, bool isCall)
++    void traceGuestBranch(uint8_t *rdram, R5900Context *ctx, uint32_t targetPc, uint32_t sourcePc, uint32_t fallthroughPc, bool isCall)
+     {
+         static GuestCallTrace trace;
+         if (trace.counts.empty())
+             return;
+-        auto it = trace.counts.find(targetPc);
+-        if (it == trace.counts.end() || it->second.fetch_add(1u) >= trace.limit)
+-            return;
++        // ps2-recomp-toolkit patch 0050 (diagnostics): PS2TK_TRACE_FROM=<hex call sites> logs every call made from
++        // those addresses with its target (for jalr through vtables), sharing PS2TK_TRACE_LIMIT.
++        static const std::unordered_map<uint32_t, int> fromSites = []
++        {
++            std::unordered_map<uint32_t, int> sites;
++            if (const char *list = std::getenv("PS2TK_TRACE_FROM"))
++            {
++                std::stringstream in(list);
++                std::string item;
++                while (std::getline(in, item, ','))
++                    if (!item.empty())
++                        sites[static_cast<uint32_t>(std::stoul(item, nullptr, 16))] = 0;
++            }
++            return sites;
++        }();
++        static std::atomic<uint32_t> fromCount{0u};
++        const bool fromHit = !fromSites.empty() && fromSites.count(sourcePc) != 0u;
++        if (fromHit)
++        {
++            if (fromCount.fetch_add(1u) >= trace.limit)
++                return;
++        }
++        else
++        {
++            auto it = trace.counts.find(targetPc);
++            if (it == trace.counts.end() || it->second.fetch_add(1u) >= trace.limit)
++                return;
++        }
+         std::ostringstream out;
+         // Milliseconds since the first traced branch, to time slow calls.
+         static const auto traceStart = std::chrono::steady_clock::now();
+@@ -1401,12 +1441,122 @@ namespace
+             << " from 0x" << sourcePc << " ret 0x" << (isCall ? fallthroughPc : getRegU32(ctx, 31))
+             << " a0=0x" << getRegU32(ctx, 4) << " a1=0x" << getRegU32(ctx, 5)
+             << " a2=0x" << getRegU32(ctx, 6) << " a3=0x" << getRegU32(ctx, 7)
+-            << " sp=0x" << getRegU32(ctx, 29) << '\n';
++            << " sp=0x" << getRegU32(ctx, 29);
++        // ps2-recomp-toolkit patch 0050 (diagnostics): PS2TK_TRACE_PEEK="78>30:4f,4:1x" also prints guest memory
++        // reached from a0: hex offsets joined by '>' are followed as pointers (a0+0x78 -> p, then p+0x30), then
++        // <count><f|x> words are read there as floats or hex.
++        static const std::vector<std::pair<std::vector<uint32_t>, std::string>> peeks = []
++        {
++            std::vector<std::pair<std::vector<uint32_t>, std::string>> list;
++            if (const char *text = std::getenv("PS2TK_TRACE_PEEK"))
++            {
++                std::stringstream in(text);
++                std::string item;
++                while (std::getline(in, item, ','))
++                {
++                    const size_t colon = item.find(':');
++                    if (colon == std::string::npos)
++                        continue;
++                    std::vector<uint32_t> path;
++                    // "@addr" = absolute: stored as a0-relative path with a marker offset handled below.
++                    if (!item.empty() && item[0] == '@')
++                        path.push_back(0xFFFFFFFFu);
++                    std::stringstream steps(item.substr(item[0] == '@' ? 1 : 0, colon - (item[0] == '@' ? 1 : 0)));
++                    std::string step;
++                    while (std::getline(steps, step, '>'))
++                        path.push_back(static_cast<uint32_t>(std::stoul(step, nullptr, 16)));
++                    list.push_back({path, item.substr(colon + 1)});
++                }
++            }
++            return list;
++        }();
++        for (const auto &[path, format] : peeks)
++        {
++            // A leading '@' starts from an absolute address (a global) instead of a0: "@133ac8>30:4f".
++            uint32_t addr = getRegU32(ctx, 4);
++            for (size_t i = 0; i < path.size(); ++i)
++            {
++                if (path[i] == 0xFFFFFFFFu)
++                {
++                    addr = 0u;
++                    continue;
++                }
++                addr = (addr + path[i]) & (PS2_RAM_SIZE - 4u);
++                if (i + 1 < path.size())
++                    std::memcpy(&addr, rdram + addr, sizeof(addr));
++            }
++            const int count = std::max(1, std::atoi(format.c_str()));
++            const bool asFloat = format.find('f') != std::string::npos;
++            out << " [" << std::hex << addr << "]";
++            for (int i = 0; i < count; ++i)
++            {
++                uint32_t word = 0u;
++                std::memcpy(&word, rdram + ((addr + 4u * i) & (PS2_RAM_SIZE - 4u)), sizeof(word));
++                if (asFloat)
++                {
++                    float value;
++                    std::memcpy(&value, &word, sizeof(value));
++                    out << ' ' << value;
++                }
++                else
++                    out << " 0x" << word;
++            }
++        }
++        out << '\n';
+         std::cerr << out.str();
+     }
+ 
+     // Patch 0046: set at start-up; true only when one of the boot-debug hooks below is configured.
+-    const bool kGuestBranchDebug = std::getenv("PS2TK_TRACE_CALLS") != nullptr || std::getenv("PS2TK_WATCH_WORD") != nullptr;
++    const bool kGuestBranchDebug = std::getenv("PS2TK_TRACE_CALLS") != nullptr || std::getenv("PS2TK_WATCH_WORD") != nullptr ||
++                                   std::getenv("PS2TK_COVERAGE") != nullptr;
++
++    // ps2-recomp-toolkit patch 0050 (diagnostics): PS2TK_COVERAGE=1 counts every guest call/jump target. Each F9
++    // press writes the counts since the previous press to coverage_<n>.txt (address, count) and each F10 press writes
++    // guest RAM to ram_<n>.bin, both in the working folder. Comparing a window spent in one game state (stuck at a
++    // ladder) with another (walking) names the functions and data of that state without knowing the code.
++#ifdef _WIN32
++    extern "C" __declspec(dllimport) short __stdcall GetAsyncKeyState(int key);
++#endif
++    void coverGuestBranch(uint8_t *rdram, uint32_t targetPc)
++    {
++        static const bool enabled = std::getenv("PS2TK_COVERAGE") != nullptr;
++        if (!enabled)
++            return;
++        static std::mutex mutex;
++        static std::unordered_map<uint32_t, uint32_t> counts;
++        static uint32_t calls = 0u, dumps = 0u;
++        static bool f9Down = false, f10Down = false;
++        static auto windowStart = std::chrono::steady_clock::now();
++        std::lock_guard<std::mutex> lock(mutex);
++        ++counts[targetPc];
++#ifdef _WIN32
++        if ((++calls & 0xFFFu) != 0u)
++            return;
++        const bool f9 = (GetAsyncKeyState(0x78) & 0x8000) != 0, f10 = (GetAsyncKeyState(0x79) & 0x8000) != 0;
++        if (f9 && !f9Down)
++        {
++            const auto now = std::chrono::steady_clock::now();
++            std::vector<std::pair<uint32_t, uint32_t>> sorted(counts.begin(), counts.end());
++            std::sort(sorted.begin(), sorted.end());
++            const std::string name = "coverage_" + std::to_string(++dumps) + ".txt";
++            std::ofstream out(name);
++            out << "# " << std::chrono::duration<double>(now - windowStart).count() << " s\n";
++            for (const auto &[pc, count] : sorted)
++                out << std::hex << pc << ' ' << std::dec << count << '\n';
++            std::cerr << "[coverage] wrote " << name << " (" << sorted.size() << " targets)" << std::endl;
++            counts.clear();
++            windowStart = now;
++        }
++        if (f10 && !f10Down)
++        {
++            const std::string name = "ram_" + std::to_string(++dumps) + ".bin";
++            std::ofstream(name, std::ios::binary).write(reinterpret_cast<const char *>(rdram), PS2_RAM_SIZE);
++            std::cerr << "[coverage] wrote " << name << std::endl;
++        }
++        f9Down = f9;
++        f10Down = f10;
++#endif
++    }
+ 
+     // Word watch for boot debugging. PS2TK_WATCH_WORD=<hex address> checks one guest word on
+     // every branch and logs the first 40 changes with the branches around them, which names
+@@ -1451,8 +1601,9 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+     // unset; one flag read at start-up now skips them.
+     if (kGuestBranchDebug)
+     {
+-        traceGuestBranch(ctx, targetPc, sourcePc, fallthroughPc, isCall);
++        traceGuestBranch(rdram, ctx, targetPc, sourcePc, fallthroughPc, isCall);
+         watchGuestWord(rdram, ctx, targetPc, sourcePc);
++        coverGuestBranch(rdram, targetPc);
+     }
+ 
+     // Every inter-function transfer is also a deterministic EE safe point.
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+index 9896d0d..480b831 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+@@ -5,6 +5,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <vector>
++#include <functional>
+ 
+ enum VIFCmd : uint8_t
+ {
+@@ -294,6 +295,129 @@ void PS2Memory::forwardPath2Payload(const uint8_t *payload, uint32_t bytes, bool
+     m_path2CutDirectHl = directHl;
+ }
+ 
++// ps2-recomp-toolkit patch 0051: VIF0 MSCAL/MSCALF/MSCNT hook, set by PS2Runtime::initialize (no header change).
++// Arguments: start address in bytes, true for MSCNT (continue at the VU0's TPC), ITOP.
++extern std::function<void(uint32_t, bool, uint32_t)> g_ps2tkVif0MicroHook;
++
++namespace
++{
++    // ps2-recomp-toolkit patch 0051: VIF0 UNPACK, the same rules as the VIF1 general loop below (PCSX2 semantics),
++    // into VU0 data memory (4 KB: addresses wrap at 256 qwords). Returns the source bytes used, UINT32_MAX when the
++    // packet is cut short.
++    uint32_t vif0Unpack(VIFRegisters &regs, uint8_t *vuData, uint8_t opcode, uint16_t imm, uint8_t num,
++                        const uint8_t *src, uint32_t available)
++    {
++        const uint32_t vn = (opcode >> 2) & 0x3u, vl = opcode & 0x3u;
++        const uint32_t components = vn + 1u;
++        const bool maskEnable = (opcode & 0x10u) != 0u;
++        const uint32_t bitsPerComponent = vl == 0u ? 32u : vl == 1u ? 16u : vl == 2u ? 8u : (vn == 3u ? 4u : 16u);
++        const uint32_t bitsPerVector = (vl == 3u && vn == 3u) ? 16u : components * bitsPerComponent;
++        const uint32_t bytesPerVector = (bitsPerVector + 7u) / 8u;
++        const uint32_t writeVectorCount = num == 0u ? 256u : num;
++        const uint32_t cl = regs.cycle & 0xFFu;
++        uint32_t wl = (regs.cycle >> 8) & 0xFFu;
++        if (wl == 0u)
++            wl = 1u;
++        uint32_t sourceVectorCount = writeVectorCount;
++        if (cl < wl)
++        {
++            uint32_t remainder = writeVectorCount % wl;
++            if (remainder > cl)
++                remainder = cl;
++            sourceVectorCount = (writeVectorCount / wl) * cl + remainder;
++        }
++        const uint32_t totalBytes = (sourceVectorCount * bytesPerVector + 3u) & ~3u;
++        if (totalBytes > available)
++            return UINT32_MAX;
++        if (!vuData)
++            return totalBytes;
++        constexpr uint32_t kAddrMask = PS2_VU0_DATA_SIZE / 16u - 1u;
++        uint32_t vuAddr = imm & 0x3FFu;
++        if ((imm & 0x8000u) != 0u)
++            vuAddr += regs.tops;
++        vuAddr &= kAddrMask;
++        const bool zeroExtend = (imm & 0x4000u) != 0u;
++        const uint32_t mode = regs.mode & 3u;
++        const bool canAdd = !(vl == 3u && vn == 3u);
++        uint32_t srcIndex = 0u;
++        for (uint32_t writeIndex = 0; writeIndex < writeVectorCount; ++writeIndex)
++        {
++            const uint32_t cyclePos = writeIndex % wl;
++            const bool sourceAvailable = cl >= wl || cyclePos < cl;
++            const uint32_t destVec =
++                (cl >= wl ? vuAddr + (writeIndex / wl) * cl + cyclePos : vuAddr + writeIndex) & kAddrMask;
++            uint8_t *dest = vuData + destVec * 16u;
++            uint32_t lanes[4];
++            std::memcpy(lanes, dest, sizeof(lanes));
++            uint32_t value[4] = {0u, 0u, 0u, 0u};
++            bool decoded = false;
++            if (sourceAvailable && srcIndex < sourceVectorCount)
++            {
++                const uint8_t *v = src + srcIndex * bytesPerVector;
++                ++srcIndex;
++                decoded = true;
++                auto read = [&](uint32_t c) -> uint32_t
++                {
++                    if (vl == 0u)
++                    {
++                        uint32_t x;
++                        std::memcpy(&x, v + c * 4u, 4u);
++                        return x;
++                    }
++                    if (vl == 1u)
++                    {
++                        uint16_t x;
++                        std::memcpy(&x, v + c * 2u, 2u);
++                        return zeroExtend ? x : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(x)));
++                    }
++                    return zeroExtend ? v[c] : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(v[c])));
++                };
++                if (vl == 3u && vn == 3u)
++                {
++                    uint16_t packed;
++                    std::memcpy(&packed, v, 2u);
++                    value[0] = (packed & 0x001Fu) << 3u;
++                    value[1] = (packed & 0x03E0u) >> 2u;
++                    value[2] = (packed & 0x7C00u) >> 7u;
++                    value[3] = (packed & 0x8000u) >> 8u;
++                }
++                else if (vl == 3u)
++                    decoded = false; // undefined format: treat as a fill cycle
++                else if (components == 1u)
++                    value[0] = value[1] = value[2] = value[3] = read(0); // S-x broadcasts
++                else
++                    for (uint32_t c = 0; c < components; ++c)
++                        value[c] = read(c);
++            }
++            const uint32_t maskCycle = cyclePos > 3u ? 3u : cyclePos;
++            for (uint32_t field = 0; field < 4u; ++field)
++            {
++                uint32_t spec = maskEnable ? (regs.mask >> ((maskCycle * 4u + field) * 2u)) & 0x3u : 0u;
++                if (!decoded && spec == 0u)
++                    spec = 1u; // fill-write cycle without source data: ROW
++                if (spec == 0u)
++                {
++                    uint32_t w = value[field];
++                    if (canAdd && (mode == 1u || mode == 2u))
++                    {
++                        w += regs.row[field];
++                        if (mode == 2u)
++                            regs.row[field] = w;
++                    }
++                    lanes[field] = w;
++                }
++                else if (spec == 1u)
++                    lanes[field] = regs.row[field];
++                else if (spec == 2u)
++                    lanes[field] = regs.col[maskCycle];
++                // spec 3: write-protected
++            }
++            std::memcpy(dest, lanes, sizeof(lanes));
++        }
++        return totalBytes;
++    }
++}
++
+ void PS2Memory::processVIF0Data(uint32_t srcPhys, uint32_t sizeBytes)
+ {
+     if (sizeBytes == 0u || srcPhys >= PS2_RAM_SIZE)
+@@ -406,92 +530,32 @@ void PS2Memory::processVIF0Data(const uint8_t *data, uint32_t sizeBytes)
+         }
+         else if ((opcode & 0x60u) == 0x60u)
+         {
+-            const uint8_t vn = static_cast<uint8_t>((opcode >> 2) & 0x3u);
+-            const uint8_t vl = static_cast<uint8_t>(opcode & 0x3u);
+-            const int components = static_cast<int>(vn) + 1;
+-            int bitsPerComponent = 32;
+-            switch (vl)
+-            {
+-            case 0:
+-                bitsPerComponent = 32;
+-                break;
+-            case 1:
+-                bitsPerComponent = 16;
+-                break;
+-            case 2:
+-                bitsPerComponent = 8;
+-                break;
+-            case 3:
+-                bitsPerComponent = (vn == 3u) ? 4 : 16;
+-                break;
+-            default:
+-                break;
+-            }
+-            const int bitsPerVector = (vl == 3u && vn == 3u) ? 16 : (components * bitsPerComponent);
+-            uint32_t bytesPerVector = static_cast<uint32_t>((bitsPerVector + 7) / 8);
+-            const uint32_t writeVectorCount = (num == 0u) ? 256u : static_cast<uint32_t>(num);
+-            uint32_t cl = vif0_regs.cycle & 0xFFu;
+-            uint32_t wl = (vif0_regs.cycle >> 8) & 0xFFu;
+-            // CL=0 is valid: a filling write (CL < WL) that reads no source vectors and fills every
+-            // written qword from ROW/COL. Clamping it to 1 consumed data that belongs to the next
+-            // VIFcode and desynced the stream (DoC Game Start prologue: STCYCL 0x3000).
+-            if (wl == 0u)
+-                wl = 1u;
+-            uint32_t sourceVectorCount = writeVectorCount;
+-            if (cl < wl)
+-            {
+-                const uint32_t fullBlocks = writeVectorCount / wl;
+-                uint32_t remainder = writeVectorCount % wl;
+-                if (remainder > cl)
+-                    remainder = cl;
+-                sourceVectorCount = fullBlocks * cl + remainder;
+-            }
+-            uint32_t totalBytes = sourceVectorCount * bytesPerVector;
+-            totalBytes = (totalBytes + 3u) & ~3u;
+-
+-            if (m_vu0Data && pos + totalBytes <= sizeBytes && vl == 0u)
+-            {
+-                uint32_t vuAddr = static_cast<uint32_t>(imm & 0x3FFu);
+-                if ((imm & 0x8000u) != 0u)
+-                    vuAddr = (vuAddr + (vif0_regs.tops & 0x3FFu)) & 0x3FFu;
+-                const uint8_t *srcBase = data + pos;
+-                uint32_t srcIndex = 0u;
+-                for (uint32_t writeIndex = 0; writeIndex < writeVectorCount; ++writeIndex)
+-                {
+-                    const uint32_t cyclePos = writeIndex % wl;
+-                    const bool sourceAvailable = (cl >= wl) || (cyclePos < cl);
+-                    uint32_t destVec = (cl >= wl) ? ((vuAddr + (writeIndex / wl) * cl + cyclePos) & 0x3FFu)
+-                                                  : ((vuAddr + writeIndex) & 0x3FFu);
+-                    const uint32_t destOff = destVec * 16u;
+-                    if (destOff + 16u > PS2_VU0_DATA_SIZE)
+-                    {
+-                        if (sourceAvailable && srcIndex < sourceVectorCount)
+-                            ++srcIndex;
+-                        continue;
+-                    }
+-                    if (!sourceAvailable || srcIndex >= sourceVectorCount)
+-                        continue;
+-                    const uint8_t *srcVec = srcBase + srcIndex * bytesPerVector;
+-                    ++srcIndex;
+-                    uint32_t lanes[4] = {0u, 0u, 0u, 0u};
+-                    std::memcpy(lanes, m_vu0Data + destOff, sizeof(lanes));
+-                    const uint32_t limit = (components > 4) ? 4u : static_cast<uint32_t>(components);
+-                    for (uint32_t c = 0; c < limit; ++c)
+-                    {
+-                        uint32_t scalar = 0u;
+-                        std::memcpy(&scalar, srcVec + c * 4u, sizeof(scalar));
+-                        lanes[c] = scalar;
+-                    }
+-                    _mm_storeu_si128(reinterpret_cast<__m128i *>(m_vu0Data + destOff), _mm_loadu_si128(reinterpret_cast<const __m128i *>(lanes)));
+-                }
+-            }
+-            pos += totalBytes;
+-            if (pos > sizeBytes)
++            // ps2-recomp-toolkit patch 0051: VIF0 UNPACK with the full VIF semantics (16/8-bit and V4-5 formats,
++            // sign/zero extension, S-x broadcast, STMASK, STMOD row add/accumulate, ROW/COL fill). It only wrote
++            // 32-bit components in lane order before, so DoC's collision data (UNPACK S-16, V3-16 with STMOD 2)
++            // never reached VU0 memory and its wall/ledge tests found nothing (stop 29: ladder climb-off).
++            const uint32_t consumed = vif0Unpack(vif0_regs, m_vu0Data, opcode, imm, num, data + pos, sizeBytes - pos);
++            if (consumed == UINT32_MAX)
+                 break;
++            pos += consumed;
+             continue;
+         }
++        else if (opcode == VIF_MSCAL || opcode == VIF_MSCALF || opcode == VIF_MSCNT)
++        {
++            // ps2-recomp-toolkit patch 0051: start (MSCAL/MSCALF) or continue (MSCNT) the VU0 micro program, as
++            // VCALLMS does, with ITOP from ITOPS. These ended the whole VIF0 packet before.
++            vif0_regs.itop = vif0_regs.itops & 0xFFu;
++            if (g_ps2tkVif0MicroHook)
++                g_ps2tkVif0MicroHook(static_cast<uint32_t>(imm) * 8u, opcode == VIF_MSCNT, vif0_regs.itop);
++            continue;
++        }
++        else if (opcode == VIF_OFFSET || opcode == VIF_BASE)
++        {
++            continue; // VIF1-only registers: no-ops on VIF0
++        }
+         else
+         {
++            // Unknown or VIF1-only code (DIRECT/DIRECTHL carry data we cannot size safely): stop this packet.
+             break;
+         }
+     }
