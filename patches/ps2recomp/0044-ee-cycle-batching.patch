@@ -1,0 +1,129 @@
+ps2-recomp-toolkit patch 0044 (ours): the EE scheduler hands elapsed cycles to the EE timers and the IOP in batches of
+PS2TK_EE_BATCH EE cycles (default 2048, ~7 us; 1 = every checkpoint as before), never past the next EE timer interrupt,
+and catches up before EE timer registers are read or written and before the idle wait reads timer distances. Before,
+every recompiled-code checkpoint advanced both by a few cycles, so a busy IOP thread ran one or two instructions per
+call and rescanned its threads each time. DoC gameplay: 42-48 -> 46-60 fields/s; IOP scheduling + advanceEeTimers
+went from ~25% of the game thread to under 3%. Written with Claude (Anthropic).
+
+diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
+index 0c1cd82..39dcdf8 100644
+--- a/ps2xRuntime/include/runtime/ee_scheduler.h
++++ b/ps2xRuntime/include/runtime/ee_scheduler.h
+@@ -280,6 +280,9 @@ public:
+     void postEvent(EeEvent event);
+     [[nodiscard]] bool checkpointDue(uint32_t cycles = kGeneratedCheckpointCycles) noexcept;
+     void accountCycles(uint32_t cycles) noexcept;
++    // Patch 0044: EE timers and the IOP get elapsed EE cycles in batches; this hands them the cycles still owed (also
++    // called before EE timer registers are read or written, and before the idle wait reads timer distances).
++    void syncCycleDebt() noexcept;
+     [[nodiscard]] bool isExecutingGuest() const noexcept;
+ 
+     // Guest code gives control back to the scheduler by returning up the host stack (a due checkpoint, or a
+@@ -435,6 +438,8 @@ private:
+     bool m_insideInterrupt = false;
+     uint32_t m_pendingEeTimerInterrupts = 0;
+     uint64_t m_eeCycle = 0;
++    uint64_t m_cycleDebt = 0;   // patch 0044: EE cycles not yet given to the EE timers and the IOP
++    uint64_t m_cycleFlushAt = 0; // hand them over once the debt reaches this
+     uint64_t m_sliceEndCycle = kDefaultTimeSliceCycles;
+     std::thread::id m_executorThread{};
+     std::atomic<bool> m_running{false};
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index 523849a..e75a87c 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -389,12 +389,52 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+     return false;
+ }
+ 
++// Patch 0044 (ours): accountCycles runs at every checkpoint of the recompiled code, i.e. every few EE cycles. Advancing
++// the EE timers and the IOP by those few cycles each time cost DoC's gameplay about a quarter of the game thread (the
++// IOP ran a busy thread one or two instructions per call, rescanning its threads each time). The cycles are now handed
++// over in batches of PS2TK_EE_BATCH EE cycles (default 2048, ~7 us; 1 = every checkpoint as before), never past the
++// next EE timer interrupt, and before anything reads or writes an EE timer register.
++namespace
++{
++    EeScheduler *g_cycleDebtOwner = nullptr;
++    uint64_t eeBatchCycles()
++    {
++        static const uint64_t batch = []() -> uint64_t
++        {
++            const char *v = std::getenv("PS2TK_EE_BATCH");
++            const long long n = v ? std::atoll(v) : 2048;
++            return n < 1 ? 1u : static_cast<uint64_t>(n);
++        }();
++        return batch;
++    }
++}
++extern void (*g_ps2tkEeTimerSync)(); // ps2_memory.cpp
++
++void EeScheduler::syncCycleDebt() noexcept
++{
++    if (m_cycleDebt != 0u)
++    {
++        const uint64_t debt = m_cycleDebt;
++        m_cycleDebt = 0u;
++        m_pendingEeTimerInterrupts |= m_runtime.memory().advanceEeTimers(debt);
++        m_runtime.advanceIopEeCycles(debt);
++    }
++    const uint64_t timerCycles = m_runtime.memory().cyclesUntilNextEeTimerInterrupt();
++    m_cycleFlushAt = std::max<uint64_t>(1u, std::min<uint64_t>(eeBatchCycles(), timerCycles));
++}
++
+ void EeScheduler::accountCycles(uint32_t cycles) noexcept
+ {
+     const uint64_t elapsed = std::max<uint64_t>(1u, cycles);
+     m_eeCycle += elapsed;
+-    m_pendingEeTimerInterrupts |= m_runtime.memory().advanceEeTimers(elapsed);
+-    m_runtime.advanceIopEeCycles(elapsed);
++    if (g_cycleDebtOwner != this)
++    {
++        g_cycleDebtOwner = this;
++        g_ps2tkEeTimerSync = []() { if (g_cycleDebtOwner) g_cycleDebtOwner->syncCycleDebt(); };
++    }
++    m_cycleDebt += elapsed;
++    if (m_cycleDebt >= m_cycleFlushAt)
++        syncCycleDebt();
+     if (m_pendingEeTimerInterrupts != 0u)
+     {
+         m_checkpointPending.store(true, std::memory_order_release);
+@@ -2022,6 +2062,7 @@ void EeScheduler::waitForEvent()
+     {
+         return;
+     }
++    syncCycleDebt(); // patch 0044: timer distances below must include the batched cycles
+     const uint64_t timerCycles = m_runtime.memory().cyclesUntilNextEeTimerInterrupt();
+     const bool hasTimerDeadline = timerCycles != std::numeric_limits<uint64_t>::max();
+     if (m_deadlines.empty() && !hasTimerDeadline)
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+index 6ee92e9..568f5c6 100644
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -1130,12 +1130,18 @@ void PS2Memory::write128(uint32_t address, __m128i value)
+     }
+ }
+ 
++// Patch 0044: the EE scheduler hands elapsed cycles to the EE timers in batches; this brings them up to date before a
++// timer register is read or written. Set by EeScheduler; null until the first checkpoint.
++void (*g_ps2tkEeTimerSync)() = nullptr;
++
+ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+ {
+     size_t timerIndex = 0u;
+     uint32_t timerOffset = 0u;
+     if (decodeEeTimerRegister(address, timerIndex, timerOffset))
+     {
++        if (g_ps2tkEeTimerSync)
++            g_ps2tkEeTimerSync();
+         EeTimer &timer = m_eeTimers[timerIndex];
+         switch (timerOffset)
+         {
+@@ -2629,6 +2635,8 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
+     uint32_t timerOffset = 0u;
+     if (decodeEeTimerRegister(address, timerIndex, timerOffset))
+     {
++        if (g_ps2tkEeTimerSync)
++            g_ps2tkEeTimerSync(); // patch 0044
+         const EeTimer &timer = m_eeTimers[timerIndex];
+         switch (timerOffset)
+         {

@@ -1,9 +1,11 @@
 // Sampling profiler for the game thread (Windows). PS2TK_PROFILE=<start s>,<seconds>
 // waits <start> seconds, then pauses the thread named "GameThread" about 1000 times a
-// second for <seconds> and records where it was, as an offset into the exe. The result
-// goes to profile.txt next to the exe; tools/profile_report.py names the functions
-// using the linker map (doc_recomp.map). Samples outside the exe (Windows and C runtime
-// DLLs: locks, waits, memcpy) are named here from the DLLs' exports, as
+// second for <seconds> and records where it was, as an offset into the exe. Every minute
+// (and at the end) it writes that minute's samples to profile_<s>.txt (<s> = seconds since
+// start at the end of the minute) and everything so far to profile.txt, next to the exe,
+// so a play session closed early still leaves its data. tools/profile_report.py names the
+// functions using the linker map (doc_recomp.map). Samples outside the exe (Windows and C
+// runtime DLLs: locks, waits, memcpy) are named here from the DLLs' exports, as
 // "dll!function". Unset: nothing runs.
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -60,8 +62,68 @@ namespace
         return found;
     }
 
+    struct Samples
+    {
+        std::unordered_map<uint32_t, uint32_t> inside;  // offsets into the exe
+        std::unordered_map<uint64_t, uint32_t> outside; // addresses outside the exe
+        uint32_t total = 0;
+
+        void add(const Samples &other)
+        {
+            for (const auto &[rva, count] : other.inside)
+                inside[rva] += count;
+            for (const auto &[address, count] : other.outside)
+                outside[address] += count;
+            total += other.total;
+        }
+    };
+
+    void writeSamples(const char *path, const Samples &samples)
+    {
+        std::FILE *out = std::fopen(path, "w");
+        if (!out)
+            return;
+        for (const auto &[rva, count] : samples.inside)
+            std::fprintf(out, "%08x %u\n", rva, count);
+        HANDLE process = ::GetCurrentProcess();
+        static bool symbolsReady = false;
+        if (!symbolsReady)
+        {
+            ::SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+            ::SymInitialize(process, nullptr, TRUE);
+            symbolsReady = true;
+        }
+        std::unordered_map<std::string, uint32_t> named;
+        for (const auto &[address, count] : samples.outside)
+        {
+            char moduleName[MAX_PATH] = "?";
+            HMODULE module = nullptr;
+            if (::GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                     reinterpret_cast<LPCSTR>(address), &module))
+            {
+                char modulePath[MAX_PATH];
+                if (::GetModuleFileNameA(module, modulePath, MAX_PATH))
+                {
+                    const char *slash = std::strrchr(modulePath, '\\');
+                    std::snprintf(moduleName, sizeof(moduleName), "%s", slash ? slash + 1 : modulePath);
+                }
+            }
+            alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 256] = {};
+            auto *symbol = reinterpret_cast<SYMBOL_INFO *>(buffer);
+            symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+            symbol->MaxNameLen = 255;
+            DWORD64 displacement = 0;
+            const bool known = ::SymFromAddr(process, address, &displacement, symbol) != FALSE;
+            named[std::string(moduleName) + "!" + (known ? symbol->Name : "?")] += count;
+        }
+        for (const auto &[name, count] : named)
+            std::fprintf(out, "dll %s %u\n", name.c_str(), count);
+        std::fclose(out);
+    }
+
     void sampleGameThread(int startSeconds, int seconds)
     {
+        const auto programStart = std::chrono::steady_clock::now();
         std::this_thread::sleep_for(std::chrono::seconds(startSeconds));
         HANDLE thread = findThreadByName(L"GameThread");
         if (!thread)
@@ -70,11 +132,23 @@ namespace
             return;
         }
         const auto base = reinterpret_cast<uintptr_t>(::GetModuleHandleW(nullptr));
-        std::unordered_map<uint32_t, uint32_t> counts;
-        std::unordered_map<uint64_t, uint32_t> outside; // addresses outside the exe
-        uint32_t samples = 0;
+        Samples all, minute;
         ::timeBeginPeriod(1);
         const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+        auto nextWrite = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        auto flush = [&]()
+        {
+            const long long at = std::chrono::duration_cast<std::chrono::seconds>(
+                                     std::chrono::steady_clock::now() - programStart).count();
+            char name[64];
+            std::snprintf(name, sizeof(name), "profile_%lld.txt", at);
+            writeSamples(name, minute);
+            all.add(minute);
+            writeSamples("profile.txt", all);
+            std::fprintf(stderr, "[profile] %u samples (%u in total) written to %s and profile.txt\n", minute.total,
+                         all.total, name);
+            minute = Samples{};
+        };
         while (std::chrono::steady_clock::now() < end)
         {
             if (::SuspendThread(thread) != static_cast<DWORD>(-1))
@@ -88,54 +162,23 @@ namespace
                     ::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                          reinterpret_cast<LPCWSTR>(rip), &module);
                     if (reinterpret_cast<uintptr_t>(module) == base)
-                        ++counts[static_cast<uint32_t>(rip - base)];
+                        ++minute.inside[static_cast<uint32_t>(rip - base)];
                     else
-                        ++outside[rip];
-                    ++samples;
+                        ++minute.outside[rip];
+                    ++minute.total;
                 }
                 ::ResumeThread(thread);
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (std::chrono::steady_clock::now() >= nextWrite)
+            {
+                flush();
+                nextWrite += std::chrono::seconds(60);
+            }
         }
         ::timeEndPeriod(1);
         ::CloseHandle(thread);
-
-        std::FILE *out = std::fopen("profile.txt", "w");
-        if (out)
-        {
-            for (const auto &[rva, count] : counts)
-                std::fprintf(out, "%08x %u\n", rva, count);
-            HANDLE process = ::GetCurrentProcess();
-            ::SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
-            ::SymInitialize(process, nullptr, TRUE);
-            std::unordered_map<std::string, uint32_t> named;
-            for (const auto &[address, count] : outside)
-            {
-                char moduleName[MAX_PATH] = "?";
-                HMODULE module = nullptr;
-                if (::GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                         reinterpret_cast<LPCSTR>(address), &module))
-                {
-                    char path[MAX_PATH];
-                    if (::GetModuleFileNameA(module, path, MAX_PATH))
-                    {
-                        const char *slash = std::strrchr(path, '\\');
-                        std::snprintf(moduleName, sizeof(moduleName), "%s", slash ? slash + 1 : path);
-                    }
-                }
-                alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 256] = {};
-                auto *symbol = reinterpret_cast<SYMBOL_INFO *>(buffer);
-                symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
-                symbol->MaxNameLen = 255;
-                DWORD64 displacement = 0;
-                const bool known = ::SymFromAddr(process, address, &displacement, symbol) != FALSE;
-                named[std::string(moduleName) + "!" + (known ? symbol->Name : "?")] += count;
-            }
-            for (const auto &[name, count] : named)
-                std::fprintf(out, "dll %s %u\n", name.c_str(), count);
-            std::fclose(out);
-        }
-        std::fprintf(stderr, "[profile] %u samples over %d s written to profile.txt\n", samples, seconds);
+        flush();
     }
 
     struct ProfilerStarter

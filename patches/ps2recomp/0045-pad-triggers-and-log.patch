@@ -1,0 +1,82 @@
+ps2-recomp-toolkit patch 0045 (ours): analog triggers (Xbox-style pads report LT/RT only as axes) count as L2/R2;
+sticks round to the nearest step and clamp, so a resting stick reads 0x80; PS2TK_PAD_LOG=1 prints every gamepad raylib
+sees once a second. Written with Claude (Anthropic).
+
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+index 00040c1..d97573d 100644
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -1,6 +1,7 @@
+ #include "runtime/ps2_pad.h"
+ #include "ps2_host_backend.h"
+ #include <chrono>
++#include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+@@ -115,6 +116,30 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+     uint16_t btns = 0xFFFFu;
+     constexpr int kGamepad = 0;
+     const bool useGamepad = IsGamepadAvailable(kGamepad);
++    // ps2-recomp-toolkit patch 0045 (diagnostics): PS2TK_PAD_LOG=1 prints, once a second, every gamepad raylib sees
++    // with its name, axes and pressed buttons (which one is #0 decides what the game gets).
++    {
++        static const bool padLog = std::getenv("PS2TK_PAD_LOG") != nullptr;
++        static auto lastLog = std::chrono::steady_clock::now();
++        const auto now = std::chrono::steady_clock::now();
++        if (padLog && now - lastLog >= std::chrono::seconds(1))
++        {
++            lastLog = now;
++            for (int pad = 0; pad < 4; ++pad)
++            {
++                if (!IsGamepadAvailable(pad))
++                    continue;
++                std::fprintf(stderr, "[pad-log] #%d \"%s\" axes %d:", pad, GetGamepadName(pad), GetGamepadAxisCount(pad));
++                for (int axis = 0; axis < GetGamepadAxisCount(pad) && axis < 8; ++axis)
++                    std::fprintf(stderr, " %+.2f", GetGamepadAxisMovement(pad, axis));
++                std::fprintf(stderr, " buttons:");
++                for (int button = 1; button <= 17; ++button)
++                    if (IsGamepadButtonDown(pad, button))
++                        std::fprintf(stderr, " %d", button);
++                std::fprintf(stderr, "\n");
++            }
++        }
++    }
+     auto clearBit = [&btns](uint16_t mask)
+     { btns &= ~mask; };
+ 
+@@ -153,14 +178,26 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+         if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_THUMB))
+             clearBit(PAD_R3);
+ 
+-        float lx = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_LEFT_X);
+-        float ly = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_LEFT_Y);
+-        float rx = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_X);
+-        float ry = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_Y);
+-        data[6] = static_cast<uint8_t>(128 + lx * 127);
+-        data[7] = static_cast<uint8_t>(128 + ly * 127);
+-        data[4] = static_cast<uint8_t>(128 + rx * 127);
+-        data[5] = static_cast<uint8_t>(128 + ry * 127);
++        // Patch 0045: analog triggers (Xbox-style pads report LT/RT only as axes, -1 released .. +1 pressed; raylib's
++        // trigger buttons stay up) count as L2/R2 past the halfway point.
++        if (GetGamepadAxisCount(kGamepad) > GAMEPAD_AXIS_RIGHT_TRIGGER)
++        {
++            if (GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_LEFT_TRIGGER) > 0.0f)
++                clearBit(PAD_L2);
++            if (GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.0f)
++                clearBit(PAD_R2);
++        }
++        // Sticks: round to the nearest step, so a resting stick (a few thousandths either side of 0) reads 0x80, not
++        // 0x7F; clamp to 0..255 (patch 0045).
++        auto stick = [](float v) -> uint8_t
++        {
++            const long value = std::lround(128.0f + v * 127.5f);
++            return static_cast<uint8_t>(value < 0 ? 0 : (value > 255 ? 255 : value));
++        };
++        data[6] = stick(GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_LEFT_X));
++        data[7] = stick(GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_LEFT_Y));
++        data[4] = stick(GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_X));
++        data[5] = stick(GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_Y));
+     }
+     else
+     {

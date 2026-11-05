@@ -131,6 +131,20 @@ Each stage is "done" when it has a checkable result, not just code.
 
 ## Known issues (what the playtester sees)
 
+- **Gameplay controls broken (2026-11-04, playtester; tabled).** Vincent
+  drifts left by himself; the left stick does not move him (Y only starts a
+  step animation); shots go straight up whatever the aim; the red reticle
+  shows only now and then; camera rotation works. Host pad is fine
+  (`PS2TK_PAD_LOG=1`: one "Xbox Controller", sticks rest at 0.00, full
+  range) and the bug stays with `PS2TK_VU0=builtin`, so it is in the game's
+  input path: next, check what the game reads (scePadRead / scePadInfoMode /
+  analog mode and the data layout our HLE pad stubs return) against PCSX2.
+- **Red flash for a few frames on scene changes / loads (playtester).** Likely
+  a full-screen fade or overlay drawn with the wrong colour or blend; a
+  snapshot at ~150 s of the scripted prologue caught a fully red frame.
+  Next: record the GIF stream across a scene change (`DOD_GS_CAPTURE`).
+- **Movie sound is screeching** (no IPU yet); speakers are off by default
+  until it works (`PS2TK_AUDIO=on`).
 - **Picture shifted and cropped, ghosting on both edges.** Cause of the
   wrap/ghosting fixed 2026-11-01 (stop 23, patch 0018); layout to confirm.
   Original report (2026-10-31,
