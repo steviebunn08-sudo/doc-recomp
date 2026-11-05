@@ -2,4 +2,22 @@ ps2-recomp-toolkit patch 0043 (ours, DoC-specific for now): the SPU2's speaker o
 (movie sound is garbage until the IPU is in). The SPU2 still runs and PS2TK_AUDIO_DUMP still works.
 Written with Claude (Anthropic) for the DoC port.
 
-
+diff --git a/ps2xRuntime/src/lib/ps2_audio.cpp b/ps2xRuntime/src/lib/ps2_audio.cpp
+index ce950d8..2049959 100644
+--- a/ps2xRuntime/src/lib/ps2_audio.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio.cpp
+@@ -158,7 +158,13 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
+         std::fwrite(samples, 4u, frames, dump);
+         std::fflush(dump);
+     }
+-    if (!samples || frames == 0 || !m_audioReady)
++    // Speaker output is off unless PS2TK_AUDIO=on (DoC, 2026-11-04: movie sound is garbage until the IPU is in);
++    // the SPU2 still runs and the dump above still works, so timing is unchanged.
++    static const bool speakers = []() {
++        const char *v = std::getenv("PS2TK_AUDIO");
++        return v && (std::strcmp(v, "on") == 0 || std::strcmp(v, "1") == 0);
++    }();
++    if (!speakers || !samples || frames == 0 || !m_audioReady)
+         return;
+     PcmStream &pcm = *m_pcm;
+     if (!pcm.started)

@@ -3,4 +3,22 @@ not rebuilt): a port can run VU0 micro mode (VCALLMS/VCALLMSR) itself. DoC runs 
 (runtime/kzvu_vu1.cpp); PS2Recomp's interpreter for VU0 programs took ~45% of the game thread in gameplay.
 Written with Claude (Anthropic) for the DoC port.
 
-
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 3f95aea..0f4375e 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1541,8 +1541,14 @@ void PS2Runtime::SignalException(R5900Context *ctx, PS2Exception exception)
+                        exception == EXCEPTION_TLB_REFILL);
+ }
+ 
++// ps2-recomp-toolkit patch 0042: a port can run VU0 micro mode (VCALLMS/VCALLMSR) itself, e.g. on PCSX2's microVU0
++// through kzvu. Defined here, not in a header, so that setting it does not recompile generated code. True = handled.
++bool (*g_ps2tkVu0MicroHook)(uint8_t *rdram, R5900Context *ctx, uint32_t address) = nullptr;
++
+ void PS2Runtime::executeVU0Microprogram(uint8_t *rdram, R5900Context *ctx, uint32_t address)
+ {
++    if (g_ps2tkVu0MicroHook && g_ps2tkVu0MicroHook(rdram, ctx, address))
++        return;
+     (void)rdram;
+ 
+     uint8_t *const vu0Code = m_memory.getVU0Code();

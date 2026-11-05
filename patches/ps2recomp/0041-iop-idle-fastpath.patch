@@ -5,4 +5,132 @@ a thread (RPC, SIF, module load, memory writes) end it. Also drops 0040's SPU2-c
 PS2TK_IOP_IDLE_FASTPATH=0 turns it off. DoC gameplay: the IOP's thread scans fell from ~34% to ~7% of the game
 thread. Adapted with Claude (Anthropic) for the DoC port.
 
-
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index 15df3c5..782545b 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -702,8 +702,25 @@ namespace ps2x::iop::detail
+             return raised;
+         }
+ 
++        // Idle fast path (patch 0041, after PS2Recomp-Fixer by She39): the EE scheduler calls runCycles very often
++        // with small slices. While every IOP thread sleeps until a known time (idleUntil), such a call only adds the
++        // cycles and keeps the SPU2 playing, instead of scanning every thread and timer again; an SPU2 interrupt,
++        // and every IopEmulator entry point that can wake a thread (RPC, SIF, module load, memory writes), ends it.
++        // PS2TK_IOP_IDLE_FASTPATH=0 turns it off for comparisons.
+         void runCycles(uint64_t cycles) noexcept
+         {
++            static const bool fastPath = []() {
++                const char *v = std::getenv("PS2TK_IOP_IDLE_FASTPATH");
++                return !(v && v[0] == '0');
++            }();
++            if (fastPath && idleUntil != 0 && totalCycles + cycles < idleUntil)
++            {
++                totalCycles += cycles; // exactly what the idle branch below would do
++                if (advanceSpu())
++                    idleUntil = 0;
++                return;
++            }
++            idleUntil = 0;
+             try
+             {
+                 const uint64_t target = totalCycles + cycles;
+@@ -716,18 +733,17 @@ namespace ps2x::iop::detail
+                     IopThread *next = kernel.beginNextReady(totalCycles);
+                     if (!next)
+                     {
+-                        uint64_t nextWake = kernel.nextWakeCycle(target);
++                        uint64_t nextWake = kernel.nextWakeCycle(UINT64_MAX);
+                         for (const auto &[irq, completionCycle] : pendingDmaInterrupts)
+                             nextWake = std::min(nextWake, completionCycle);
+                         if (!pendingGuestCallbacks.empty())
+                             nextWake = std::min(nextWake, pendingGuestCallbacks.begin()->first);
+                         nextWake = timrman.nextEventCycle(nextWake);
+-                        // The SPU2 keeps playing while the IOP idles: step at most one SPU2 chunk so an AutoDMA
+-                        // block end or IRQA hit (advanceSpu) is raised on time (patch 0040).
+-                        nextWake = std::min<uint64_t>(nextWake, spuCycle + 256u * IopSpu2::IopCyclesPerSample);
++                        idleUntil = nextWake > totalCycles ? nextWake : 0;
+                         totalCycles = std::max(totalCycles + 1u, std::min(target, nextWake));
+                         continue;
+                     }
++                    idleUntil = 0;
+                     const uint64_t before = totalCycles;
+                     runCpu(next->cpu, static_cast<uint32_t>(std::min<uint64_t>(kDefaultSlice, target - totalCycles)));
+                     kernel.endTimeslice(*next, kThreadReturnSentinel);
+@@ -978,6 +994,7 @@ namespace ps2x::iop::detail
+         uint32_t moduleCursor = kModuleLoadBase;
+         uint64_t totalCycles = 0;
+         uint64_t spuCycle = 0;
++        uint64_t idleUntil = 0; // patch 0041: every thread sleeps until this IOP cycle (0 = unknown)
+         std::vector<int16_t> spuBuffer;
+         uint64_t totalInstructions = 0;
+         uint64_t eeCycleCarry = 0;
+@@ -1000,21 +1017,25 @@ namespace ps2x::iop::detail
+ 
+     void IopEmulator::reset()
+     {
++        m_impl->idleUntil = 0;
+         m_impl->reset();
+     }
+ 
+     ModuleLoadResult IopEmulator::loadModule(std::string_view path, const void *arguments, uint32_t argumentSize)
+     {
++        m_impl->idleUntil = 0;
+         return m_impl->loadModule(path, arguments, argumentSize);
+     }
+ 
+     ModuleLoadResult IopEmulator::loadModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
+     {
++        m_impl->idleUntil = 0;
+         return m_impl->loadModuleBuffer(guestAddress, arguments, argumentSize);
+     }
+ 
+     bool IopEmulator::stopModule(int32_t moduleId, int32_t *result)
+     {
++        m_impl->idleUntil = 0;
+         return m_impl->stopModule(moduleId, result);
+     }
+ 
+@@ -1029,6 +1050,7 @@ namespace ps2x::iop::detail
+ 
+     RpcResult IopEmulator::handleRpc(const RpcRequest &request)
+     {
++        m_impl->idleUntil = 0;
+         return m_impl->rpc.handleRpc(request, *m_impl);
+     }
+ 
+@@ -1039,16 +1061,19 @@ namespace ps2x::iop::detail
+ 
+     void IopEmulator::onSifTransfer(const SifTransfer &transfer)
+     {
++        m_impl->idleUntil = 0;
+         m_impl->rpc.onSifTransfer(transfer);
+     }
+ 
+     uint32_t IopEmulator::allocateMemory(uint32_t size, uint32_t alignment)
+     {
++        m_impl->idleUntil = 0;
+         return m_impl->memory.allocate(size, alignment);
+     }
+ 
+     bool IopEmulator::freeMemory(uint32_t address)
+     {
++        m_impl->idleUntil = 0;
+         return m_impl->memory.freeAllocation(address);
+     }
+ 
+@@ -1060,12 +1085,14 @@ namespace ps2x::iop::detail
+ 
+     bool IopEmulator::writeMemory(uint32_t address, const void *source, size_t size)
+     {
++        m_impl->idleUntil = 0;
+         return isMemoryRange(address, size) &&
+                m_impl->memory.writeRam(address, source, size);
+     }
+ 
+     bool IopEmulator::zeroMemory(uint32_t address, size_t size)
+     {
++        m_impl->idleUntil = 0;
+         return isMemoryRange(address, size) &&
+                m_impl->memory.zeroRam(address, size);
+     }
