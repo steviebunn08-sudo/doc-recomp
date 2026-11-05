@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-04 (Game Start reaches gameplay; PCSX2's hardware GS is now the default).*
+*Updated at each milestone. Last update: 2026-11-05 (gameplay holds 60 fields/s in the first stretch; PCSX2's hardware GS is the default).*
 
 **Pre-alpha: not playable yet.**
 
@@ -36,13 +36,13 @@ compiled together with a runtime that stands in for the rest of the console
 |---|---|
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
 | Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. **3D scenes render**: Training Mode shows a full 3D corridor with an enemy and detailed character close-ups (fixed by patch 0026; before it, most 3D geometry collapsed to points). **Game Start's prologue cutscene plays** with subtitles: Vincent on the rooftop, then the town at night (patches 0027, 0028, 0030). Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
-| Speed | **Menus and cutscenes: a steady 60 fields/s; gameplay: about 55-60, dipping to the high 40s** (2026-11-04, was ~18 at the start of the day). VU1 and VU0 run on PCSX2's microVU (kzvu), drawing on PCSX2's hardware GS, the IOP skips its idle scans (patch 0041) and EE timers / IOP get time in batches (patch 0044). Next costs: VIF1 unpacking and the recompiled code itself |
+| Speed | **Menus and the first gameplay stretch: a steady 60 fields/s** (2026-11-05: 59.6-60.3 on the rooftop, and the game thread now has idle time there); the prologue's real-time cutscenes still dip to 48-58. Was ~18 in gameplay on 2026-11-04 morning. VU1 and VU0 run on PCSX2's microVU (kzvu), drawing on PCSX2's hardware GS, the IOP skips its idle scans (patch 0041), EE timers / IOP get time in batches (patch 0044), and VIF1 UNPACK has a verified fast path (patch 0046). Next: the cutscene dips, then the recompiled code itself |
 | Audio | **Music and sound effects play** (2026-11-04): the SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040), so the game's own sound driver and CRI ADX music work. Open: loud distorted sound while the movies would play (no movie decoding yet), and the IOP runs slower than real time, so sound may lag. **Speakers are off by default** until movie sound works (`PS2TK_AUDIO=on`) |
 | Input | A controller drives the menus. **In gameplay the controls are broken** (2026-11-04): Vincent drifts left on his own, the left stick does not move him (only the Y axis starts a step animation), shots go straight up whatever the aim, and the red reticle shows only now and then; camera rotation works. The pad itself reads correctly (`PS2TK_PAD_LOG=1`: sticks rest at 0, full range) and the bug stays with VU0 on the interpreter, so it is inside the game's input path, not the host pad or microVU0. LT/RT (analog triggers) now reach the game as L2/R2 (patch 0045) |
 | Movies, saves | Not started |
 
 | Graphics renderer | **Default:** drawn by PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence and main menu show sharp and correct (the menu's background and position too, both wrong with our software GS). 38-54 fields/s at the menu since patch 0037 (our software GS no longer draws while PCSX2's presents; `PS2TK_GS_BUILTIN=1` brings it back for comparisons). With it, Game Start plays the prologue and **reaches gameplay** (Vincent on the rooftop, HUD, shooting, pause menu) |
-| Current blocker | **Gameplay controls** (see Input). Also open: red flash on scene changes, rainbow textures on some soldiers, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: menus/cutscenes 60, gameplay mostly 55-60 |
+| Current blocker | **Gameplay controls** (see Input). Also open: red flash on scene changes, rainbow textures on some soldiers, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: menus and gameplay 60, prologue cutscenes 48-58 |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full

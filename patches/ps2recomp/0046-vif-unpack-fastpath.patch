@@ -1,0 +1,225 @@
+ps2-recomp-toolkit patch 0046 (ours): VIF1 UNPACK fast path, and the boot-debug branch hooks behind one start-up flag.
+- UNPACK without a mask, in mode 0/3 (no ROW add), with CL >= WL and a known format now runs one loop per format with
+  running counters, instead of a divide and a modulo per vector and the per-lane mask/mode logic. It writes exactly
+  what the general loop writes (first NUM components; a scalar format fills all four lanes; other lanes keep their
+  contents). PS2TK_VIF_FASTPATH=0 keeps the general loop; PS2TK_VIF_FASTPATH=verify runs both and compares every
+  UNPACK (DoC: 63 million UNPACKs from boot to gameplay, 0 mismatches).
+- dispatchGuestBranch called PS2TK_TRACE_CALLS / PS2TK_WATCH_WORD's hooks on every guest call, each with a static-init
+  guard (~3% of DoC gameplay) even when unset; one flag read at start-up now skips them.
+DoC gameplay: 58-60 -> 59.6-60.3 fields/s, and the game thread now has idle time. Written with Claude (Anthropic).
+
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 0f4375e..b0b6ef0 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1405,6 +1405,9 @@ namespace
+         std::cerr << out.str();
+     }
+ 
++    // Patch 0046: set at start-up; true only when one of the boot-debug hooks below is configured.
++    const bool kGuestBranchDebug = std::getenv("PS2TK_TRACE_CALLS") != nullptr || std::getenv("PS2TK_WATCH_WORD") != nullptr;
++
+     // Word watch for boot debugging. PS2TK_WATCH_WORD=<hex address> checks one guest word on
+     // every branch and logs the first 40 changes with the branches around them, which names
+     // the function that wrote it without a full rebuild. Unset: one compare per branch.
+@@ -1444,8 +1447,13 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+ {
+     ctx->pc = targetPc;
+     const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
+-    traceGuestBranch(ctx, targetPc, sourcePc, fallthroughPc, isCall);
+-    watchGuestWord(rdram, ctx, targetPc, sourcePc);
++    // Patch 0046: the boot-debug hooks cost two static-init guards per guest call (~3% of DoC gameplay) even when
++    // unset; one flag read at start-up now skips them.
++    if (kGuestBranchDebug)
++    {
++        traceGuestBranch(ctx, targetPc, sourcePc, fallthroughPc, isCall);
++        watchGuestWord(rdram, ctx, targetPc, sourcePc);
++    }
+ 
+     // Every inter-function transfer is also a deterministic EE safe point.
+     // Backward edges inside generated functions use eeCheckpointDue(), while
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+index 3f0516c..9896d0d 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+@@ -1,7 +1,10 @@
+ // Based on Blackline Interactive implementation
+ #include "runtime/ps2_memory.h"
+ #include "runtime/ps2tk_gs_hooks.h"
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
++#include <vector>
+ 
+ enum VIFCmd : uint8_t
+ {
+@@ -29,6 +32,114 @@ enum VIFCmd : uint8_t
+ 
+ namespace
+ {
++    // Patch 0046 (ours): fast path for the common UNPACK: no mask, mode 0 or 3 (no ROW add), CL >= WL (plain or
++    // skipping writes) and a known format. Running counters replace a divide and a modulo per vector, and one loop per
++    // format replaces the per-vector format choice and the per-lane mask/mode logic. It writes exactly what the general
++    // loop writes: the first NUM components (a scalar format fills all four lanes), other lanes keep their contents.
++    // PS2TK_VIF_FASTPATH=0 keeps the general loop for every UNPACK (for comparisons).
++    const bool kFastUnpack = []()
++    {
++        const char *v = std::getenv("PS2TK_VIF_FASTPATH");
++        return !(v && v[0] == '0');
++    }();
++    // PS2TK_VIF_FASTPATH=verify (tests): every fast-path UNPACK also runs the general loop, into the real VU memory,
++    // and the fast path's result (written to a copy) must match it byte for byte; differences are logged.
++    const bool kVerifyUnpack = []()
++    {
++        const char *v = std::getenv("PS2TK_VIF_FASTPATH");
++        return v && std::strcmp(v, "verify") == 0;
++    }();
++
++    template <uint32_t VN, uint32_t VL>
++    inline void unpackVector(const uint8_t *src, uint8_t *dst, bool zeroExtend)
++    {
++        constexpr uint32_t components = VN + 1u;
++        if constexpr (VL == 3u) // V4-5: RGBA5551 expanded to 8-bit positions
++        {
++            uint16_t packed = 0;
++            std::memcpy(&packed, src, sizeof(packed));
++            const uint32_t lanes[4] = {(packed & 0x001Fu) << 3u, (packed & 0x03E0u) >> 2u,
++                                       (packed & 0x7C00u) >> 7u, (packed & 0x8000u) >> 8u};
++            std::memcpy(dst, lanes, sizeof(lanes));
++        }
++        else
++        {
++            uint32_t values[4];
++            for (uint32_t c = 0; c < components; ++c)
++            {
++                if constexpr (VL == 0u)
++                {
++                    std::memcpy(&values[c], src + c * 4u, 4u);
++                }
++                else if constexpr (VL == 1u)
++                {
++                    uint16_t raw = 0;
++                    std::memcpy(&raw, src + c * 2u, sizeof(raw));
++                    values[c] = zeroExtend ? static_cast<uint32_t>(raw)
++                                           : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(raw)));
++                }
++                else
++                {
++                    const uint8_t raw = src[c];
++                    values[c] = zeroExtend ? static_cast<uint32_t>(raw)
++                                           : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(raw)));
++                }
++            }
++            if constexpr (components == 1u)
++            {
++                const uint32_t lanes[4] = {values[0], values[0], values[0], values[0]};
++                std::memcpy(dst, lanes, sizeof(lanes));
++            }
++            else
++            {
++                std::memcpy(dst, values, components * 4u);
++            }
++        }
++    }
++
++    template <uint32_t VN, uint32_t VL>
++    void unpackLoop(const uint8_t *src, uint8_t *vuData, uint32_t count, uint32_t vuAddr, uint32_t cl, uint32_t wl,
++                    bool zeroExtend)
++    {
++        constexpr uint32_t bytesPerVector =
++            (VL == 3u) ? 2u : (VN + 1u) * (VL == 0u ? 4u : (VL == 1u ? 2u : 1u));
++        uint32_t cyclePos = 0u;
++        uint32_t blockBase = vuAddr;
++        for (uint32_t i = 0; i < count; ++i)
++        {
++            unpackVector<VN, VL>(src, vuData + (((blockBase + cyclePos) & 0x3FFu) * 16u), zeroExtend);
++            src += bytesPerVector;
++            if (++cyclePos == wl)
++            {
++                cyclePos = 0u;
++                blockBase += cl;
++            }
++        }
++    }
++
++    // False for formats the fast path does not cover (V2-5, V3-5, S-5: vl 3 with vn < 3).
++    bool unpackFast(uint32_t vn, uint32_t vl, const uint8_t *src, uint8_t *vuData, uint32_t count, uint32_t vuAddr,
++                    uint32_t cl, uint32_t wl, bool zeroExtend)
++    {
++        switch ((vn << 2u) | vl)
++        {
++        case 0x0: unpackLoop<0, 0>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        case 0x1: unpackLoop<0, 1>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        case 0x2: unpackLoop<0, 2>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        case 0x4: unpackLoop<1, 0>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        case 0x5: unpackLoop<1, 1>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        case 0x6: unpackLoop<1, 2>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        case 0x8: unpackLoop<2, 0>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        case 0x9: unpackLoop<2, 1>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        case 0xA: unpackLoop<2, 2>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        case 0xC: unpackLoop<3, 0>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        case 0xD: unpackLoop<3, 1>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        case 0xE: unpackLoop<3, 2>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        case 0xF: unpackLoop<3, 3>(src, vuData, count, vuAddr, cl, wl, zeroExtend); return true;
++        default: return false;
++        }
++    }
++
+     constexpr uint8_t kGifFmtImage = 2u;
+ 
+     struct GifPacketCut
+@@ -657,6 +768,32 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+ 
+             const bool zeroExtend = (imm & 0x4000u) != 0u;
+ 
++            // Patch 0046: the common case without the per-vector divides and per-lane mask/mode logic (see unpackFast).
++            const uint32_t unpackMode = vif1_regs.mode & 3u;
++            static thread_local std::vector<uint8_t> verifyCopy;
++            bool verifying = false;
++            if (kFastUnpack && m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes && !maskEnable &&
++                (unpackMode == 0u || unpackMode == 3u) && cl >= wl)
++            {
++                uint8_t *target = m_vu1Data;
++                if (kVerifyUnpack)
++                {
++                    verifyCopy.assign(m_vu1Data, m_vu1Data + PS2_VU1_DATA_SIZE);
++                    target = verifyCopy.data();
++                }
++                if (unpackFast(vn, vl, data + pos, target, writeVectorCount, vuAddr, cl, wl, zeroExtend))
++                {
++                    if (!kVerifyUnpack)
++                    {
++                        pos += totalBytes;
++                        if (pos > sizeBytes)
++                            break;
++                        continue;
++                    }
++                    verifying = true; // the general loop below writes the real memory; compared after it
++                }
++            }
++
+             if (m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes)
+             {
+                 const uint8_t *srcBase = data + pos;
+@@ -856,6 +993,21 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+                     std::memcpy(m_vu1Data + destOff, lanes, sizeof(lanes));
+                 }
+             }
++            if (verifying)
++            {
++                static uint64_t checked = 0u, mismatches = 0u;
++                ++checked;
++                if (std::memcmp(verifyCopy.data(), m_vu1Data, PS2_VU1_DATA_SIZE) != 0)
++                {
++                    if (++mismatches <= 20u)
++                        std::fprintf(stderr, "[vif-verify] MISMATCH #%llu: vn %u vl %u num %u cl %u wl %u addr 0x%x zx %d mode %u\n",
++                                     static_cast<unsigned long long>(mismatches), vn, vl, writeVectorCount, cl, wl,
++                                     vuAddr, zeroExtend ? 1 : 0, unpackMode);
++                }
++                if ((checked & 0xFFFFFu) == 0u)
++                    std::fprintf(stderr, "[vif-verify] %llu fast-path UNPACKs checked, %llu mismatches\n",
++                                 static_cast<unsigned long long>(checked), static_cast<unsigned long long>(mismatches));
++            }
+             pos += totalBytes;
+ 
+             if (pos > sizeBytes)
