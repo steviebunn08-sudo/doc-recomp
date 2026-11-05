@@ -39,10 +39,11 @@ compiled together with a runtime that stands in for the rest of the console
 | Speed | **A steady 60 fields/s through menus, the prologue cutscenes and the first gameplay** (2026-11-05: 59.8-60.2 from 25 s to 200 s, VBlanks ~1 ms from their real-time slots). Was ~18 in gameplay on 2026-11-04 morning. VU1 and VU0 run on PCSX2's microVU (kzvu), drawing on PCSX2's hardware GS, the IOP skips its idle scans (0041), EE timers / IOP get time in batches (0044), VIF1 UNPACK has a verified fast path (0046), and every EE wait is paced on one timeline so overruns are made up (0047). The game thread is ~95% busy in gameplay, so heavy fights may still dip: next is the recompiled code itself. PCSX2's shader cache now survives rebuilds (fewer first-time hitches at scene changes) |
 | Audio | **Music and sound effects play** (2026-11-04): the SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040), so the game's own sound driver and CRI ADX music work. Open: loud distorted sound while the movies would play (no movie decoding yet), and the IOP runs slower than real time, so sound may lag. **Speakers are off by default** until movie sound works (`PS2TK_AUDIO=on`) |
 | Input | A controller drives the menus and **gameplay** (2026-11-05): Vincent runs with the left stick, the right stick turns the camera and aim, R1 fires and R2 reloads (checked with a scripted run on the rooftop). The broken controls were a recompiler bug: `sqrt.s` read register $f0 instead of its operand, so all 357 square roots in the game (vector lengths, normalisation) were wrong; fixed with PS2Recomp-Fixer's FPU/VU0/MMI fixes (patch 0048). LT/RT reach the game as L2/R2 (patch 0045) |
-| Movies, saves | Not started |
+| Movies | Not started |
+| Saves | **The first-run flow works** (2026-11-05): a new game on an empty card asks to create save data, shows the autosave notice and the Config window, then starts the game; later launches show the Load screen and skip Config. Save files have the same names and sizes as on PCSX2's card. Open: the game hangs at its first in-level autosave (stop 31) |
 
 | Graphics renderer | **Default:** drawn by PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence and main menu show sharp and correct (the menu's background and position too, both wrong with our software GS). 38-54 fields/s at the menu since patch 0037 (our software GS no longer draws while PCSX2's presents; `PS2TK_GS_BUILTIN=1` brings it back for comparisons). With it, Game Start plays the prologue and **reaches gameplay** (Vincent on the rooftop, HUD, shooting, pause menu) |
-| Current blocker | Playtesting the first level (controls, the first ladder and soldier colours work). Open: the game hangs at the first autosave, a settings window that should open on New Game does not, red flash on scene changes, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
+| Current blocker | Playtesting the first level (controls, the first ladder and soldier colours work). Open: the game hangs at the first autosave, red flash on scene changes, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -95,7 +96,9 @@ copies the executable out of your ISO into `game/`, recompiles it into
 
 Point the program at your disc image. It reads the game straight from the ISO,
 so nothing needs extracting except the boot executable, which it copies into a
-`cache` folder on first run.
+`cache` folder on first run. Saves live next to it, in `out\game\Release\cache\mc0`.
+Empty that folder to get the game's first-run flow again (create save data, then the
+Config window): the game only shows it when the card has no save.
 
 ```powershell
 out\game\Release\doc_recomp.exe "C:\path\to\Dirge of Cerberus - Final Fantasy VII (USA).iso"

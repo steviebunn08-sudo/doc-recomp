@@ -893,15 +893,11 @@ entries = [
 # Patches to apply during recompilation
 [patches]
 # Individual instruction patches
-instructions = [
-  { address = "0x245ce4", value = "0x0" },  # Potential self-modifying code
-  { address = "0x5a4d90", value = "0x0" },  # Potential self-modifying code
-  { address = "0x5a6e48", value = "0x0" },  # Potential self-modifying code
-  { address = "0xaa028c", value = "0x0" },  # Potential self-modifying code
-  { address = "0xaa3510", value = "0x0" },  # Potential self-modifying code
-  { address = "0xaa3c00", value = "0x0" },  # Potential self-modifying code
-  { address = "0xaa4610", value = "0x0" },  # Potential self-modifying code
-]
+# None. ElfAnalyzer listed 7 "potential self-modifying code" nops here (0x245ce4, 0x5a4d90, 0x5a6e48,
+# 0xaa028c, 0xaa3510, 0xaa3c00, 0xaa4610). All were false positives: plain stores to globals in sections the ELF
+# marks writable and executable, followed by a jal. Nopping 0xaa3510 (sw zero, 0x5778(v0)) left a stale singleton
+# pointer, so the title deleted it twice and crashed after the first-run Config window.
+instructions = []
 
 # Performance critical functions (may need manual optimization)
 [performance]
