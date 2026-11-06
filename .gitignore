@@ -17,6 +17,7 @@ SYSTEM.CNF
 
 # --- Generated from the game executable: never commit ---
 generated/
+generated_overlays/
 out/
 build/
 

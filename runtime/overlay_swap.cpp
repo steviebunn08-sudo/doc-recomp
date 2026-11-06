@@ -1,0 +1,101 @@
+// Runtime-loaded code overlays (Dirge of Cerberus stop 33).
+//
+// The game inflates code images from KEL.DAT into RAM at 0xAA0000 and enters them with `jr a2` to 0xAA0000
+// (0x241A30 -> 0x23BFA4). In the ELF that address holds .kel_title, so without this file the entry ran the
+// title's recompiled function. The overlay's own start-up never ran, and whatever it provides was missing: for
+// Dragonfly GL, the AI behaviour for native 0x143(0x100), since the provider global 0x46D780 stayed null.
+//
+// tools/recomp_overlays.py recompiles every image. Each time the game enters 0xAA0000 this identifies the image
+// now in RAM and points the function table's overlay range at its functions. The ELF's title functions go back in
+// when the title is what is in RAM. Hashing only happens at that entry, so nothing here costs anything per frame.
+#include "ps2_runtime.h"
+#include "overlay_swap.h"
+
+#include <array>
+#include <cstring>
+#include <iostream>
+#include <vector>
+
+void ps2tkSetGuestEntryHook(uint32_t pc, void (*hook)(uint8_t *)); // patch 0054
+
+extern PS2Runtime::RecompiledFunction g_ps2RecompiledFunctionTable[];
+extern const uint32_t g_ps2RecompiledFunctionTableBase;
+
+extern const uint32_t g_ps2tkOverlayHashLen;
+extern const unsigned g_ps2tkOverlayCount;
+extern const Ps2tkOverlay g_ps2tkOverlays[];
+
+namespace
+{
+    constexpr uint32_t kOverlayBase = 0xAA0000u;
+    constexpr uint32_t kOverlayEnd = 0xBBFF00u; // .kel_net starts here
+    constexpr uint32_t kSlotCount = (kOverlayEnd - kOverlayBase) / 4u;
+
+    uint32_t crc32(const uint8_t *data, uint32_t size)
+    {
+        static const std::array<uint32_t, 256> table = []
+        {
+            std::array<uint32_t, 256> t{};
+            for (uint32_t i = 0; i < 256u; ++i)
+            {
+                uint32_t c = i;
+                for (int k = 0; k < 8; ++k)
+                    c = (c & 1u) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+                t[i] = c;
+            }
+            return t;
+        }();
+        uint32_t c = 0xFFFFFFFFu;
+        for (uint32_t i = 0; i < size; ++i)
+            c = table[(c ^ data[i]) & 0xFFu] ^ (c >> 8);
+        return c ^ 0xFFFFFFFFu;
+    }
+
+    void onOverlayEntry(uint8_t *rdram)
+    {
+        PS2Runtime::RecompiledFunction *slots =
+            g_ps2RecompiledFunctionTable + (kOverlayBase - g_ps2RecompiledFunctionTableBase) / 4u;
+        static const std::vector<PS2Runtime::RecompiledFunction> titleSlots(slots, slots + kSlotCount);
+        static const Ps2tkOverlay *active = nullptr;
+
+        const uint8_t *image = rdram + kOverlayBase;
+        const uint32_t hash = crc32(image, g_ps2tkOverlayHashLen);
+        const Ps2tkOverlay *found = nullptr;
+        for (unsigned i = 0; i < g_ps2tkOverlayCount; ++i)
+        {
+            if (g_ps2tkOverlays[i].hash == hash)
+            {
+                found = &g_ps2tkOverlays[i];
+                break;
+            }
+        }
+        if (found == active)
+            return;
+
+        // Every overlay starts with eight zero bytes and a branch; the title starts with its first function.
+        uint64_t head = 0u;
+        std::memcpy(&head, image, sizeof(head));
+        if (found == nullptr && head == 0u)
+        {
+            std::cerr << "[overlay] unknown image at 0xaa0000 (hash 0x" << std::hex << hash << std::dec
+                      << "): keeping the current functions; rerun tools/recomp_overlays.py" << std::endl;
+            return;
+        }
+
+        std::copy(titleSlots.begin(), titleSlots.end(), slots);
+        if (found != nullptr)
+        {
+            std::fill(slots, slots + kSlotCount, nullptr);
+            for (unsigned i = 0; i < *found->slotCount; ++i)
+                slots[(found->slots[i].address - kOverlayBase) / 4u] = found->slots[i].fn;
+        }
+        active = found;
+        std::cerr << "[overlay] " << (found != nullptr ? found->name : "title") << " active" << std::endl;
+    }
+
+    const bool g_installed = []
+    {
+        ps2tkSetGuestEntryHook(kOverlayBase, onOverlayEntry);
+        return true;
+    }();
+}

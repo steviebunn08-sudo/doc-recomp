@@ -1,0 +1,43 @@
+ps2-recomp-toolkit patch 0054 (Dirge of Cerberus stop 33: code the game loads at runtime).
+
+ps2tkSetGuestEntryHook(pc, hook) calls the port's hook when guest code branches to that address, before the function table is read. DoC's runtime/overlay_swap.cpp uses it to swap in the recompiled overlay that is now in RAM. One compare per guest branch; never fires unless a port sets it. No header change.
+
+Written with Claude Code (Claude Opus 5.5).
+
+Verified: see the stop 33 entry in games/SLUS-21419.md.
+
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index f656150..00d8fbd 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1619,6 +1619,20 @@ namespace
+     }
+ }
+ 
++// ps2-recomp-toolkit patch 0054: lets the port react when the game enters an address, for code the game loads at
++// runtime (no header change). One compare per guest branch; never fires unless a port sets it.
++namespace
++{
++    uint32_t g_guestEntryHookPc = 0xFFFFFFFFu;
++    void (*g_guestEntryHook)(uint8_t *) = nullptr;
++}
++
++void ps2tkSetGuestEntryHook(uint32_t pc, void (*hook)(uint8_t *))
++{
++    g_guestEntryHook = hook;
++    g_guestEntryHookPc = pc;
++}
++
+ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+                                      R5900Context *ctx,
+                                      uint32_t targetPc,
+@@ -1627,6 +1641,9 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+                                      GuestBranchKind kind,
+                                      const char *debugName)
+ {
++    if (targetPc == g_guestEntryHookPc)
++        g_guestEntryHook(rdram);
++
+     ctx->pc = targetPc;
+     const bool isCall = (kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall);
+     // Patch 0046: the boot-debug hooks cost two static-init guards per guest call (~3% of DoC gameplay) even when

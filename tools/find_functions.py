@@ -11,7 +11,11 @@ prologues after returns, then cuts each function at the point where its code
 turns into data.
 
 Usage:
-    python3 tools/find_functions.py game/SLUS_214.19 config/functions.csv
+    python3 tools/find_functions.py game/SLUS_214.19 config/functions.csv [config/overlay_calls.txt]
+
+The optional third file lists addresses called from code the game loads at runtime
+(tools/recomp_overlays.py writes it). Nothing in the ELF calls those functions, so they
+would otherwise run on inside their neighbours and have no entry to call.
 
 Only reads your own ELF; the CSV contains addresses, not game code.
 """
@@ -127,9 +131,10 @@ def branch_target(addr, w):
 # ---------------------------------------------------------------------- main
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
     elf_path, out_path = sys.argv[1], sys.argv[2]
+    extra_path = sys.argv[3] if len(sys.argv) == 4 else None
     d, entry, secs = load_elf(elf_path)
 
     code = []  # (start, end, file_off)
@@ -192,6 +197,16 @@ def main():
                 if (in_code(t) and looks_like_code(t) and d_slot is not None and valid(d_slot)
                         and not in_conditional_delay_slot(t)):
                     starts.add(t)
+
+    # 1b. functions only overlays call (DoC stop 33: the title overlay's call to 0x30B138 had no entry)
+    if extra_path:
+        with open(extra_path) as f:
+            for line in f:
+                line = line.split("#")[0].strip()
+                if line:
+                    t = int(line, 16)
+                    if in_code(t) and looks_like_code(t) and not in_conditional_delay_slot(t):
+                        starts.add(t)
 
     # 2. function pointers stored in data, accepted only if they look like a prologue
     for st, en, off in data:

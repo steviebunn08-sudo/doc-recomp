@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-05 (rainbow soldiers fixed: VIF1 now does the UNPACK fill the game uses for flat vertex colours).*
+*Updated at each milestone. Last update: 2026-11-06 (the first level can be beaten: bosses whose AI is in code the game loads from the disc now work).*
 
 **Pre-alpha: not playable yet.**
 
@@ -43,7 +43,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Saves | **The first-run flow works** (2026-11-05): a new game on an empty card asks to create save data, shows the autosave notice and the Config window, then starts the game; later launches show the Load screen and skip Config. Save files have the same names and sizes as on PCSX2's card. **Autosaves work** (stop 31, fixed 2026-11-05): the first in-level autosave writes `scene000` and the level carries on. Loading works too: the playtester loaded the autosave and a temporary save made later |
 
 | Graphics renderer | **Default:** drawn by PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence and main menu show sharp and correct (the menu's background and position too, both wrong with our software GS). 38-54 fields/s at the menu since patch 0037 (our software GS no longer draws while PCSX2's presents; `PS2TK_GS_BUILTIN=1` brings it back for comparisons). With it, Game Start plays the prologue and **reaches gameplay** (Vincent on the rooftop, HUD, shooting, pause menu) |
-| Current blocker | Playtesting the first level (controls, the first ladder and soldier colours work). Open: the first level's final boss stands idle and takes no damage (stop 33; under investigation, it reproduces from both the autosave and a temporary save), red flash on scene changes, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
+| Current blocker | Playtesting the first level (controls, the first ladder and soldier colours work). The first level's final boss now fights and can be beaten (stop 33). Open, red flash on scene changes, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -90,7 +90,8 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 -Iso "C:\path
 
 `setup_windows.ps1` patches PS2Recomp (see below), builds the recompiler,
 copies the executable out of your ISO into `game/`, recompiles it into
-`generated/`, and builds `doc_recomp.exe`. It is safe to run again.
+`generated/`, recompiles the code overlays on the disc into `generated_overlays/`,
+and builds `doc_recomp.exe`. It is safe to run again.
 
 ## Running
 

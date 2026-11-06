@@ -106,6 +106,20 @@ target_include_directories(doc_recomp PRIVATE
 
 target_link_libraries(doc_recomp PRIVATE ps2_runtime)
 
+# Code the game loads at runtime (tools/recomp_overlays.py, runtime/overlay_swap.cpp). Without them the boss overlays
+# never start: Dragonfly GL stands idle (stop 33). Kept out of the unity batches so they do not shift.
+file(GLOB DOC_OVERLAY_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated_overlays/*.cpp")
+if(DOC_OVERLAY_SOURCES)
+    set(DOC_OVERLAY_SWAP "${CMAKE_CURRENT_SOURCE_DIR}/runtime/overlay_swap.cpp")
+    target_sources(doc_recomp PRIVATE ${DOC_OVERLAY_SOURCES} "${DOC_OVERLAY_SWAP}")
+    set_source_files_properties(${DOC_OVERLAY_SOURCES} "${DOC_OVERLAY_SWAP}" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+    target_include_directories(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
+    list(LENGTH DOC_OVERLAY_SOURCES DOC_OVERLAY_COUNT)
+    message(STATUS "Overlays: ${DOC_OVERLAY_COUNT} files")
+else()
+    message(WARNING "No generated_overlays/: run tools/recomp_overlays.py. Bosses that use overlays will not work.")
+endif()
+
 # PCSX2's VU1 (microVU) through kzvu (KillzoneRecomp, GPL-3.0+; via PS2Recomp-Fixer). Build it first:
 #   cmake -S external/kzvu -B out/kzvu -DKZVU_PCSX2_DIR=<PCSX2 646df006a4> && cmake --build out/kzvu --config Release
 # (scripts/fetch_pcsx2.ps1 fetches that PCSX2 commit). Without the library the port keeps the VU1 interpreter.

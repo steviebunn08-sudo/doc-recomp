@@ -87,7 +87,7 @@ powershell -ExecutionPolicy Bypass -File scripts\extract_elf.ps1 -Iso $Iso
 Check "extracting the executable"
 
 Step "5/6 Recompiling the game code (about a minute)"
-powershell -ExecutionPolicy Bypass -File scripts\recomp.ps1
+powershell -ExecutionPolicy Bypass -File scripts\recomp.ps1 -Iso $Iso
 Check "recompiling"
 
 Step "6/6 Building doc_recomp.exe (the long one: 20-60 minutes)"
