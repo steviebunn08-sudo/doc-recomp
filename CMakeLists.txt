@@ -136,6 +136,22 @@ else()
     message(STATUS "VU1: PS2Recomp interpreter (no kzvu.lib at ${DOC_KZVU_LIB})")
 endif()
 
+# PCSX2's IPU through kzipu (KillzoneRecomp, GPL-3.0+): the MPEG-2 decoder for the game's movies. Build it first:
+#   cmake -S external/kzipu -B out/kzipu -A x64 -DKZIPU_PCSX2_DIR=<PCSX2 646df006a4> "-DKZ_ARCH_FLAG=/arch:AVX2"
+#   cmake --build out/kzipu --config Release
+# (scripts/fetch_pcsx2.ps1 does both). Without the library the game runs without movies.
+set(DOC_KZIPU_LIB "${CMAKE_CURRENT_SOURCE_DIR}/out/kzipu/Release/kzipu.lib" CACHE FILEPATH "kzipu.lib")
+if(EXISTS "${DOC_KZIPU_LIB}")
+    target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/kzipu_ipu.cpp")
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/kzipu_ipu.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
+    target_include_directories(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/external/kzipu/include")
+    target_link_libraries(doc_recomp PRIVATE "${DOC_KZIPU_LIB}")
+    set_property(SOURCE "${PS2X_ROOT}/ps2xRuntime/src/main.cpp" APPEND PROPERTY COMPILE_DEFINITIONS PS2TK_IPU_INSTALL_HOOK=1)
+    message(STATUS "IPU: PCSX2 IPU through kzipu (${DOC_KZIPU_LIB})")
+else()
+    message(STATUS "IPU: none, no movies (no kzipu.lib at ${DOC_KZIPU_LIB})")
+endif()
+
 # PCSX2's GS (work in progress, docs/pcsx2gs-plan.md in the toolkit): the bridge from PS2Recomp-Fixer. It loads
 # pcsx2gs.dll at run time and falls back to the software GS without it.
 option(DOC_PCSX2_GS "Build the PCSX2 GS bridge" ON)

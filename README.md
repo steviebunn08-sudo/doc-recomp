@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-06 (the first level can be beaten: bosses whose AI is in code the game loads from the disc now work).*
+*Updated at each milestone. Last update: 2026-11-06 (movies play: the opening movie shows with its sound, can be skipped and returns to the game).*
 
 **Pre-alpha: not playable yet.**
 
@@ -37,13 +37,13 @@ compiled together with a runtime that stands in for the rest of the console
 | Boot | Boots from the ISO through the disc, its I/O-processor modules (sound driver, USB keyboard/mouse, memory card) and into the game's main loop |
 | Graphics | The full title sequence plays and **the main menu appears** (Game Start / Tutorial Menu). **Font text is drawn**: the Tutorial Menu's dialogs and mode selection work. **3D scenes render**: Training Mode shows a full 3D corridor with an enemy and detailed character close-ups (fixed by patch 0026; before it, most 3D geometry collapsed to points). **Game Start's prologue cutscene plays** with subtitles: Vincent on the rooftop, then the town at night (patches 0027, 0028, 0030). Display setup matches the hardware: no more wrapping, ghosting or jitter. Compared with footage of the real PS2, the menu is offset (right and down) and its background is missing |
 | Speed | **A steady 60 fields/s through menus, the prologue cutscenes and the first gameplay** (2026-11-05: 59.8-60.2 from 25 s to 200 s, VBlanks ~1 ms from their real-time slots). Was ~18 in gameplay on 2026-11-04 morning. VU1 and VU0 run on PCSX2's microVU (kzvu), drawing on PCSX2's hardware GS, the IOP skips its idle scans (0041), EE timers / IOP get time in batches (0044), VIF1 UNPACK has a verified fast path (0046), and every EE wait is paced on one timeline so overruns are made up (0047). The game thread is ~95% busy in gameplay, so heavy fights may still dip: next is the recompiled code itself. PCSX2's shader cache now survives rebuilds (fewer first-time hitches at scene changes) |
-| Audio | **Music and sound effects play** (2026-11-04): the SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040), so the game's own sound driver and CRI ADX music work. Open: loud distorted sound while the movies would play (no movie decoding yet), and the IOP runs slower than real time, so sound may lag. **Speakers are off by default** until movie sound works (`PS2TK_AUDIO=on`) |
+| Audio | **Movie sound is right; menu and gameplay sound is not** (playtester, 2026-11-06: screeching and beeping from about 25 s into the main menu, and in gameplay whenever the game plays a sound). Earlier state, 2026-11-04: the SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040), so the game's own sound driver and CRI ADX music work. Open: loud distorted sound while the movies would play (no movie decoding yet), and the IOP runs slower than real time, so sound may lag. **Speakers are off by default** until movie sound works (`PS2TK_AUDIO=on`) |
 | Input | A controller drives the menus and **gameplay** (2026-11-05): Vincent runs with the left stick, the right stick turns the camera and aim, R1 fires and R2 reloads (checked with a scripted run on the rooftop). The broken controls were a recompiler bug: `sqrt.s` read register $f0 instead of its operand, so all 357 square roots in the game (vector lengths, normalisation) were wrong; fixed with PS2Recomp-Fixer's FPU/VU0/MMI fixes (patch 0048). LT/RT reach the game as L2/R2 (patch 0045) |
-| Movies | Not started |
+| Movies | **The opening movie plays with its sound** (2026-11-06, playtester confirmed): the game's own player runs as recompiled code on PCSX2's IPU (kzipu, from KillzoneRecomp). Start skips it, it returns to the logo and menu, and the menu's idle replay works. `PS2TK_MOVIES=off` skips it entirely. Movies later in the game are not checked yet |
 | Saves | **The first-run flow works** (2026-11-05): a new game on an empty card asks to create save data, shows the autosave notice and the Config window, then starts the game; later launches show the Load screen and skip Config. Save files have the same names and sizes as on PCSX2's card. **Autosaves work** (stop 31, fixed 2026-11-05): the first in-level autosave writes `scene000` and the level carries on. Loading works too: the playtester loaded the autosave and a temporary save made later |
 
 | Graphics renderer | **Default:** drawn by PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence and main menu show sharp and correct (the menu's background and position too, both wrong with our software GS). 38-54 fields/s at the menu since patch 0037 (our software GS no longer draws while PCSX2's presents; `PS2TK_GS_BUILTIN=1` brings it back for comparisons). With it, Game Start plays the prologue and **reaches gameplay** (Vincent on the rooftop, HUD, shooting, pause menu) |
-| Current blocker | Playtesting the first level (controls, the first ladder and soldier colours work). The first level's final boss now fights and can be beaten (stop 33). Open: movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
+| Current blocker | Playtesting the first level (controls, the first ladder and soldier colours work). The first level's final boss now fights and can be beaten (stop 33). Open: screeching and beeping in menu and gameplay sound (not movie sound, as first thought), developer logos missing before the movie, one frame of static before the logo, interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -278,6 +278,10 @@ which CMake applies to the submodule at configure time:
   **She39**). Run `scripts/fetch_pcsx2.ps1` once: it fetches PCSX2's source at
   a pinned commit and builds kzvu; without it the port keeps the old VU1
   interpreter. `PS2TK_VU1=builtin` switches back for comparison.
+- `0055-movies-ipu-iop-modules.patch` (ours, carrying upstream PR #411 by
+  0xLeathery) plus `runtime/kzipu_ipu.cpp` and `external/kzipu`: **movies**, on
+  PCSX2's IPU through kzipu (KillzoneRecomp by drakolordx7). `scripts/fetch_pcsx2.ps1`
+  builds it too; without `out/kzipu/Release/kzipu.lib` the port has no movies.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

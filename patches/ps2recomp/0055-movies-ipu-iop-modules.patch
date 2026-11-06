@@ -1,0 +1,887 @@
+From: Armored Wheels and Claude (Claude Opus 5.5)
+Subject: [PATCH 0055] Movies: host IPU, IOP module stop/unload, CD streaming, GS interrupt
+
+Everything Dirge of Cerberus's movie player (overlay f68b7a81) needs from the runtime, found by running it:
+
+- Host IPU hooks: PS2Memory forwards the IPU registers, FIFOs and DMA channels 3 and 4 to a PS2HostIpu the port
+  installs (design and name from KillzoneRecomp's hook, drakolordx7, GPL-3.0). The port supplies PCSX2's IPU through
+  kzipu (runtime/kzipu_ipu.cpp, external/kzipu).
+- modload StopModule and UnloadModule (20, 21): the module's entry runs with argc = -1 on a helper thread while the IOP
+  scheduler runs, then its threads, RPC servers, exports, timer and interrupt handlers and CD callback are released.
+  Without them the old sound driver kept running in memory the movie modules had overwritten.
+- DelayThread in a host call (RPC handler, module start) lets the other IOP threads run; those instructions no longer
+  count against the call's budget. StartModule gives a module's threads their turn before it returns, so its RPC server
+  exists when the game calls it with its old binding. RPC handlers get a 64 M instruction budget (libsd's sceSdInit
+  needs millions), except sid 0x800, whose small budget DoC's boot depends on. A cut-short call now logs a warning.
+- CD streaming: sceCdStInit/Read/Seek/Start/Stat/Stop, sceCdStop, sceCdPause, sceCdBreak.
+- EE GS interrupt on unmasked FINISH and SIGNAL: upstream PR #411 by 0xLeathery, with the callback as a free function
+  so that gs_frontend.h (in the precompiled header) stays as it is.
+- RotateThreadReadyQueue charges 16384 EE cycles: threads that poll by yielding ran the guest clock at 5 fields/s.
+- Diagnostics: PS2TK_TRACE_IOP_FILTER=<library> limits PS2TK_TRACE_IOP_IMPORTS to one library; the "execution outside
+  RAM" error prints the registers and thread.
+
+Made by Claude, playtested by the project owner.
+
+diff --git a/ps2xIOP/src/emulator/core/iop_kernel.cpp b/ps2xIOP/src/emulator/core/iop_kernel.cpp
+index 4832d8f..64780ab 100644
+--- a/ps2xIOP/src/emulator/core/iop_kernel.cpp
++++ b/ps2xIOP/src/emulator/core/iop_kernel.cpp
+@@ -736,9 +736,50 @@ namespace ps2x::iop::detail
+     {
+         for (auto &[id, thread] : m_threads)
+         {
++            // Also by entry: a dormant thread never ran, and a running one may be inside another module's export.
+             const uint32_t pc = IopMemory::physicalAddress(thread.cpu.pc);
+-            if (pc >= base && pc < base + size)
++            const uint32_t entry = IopMemory::physicalAddress(thread.entry);
++            if ((pc >= base && pc < base + size) || (entry >= base && entry < base + size))
+                 thread.state = IopThreadState::Dead;
+         }
+     }
++
++    int IopKernel::startHelperThread(uint32_t entry, uint32_t a0, uint32_t a1, uint32_t gp, uint32_t stackSize,
++                                     uint32_t priority, uint32_t returnSentinel)
++    {
++        IopThread thread;
++        thread.id = static_cast<int>(m_nextThreadId++);
++        thread.entry = entry;
++        thread.stackSize = stackSize;
++        thread.priority = thread.initialPriority = priority;
++        thread.stackBase = m_memory.allocate(stackSize + kStackGuardBytes, 16u);
++        if (thread.stackBase == 0u)
++            return -1;
++        thread.cpu = {};
++        thread.cpu.pc = entry;
++        thread.cpu.gpr[4] = a0;
++        thread.cpu.gpr[5] = a1;
++        thread.cpu.gpr[28] = gp;
++        thread.cpu.gpr[29] = alignUp(thread.stackBase + stackSize, 16u) - 16u;
++        thread.cpu.gpr[31] = returnSentinel;
++        thread.state = IopThreadState::Ready;
++        const int id = thread.id;
++        m_threads.emplace(id, std::move(thread));
++        return id;
++    }
++
++    bool IopKernel::reapHelperThread(int id, uint32_t *v0)
++    {
++        const auto it = m_threads.find(id);
++        if (it == m_threads.end())
++            return true;
++        if (it->second.state != IopThreadState::Dormant && it->second.state != IopThreadState::Dead)
++            return false;
++        if (v0)
++            *v0 = it->second.cpu.gpr[2];
++        if (it->second.stackBase != 0u)
++            (void)m_memory.freeAllocation(it->second.stackBase);
++        m_threads.erase(it);
++        return true;
++    }
+ }
+diff --git a/ps2xIOP/src/emulator/core/iop_kernel.h b/ps2xIOP/src/emulator/core/iop_kernel.h
+index 4977102..53d7301 100644
+--- a/ps2xIOP/src/emulator/core/iop_kernel.h
++++ b/ps2xIOP/src/emulator/core/iop_kernel.h
+@@ -66,6 +66,14 @@ namespace ps2x::iop::detail
+         void cleanupDeadThreads();
+         void terminateThreadsInRange(uint32_t base, uint32_t size);
+ 
++        // A thread the emulator starts itself (a module's stop routine). Returns its id, or -1.
++        [[nodiscard]] int startHelperThread(uint32_t entry, uint32_t a0, uint32_t a1, uint32_t gp, uint32_t stackSize,
++                                            uint32_t priority, uint32_t returnSentinel);
++        // True once it has returned; *v0 is its return value and the thread is gone.
++        [[nodiscard]] bool reapHelperThread(int id, uint32_t *v0);
++        [[nodiscard]] IopThread *currentThread() const noexcept { return m_currentThread; }
++        void setCurrentThread(IopThread *thread) noexcept { m_currentThread = thread; }
++
+         [[nodiscard]] size_t threadCount() const noexcept { return m_threads.size(); }
+ 
+     private:
+diff --git a/ps2xIOP/src/emulator/imports/iop_cdvd.cpp b/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
+index a5b336d..eb96819 100644
+--- a/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_cdvd.cpp
+@@ -246,6 +246,47 @@ namespace ps2x::iop::detail
+                     cpu.gpr[2] = 0u;
+                 return true;
+ 
++            case 15: // sceCdStop
++            case 38: // sceCdPause
++            case 39: // sceCdBreak
++                lastError = kCdvdErrorNone;
++                signalCommandComplete();
++                cpu.gpr[2] = 1u;
++                return true;
++
++            // Streaming. The drive's ring buffer is not modelled: sceCdStRead takes the sectors straight from the
++            // image, as a ring that never runs dry would. sceCdStInit(bufmax, bankmax, iop_bufaddr) has nothing to set up.
++            case 56: // sceCdStInit
++                streamLsn = 0u;
++                cpu.gpr[2] = 1u;
++                return true;
++
++            case 57: // sceCdStRead(sectors, buffer, mode, *error): returns the sectors read
++            {
++                const uint32_t errorAddress = cpu.gpr[7];
++                const bool ok = readSectors(streamLsn, a0, a1);
++                if (ok)
++                    streamLsn += a0;
++                if (errorAddress != 0u)
++                    memory.write32(errorAddress, ok ? kCdvdErrorNone : lastError);
++                cpu.gpr[2] = ok ? a0 : 0u;
++                return true;
++            }
++
++            case 58: // sceCdStSeek
++            case 59: // sceCdStStart(lsn, mode)
++                streamLsn = a0;
++                cpu.gpr[2] = 1u;
++                return true;
++
++            case 60: // sceCdStStat: sectors ready in the ring
++                cpu.gpr[2] = 0x10000u;
++                return true;
++
++            case 61: // sceCdStStop
++                cpu.gpr[2] = 1u;
++                return true;
++
+             case 7: // sceCdSeek
+                 currentLsn = a0;
+                 lastError = kCdvdErrorNone;
+@@ -374,6 +415,13 @@ namespace ps2x::iop::detail
+             }
+         }
+ 
++        void releaseRange(uint32_t base, uint32_t size) noexcept
++        {
++            const uint32_t physical = IopMemory::physicalAddress(callback.address);
++            if (callback.address != 0u && physical >= base && physical < base + size)
++                callback = {};
++        }
++
+         std::optional<CompletionCallback> takeCompletionCallback() noexcept
+         {
+             std::optional<CompletionCallback> result = completionCallback;
+@@ -741,6 +789,7 @@ namespace ps2x::iop::detail
+         bool initialized = false;
+         uint32_t mediaMode = 0u;
+         uint32_t currentLsn = 0u;
++        uint32_t streamLsn = 0u; // sceCdSt*: the next sector the stream delivers
+         uint32_t lastError = kCdvdErrorNone;
+         uint32_t streamFlag = 0u;
+         uint32_t lastReadTimeout = 0u;
+@@ -770,6 +819,11 @@ namespace ps2x::iop::detail
+         return m_impl->dispatchImport(ordinal, cpu);
+     }
+ 
++    void IopCdvd::releaseRange(uint32_t base, uint32_t size) noexcept
++    {
++        m_impl->releaseRange(base, size);
++    }
++
+     std::optional<IopCdvd::CompletionCallback> IopCdvd::takeCompletionCallback() noexcept
+     {
+         return m_impl->takeCompletionCallback();
+diff --git a/ps2xIOP/src/emulator/imports/iop_cdvd.h b/ps2xIOP/src/emulator/imports/iop_cdvd.h
+index 2ca6048..aa60a2d 100644
+--- a/ps2xIOP/src/emulator/imports/iop_cdvd.h
++++ b/ps2xIOP/src/emulator/imports/iop_cdvd.h
+@@ -35,6 +35,7 @@ namespace ps2x::iop::detail
+ 
+         [[nodiscard]] bool dispatchImport(uint16_t ordinal, IopCpuState &cpu);
+         [[nodiscard]] std::optional<CompletionCallback> takeCompletionCallback() noexcept;
++        void releaseRange(uint32_t base, uint32_t size) noexcept; // a module went away: no more calls into it
+ 
+     private:
+         class Impl;
+diff --git a/ps2xIOP/src/emulator/imports/iop_intrman.cpp b/ps2xIOP/src/emulator/imports/iop_intrman.cpp
+index da3be3b..d92116f 100644
+--- a/ps2xIOP/src/emulator/imports/iop_intrman.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_intrman.cpp
+@@ -17,6 +17,18 @@ namespace ps2x::iop::detail
+         m_enabled.clear();
+     }
+ 
++    void IopIntrman::releaseRange(uint32_t base, uint32_t size)
++    {
++        for (auto handler = m_handlers.begin(); handler != m_handlers.end();)
++        {
++            const uint32_t function = IopMemory::physicalAddress(handler->second.function);
++            if (function >= base && function < base + size)
++                handler = m_handlers.erase(handler);
++            else
++                ++handler;
++        }
++    }
++
+     bool IopIntrman::dispatchImport(uint16_t ordinal, IopCpuState &cpu, IopGuestExecutor &executor)
+     {
+         const uint32_t a0 = cpu.gpr[4];
+diff --git a/ps2xIOP/src/emulator/imports/iop_intrman.h b/ps2xIOP/src/emulator/imports/iop_intrman.h
+index 48fdb14..5f8f9e3 100644
+--- a/ps2xIOP/src/emulator/imports/iop_intrman.h
++++ b/ps2xIOP/src/emulator/imports/iop_intrman.h
+@@ -17,6 +17,7 @@ namespace ps2x::iop::detail
+         void reset();
+         [[nodiscard]] bool dispatchImport(uint16_t ordinal, IopCpuState &cpu, IopGuestExecutor &executor);
+         [[nodiscard]] bool dispatchInterrupt(int irq, IopGuestExecutor &executor) const;
++        void releaseRange(uint32_t base, uint32_t size); // a module went away: no more calls into it
+ 
+     private:
+         struct Handler
+diff --git a/ps2xIOP/src/emulator/imports/iop_timrman.cpp b/ps2xIOP/src/emulator/imports/iop_timrman.cpp
+index 3d80897..3ff9db6 100644
+--- a/ps2xIOP/src/emulator/imports/iop_timrman.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_timrman.cpp
+@@ -1,6 +1,7 @@
+ #include "iop_timrman.h"
+ 
+ #include "../core/iop_cpu.h"
++#include "../core/iop_memory.h"
+ #include "../services/iop_rpc.h"
+ 
+ #include <algorithm>
+@@ -153,6 +154,29 @@ namespace ps2x::iop::detail
+         timer.overflowCycle = UINT64_MAX;
+     }
+ 
++    void IopTimrman::releaseRange(uint32_t base, uint32_t size) noexcept
++    {
++        const auto owned = [&](uint32_t function) noexcept
++        {
++            const uint32_t physical = IopMemory::physicalAddress(function);
++            return function != 0u && physical >= base && physical < base + size;
++        };
++        for (Timer &timer : m_timers)
++        {
++            const bool compare = owned(timer.compareCallback.function);
++            const bool overflow = owned(timer.overflowCallback.function);
++            if (compare)
++                timer.compareCallback = {};
++            if (overflow)
++                timer.overflowCallback = {};
++            if ((compare || overflow) && timer.compareCallback.function == 0u && timer.overflowCallback.function == 0u)
++            {
++                timer.running = false;
++                timer.compareCycle = timer.overflowCycle = UINT64_MAX;
++            }
++        }
++    }
++
+     bool IopTimrman::dispatchImport(uint16_t ordinal, IopCpuState &cpu, uint64_t currentCycle)
+     {
+         const uint32_t a0 = cpu.gpr[4];
+diff --git a/ps2xIOP/src/emulator/imports/iop_timrman.h b/ps2xIOP/src/emulator/imports/iop_timrman.h
+index 11b53b6..6ac9b2b 100644
+--- a/ps2xIOP/src/emulator/imports/iop_timrman.h
++++ b/ps2xIOP/src/emulator/imports/iop_timrman.h
+@@ -17,6 +17,7 @@ namespace ps2x::iop::detail
+         [[nodiscard]] bool dispatchImport(uint16_t ordinal, IopCpuState &cpu, uint64_t currentCycle);
+         void serviceDue(uint64_t currentCycle, IopGuestExecutor &executor);
+         [[nodiscard]] uint64_t nextEventCycle(uint64_t fallback) const noexcept;
++        void releaseRange(uint32_t base, uint32_t size) noexcept; // a module went away: no more calls into it
+ 
+     private:
+         struct Callback
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index 782545b..158af39 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -257,7 +257,9 @@ namespace ps2x::iop::detail
+                     return v ? static_cast<uint32_t>(std::strtoul(v, nullptr, 10)) : 0u;
+                 }();
+                 static uint32_t traced = 0u;
+-                if (traced < traceLimit)
++                // PS2TK_TRACE_IOP_FILTER=<library> (patch 0055): only that library's calls, so tracing does not slow the game.
++                static const char *const traceFilter = std::getenv("PS2TK_TRACE_IOP_FILTER");
++                if (traced < traceLimit && (!traceFilter || call.library == traceFilter))
+                 {
+                     ++traced;
+                     std::ostringstream out;
+@@ -296,6 +298,17 @@ namespace ps2x::iop::detail
+             if (iequals(call.library, "loadcore") && loadcore.dispatchImport(call.ordinal, cpu))
+                 return ImportDisposition::Handled;
+ 
++            if ((iequals(call.library, "thbase") || iequals(call.library, "threadman")) && call.ordinal == 33u &&
++                kernel.currentThread() == nullptr && callDepth != 0u && !servicingDmaInterrupts && !servicingGuestCallbacks)
++            {
++                // DelayThread in an RPC handler or a module's start routine. Those are host calls here, not threads,
++                // and they poll for work another thread does (the movie stream module waits like this for its read
++                // thread), so the wait has to let the other threads run.
++                const uint64_t cycles = (static_cast<uint64_t>(a0) * kIopClockHz + 999'999ull) / 1'000'000ull;
++                runOtherThreads(std::max<uint64_t>(cycles, 1u));
++                setV0(0u);
++                return ImportDisposition::Handled;
++            }
+             if (iequals(call.library, "thbase") || iequals(call.library, "threadman"))
+             {
+                 return kernel.dispatchThreadImport(call.ordinal, cpu, totalCycles)
+@@ -407,6 +420,29 @@ namespace ps2x::iop::detail
+                 setV0(static_cast<uint32_t>(startLoadedModule(static_cast<int32_t>(a0), cpu.gpr[5], cpu.gpr[6], cpu.gpr[7], resultAddr)));
+                 return ImportDisposition::Handled;
+             }
++            if (iequals(call.library, "modload") && call.ordinal == 20u)
++            {
++                // StopModule(int modid, int arglen, const char *args, int *result)
++                setV0(static_cast<uint32_t>(stopLoadedModule(static_cast<int32_t>(a0), cpu.gpr[7])));
++                return ImportDisposition::Handled;
++            }
++            if (iequals(call.library, "modload") && call.ordinal == 21u)
++            {
++                // UnloadModule(int modid). The image's memory belongs to whoever loaded it.
++                const auto it = modules.find(static_cast<int32_t>(a0));
++                if (it == modules.end())
++                {
++                    setV0(static_cast<uint32_t>(-202));
++                    return ImportDisposition::Handled;
++                }
++                std::ostringstream out;
++                out << "[IOP] modload UnloadModule id=" << a0;
++                log(LogLevel::Info, out.str());
++                releaseModuleResources(it->second);
++                modules.erase(it);
++                setV0(a0);
++                return ImportDisposition::Handled;
++            }
+             if (iequals(call.library, "modload") && call.ordinal == 29u)
+             {
+                 // FreeLoadMemory(void *area)
+@@ -478,7 +514,10 @@ namespace ps2x::iop::detail
+             if (physicalAddress(cpu.pc) >= kRamSize)
+             {
+                 std::ostringstream out;
+-                out << "[IOP] execution outside RAM pc=0x" << std::hex << cpu.pc;
++                out << "[IOP] execution outside RAM pc=0x" << std::hex << cpu.pc << " ra=0x" << cpu.gpr[31] << " sp=0x"
++                    << cpu.gpr[29] << " gp=0x" << cpu.gpr[28] << " a0=0x" << cpu.gpr[4] << " v0=0x" << cpu.gpr[2] << " depth="
++                    << std::dec << callDepth << " thread=" << (kernel.currentThread() ? kernel.currentThread()->id : 0)
++                    << " thread entry=0x" << std::hex << (kernel.currentThread() ? kernel.currentThread()->entry : 0u);
+                 log(LogLevel::Error, out.str());
+                 cpu.stopped = true;
+                 return false;
+@@ -510,7 +549,10 @@ namespace ps2x::iop::detail
+             CpuState *previous = activeCpu;
+             activeCpu = &cpu;
+             const uint64_t start = totalInstructions;
+-            while (!cpu.stopped && !cpu.yielded && totalInstructions - start < instructionBudget)
++            const uint64_t startNested = nestedInstructions;
++            // Instructions other threads ran during this call (runOtherThreads) are not this call's budget.
++            while (!cpu.stopped && !cpu.yielded &&
++                   totalInstructions - start - (nestedInstructions - startNested) < instructionBudget)
+             {
+                 if (!step(cpu))
+                     break;
+@@ -564,6 +606,12 @@ namespace ps2x::iop::detail
+             }
+             cpu.gpr[31] = kCallReturnSentinel;
+             runCpu(cpu, budget);
++            if (!cpu.stopped && !cpu.yielded && budget >= kMaxCallInstructions)
++            {
++                std::ostringstream out;
++                out << "[IOP] host call to 0x" << std::hex << address << " cut short at pc=0x" << cpu.pc;
++                log(LogLevel::Warning, out.str());
++            }
+             return cpu.gpr[2];
+         }
+ 
+@@ -702,6 +750,17 @@ namespace ps2x::iop::detail
+             return raised;
+         }
+ 
++        // Lets the IOP's threads run for a while from inside a host call (RPC handler, stop routine).
++        void runOtherThreads(uint64_t cycles) noexcept
++        {
++            IopThread *const caller = kernel.currentThread();
++            const uint64_t before = totalInstructions;
++            idleUntil = 0;
++            runCycles(cycles);
++            nestedInstructions += totalInstructions - before;
++            kernel.setCurrentThread(caller);
++        }
++
+         // Idle fast path (patch 0041, after PS2Recomp-Fixer by She39): the EE scheduler calls runCycles very often
+         // with small slices. While every IOP thread sleeps until a known time (idleUntil), such a call only adds the
+         // cycles and keeps the SPU2 playing, instead of scanning every thread and timer again; an SPU2 interrupt,
+@@ -864,6 +923,7 @@ namespace ps2x::iop::detail
+         // NUL-separated strings in args, as the real modload builds it.
+         int32_t startLoadedModule(int32_t id, uint32_t nameAddr, uint32_t argLength, uint32_t argsAddr, uint32_t resultAddr)
+         {
++            constexpr uint64_t kModuleStartGraceCycles = 3'686'400ull; // 100 ms of IOP time
+             constexpr int32_t kUnknownModule = -202;
+             constexpr int32_t kNoMemory = -400;
+             auto it = modules.find(id);
+@@ -919,6 +979,11 @@ namespace ps2x::iop::detail
+             module.resident = (startResult & 3u) == 0u || (startResult & 3u) == 2u;
+             if (resultAddr)
+                 write32(resultAddr, startResult);
++            // On a PS2 a thread the module starts at a higher priority runs at once, so its RPC server is registered by
++            // the time StartModule returns. A game that restarts a module can call that server straight away with its
++            // old binding (Dirge of Cerberus's sound driver after a movie), so give those threads their turn now.
++            if (kernel.currentThread() == nullptr && callDepth != 0u)
++                runOtherThreads(kModuleStartGraceCycles);
+ 
+             std::ostringstream out;
+             out << "[IOP] modload StartModule id=" << id << " \"" << argv[0] << "\" start=" << startResult;
+@@ -955,17 +1020,86 @@ namespace ps2x::iop::detail
+             return loadImage(tag.str(), image, arguments, argumentSize);
+         }
+ 
++        // Nothing of a stopped module may run again: its image is about to be overwritten. Stop routines release what
++        // they use, but one that overran or a module without one leaves threads, timers and handlers behind.
++        void releaseModuleResources(const Module &module)
++        {
++            kernel.terminateThreadsInRange(module.base, module.size);
++            rpc.removeServersInRange(module.base, module.size);
++            imports.eraseRange(module.base, module.size);
++            timrman.releaseRange(module.base, module.size);
++            intrman.releaseRange(module.base, module.size);
++            cdvd.releaseRange(module.base, module.size);
++            for (auto it = pendingGuestCallbacks.begin(); it != pendingGuestCallbacks.end();)
++            {
++                const uint32_t function = IopMemory::physicalAddress(it->second.function);
++                if (function >= module.base && function < module.base + module.size)
++                    it = pendingGuestCallbacks.erase(it);
++                else
++                    ++it;
++            }
++            kernel.cleanupDeadThreads();
++        }
++
++        // modload StopModule (export 20). On a PS2 the caller's thread runs the module's entry with argc = -1, and
++        // that routine waits for the module's own threads to finish, so other threads must run meanwhile. Callers here
++        // are usually RPC handlers, which are host calls without a thread of their own, so the routine gets a helper
++        // thread and the IOP scheduler runs until it returns.
++        int32_t stopLoadedModule(int32_t id, uint32_t resultAddr)
++        {
++            constexpr int32_t kUnknownModule = -202;
++            constexpr int32_t kNoMemory = -400;
++            constexpr uint64_t kStopTimeoutCycles = 36'864'000ull * 2u; // two seconds of IOP time
++            auto it = modules.find(id);
++            if (it == modules.end())
++                return kUnknownModule;
++            const Module &module = it->second;
++
++            const uint32_t block = allocate(16u + static_cast<uint32_t>(module.name.size()) + 1u, 16u);
++            if (!block)
++                return kNoMemory;
++            write32(block, block + 8u);
++            write32(block + 4u, 0u);
++            writeRam(block + 8u, module.name.c_str(), module.name.size() + 1u);
++
++            IopThread *const caller = kernel.currentThread();
++            uint32_t stopResult = 1u;
++            const int helper = kernel.startHelperThread(module.entry, static_cast<uint32_t>(-1), block, module.gp, 0x2000u,
++                                                        0x20u, kThreadReturnSentinel);
++            bool finished = helper < 0;
++            const uint64_t deadline = totalCycles + kStopTimeoutCycles;
++            while (!finished)
++            {
++                if (kernel.reapHelperThread(helper, &stopResult))
++                {
++                    finished = true;
++                    break;
++                }
++                if (totalCycles >= deadline)
++                    break;
++                runOtherThreads(4096u);
++            }
++            kernel.setCurrentThread(caller);
++            freeAllocation(block);
++            if (resultAddr)
++                write32(resultAddr, stopResult);
++
++            std::ostringstream out;
++            out << "[IOP] modload StopModule id=" << id << (finished ? "" : " timed out, forced") << " result=" << stopResult;
++            log(finished ? LogLevel::Info : LogLevel::Warning, out.str());
++            kernel.terminateThreadsInRange(module.base, module.size);
++            kernel.cleanupDeadThreads();
++            return id;
++        }
++
+         bool stopModule(int32_t moduleId, int32_t *result)
+         {
+             auto it = modules.find(moduleId);
+             if (it == modules.end())
+                 return false;
+             // A removable IRX normally exposes a stop entry through module metadata. We do not guess it; terminate owned execution and release the image cleanly.
+-            kernel.terminateThreadsInRange(it->second.base, it->second.size);
+-            rpc.removeServersInRange(it->second.base, it->second.size);
+-            imports.eraseRange(it->second.base, it->second.size);
++            releaseModuleResources(it->second);
+             modules.erase(it);
+-            kernel.cleanupDeadThreads();
+             if (result)
+                 *result = 0;
+             return true;
+@@ -1003,6 +1137,7 @@ namespace ps2x::iop::detail
+         bool servicingDmaInterrupts = false;
+         bool servicingGuestCallbacks = false;
+         uint32_t callDepth = 0u;
++        uint64_t nestedInstructions = 0u;
+         GuestCallback secrMcCommandHandler;
+         GuestCallback secrMcDevIdHandler;
+         GuestCallback checkKelfPathCallback;
+diff --git a/ps2xIOP/src/emulator/iop_emulator_const.h b/ps2xIOP/src/emulator/iop_emulator_const.h
+index 7004597..1dd7210 100644
+--- a/ps2xIOP/src/emulator/iop_emulator_const.h
++++ b/ps2xIOP/src/emulator/iop_emulator_const.h
+@@ -11,5 +11,11 @@ constexpr uint64_t kVblankPeriodCycles = (kIopClockHz * 1001ull + 30'000ull) / 6
+ constexpr uint64_t kVblankEndPhaseCycles = kVblankPeriodCycles / 16ull;
+ constexpr uint32_t kDefaultSlice = 256u;
+ constexpr uint32_t kMaxCallInstructions = 2'000'000u;
++// RPC handlers are host calls. libsd's sceSdInit waits out its busy loops for millions of instructions inside one (the
++// movie's sdrdrv, and the sound driver when it comes back after a movie). Cut short, it leaves the previous driver's
++// callbacks in place and the sound unset. Sid 0x800, Dirge of Cerberus's module loader, keeps the small budget: with
++// more it finishes unpacking a USB driver stack the port cannot run yet, and the boot stops (toolkit game note).
++constexpr uint32_t kRpcCallInstructions = 64'000'000u;
++constexpr uint32_t kSmallBudgetSid = 0x800u;
+ constexpr uint32_t kModuleLoadBase = 0x00010000u;
+ constexpr uint32_t kStackGuardBytes = 64u;
+\ No newline at end of file
+diff --git a/ps2xIOP/src/emulator/services/iop_rpc.cpp b/ps2xIOP/src/emulator/services/iop_rpc.cpp
+index 72f682c..122182b 100644
+--- a/ps2xIOP/src/emulator/services/iop_rpc.cpp
++++ b/ps2xIOP/src/emulator/services/iop_rpc.cpp
+@@ -3,6 +3,7 @@
+ #include "../core/iop_cpu.h"
+ #include "../core/iop_kernel.h"
+ #include "../core/iop_memory.h"
++#include "../iop_emulator_const.h"
+ #include "ps2x/iop/iop_host.h"
+ 
+ #include <algorithm>
+@@ -341,12 +342,14 @@ namespace ps2x::iop::detail
+             }
+         }
+ 
+-        uint32_t returnPointer = executor.executeGuestFunction(server.function,
+-                                                               request.function,
+-                                                               server.buffer,
+-                                                               request.send.size,
+-                                                               0u,
+-                                                               server.gp);
++        uint32_t returnPointer = executor.executeGuestFunctionWithBudget(server.function,
++                                                                         request.function,
++                                                                         server.buffer,
++                                                                         request.send.size,
++                                                                         0u,
++                                                                         server.gp,
++                                                                         request.sid == kSmallBudgetSid ? kMaxCallInstructions
++                                                                                                        : kRpcCallInstructions);
+         if (returnPointer == 0u)
+             returnPointer = server.buffer;
+         if (request.receive.address != 0u && request.receive.size != 0u && returnPointer != 0u)
+diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
+index 39dcdf8..c331a53 100644
+--- a/ps2xRuntime/include/runtime/ee_scheduler.h
++++ b/ps2xRuntime/include/runtime/ee_scheduler.h
+@@ -236,6 +236,7 @@ enum class EeEventType : uint8_t
+     Dmac,
+     ExternalWake,
+     Alarm,
++    GsInterrupt,
+ };
+ 
+ struct EeEvent
+diff --git a/ps2xRuntime/include/runtime/ps2_host_ipu.h b/ps2xRuntime/include/runtime/ps2_host_ipu.h
+new file mode 100644
+index 0000000..091fb50
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/ps2_host_ipu.h
+@@ -0,0 +1,26 @@
++#pragma once
++
++// The IPU (MPEG-2 decoder) as a part the port supplies. PS2Memory forwards the IPU registers, its two FIFOs and DMA
++// channels 3 and 4 here. The same design and name as KillzoneRecomp's hook (drakolordx7, GPL-3.0). This header is not
++// included by generated code, so changing it does not rebuild the game.
++
++#include <cstdint>
++
++struct PS2HostIpu
++{
++    bool (*handles)(uint32_t address) = nullptr; // register block addresses, physical
++    uint32_t (*read32)(uint32_t address) = nullptr;
++    void (*write32)(uint32_t address, uint32_t value) = nullptr;
++    uint64_t (*read64)(uint32_t address) = nullptr;
++    void (*write64)(uint32_t address, uint64_t value) = nullptr;
++    void (*fifoWrite)(const void *qword) = nullptr; // 0x10007010
++    void (*fifoRead)(void *qword) = nullptr;        // 0x10007000
++    void (*dmacEnable)(bool enabled) = nullptr;     // D_CTRL.DMAE && !D_ENABLER.CPND
++    void (*poll)() = nullptr;
++};
++
++void ps2SetHostIpu(const PS2HostIpu &hooks);
++
++// PS2Memory::writeIORegister(kPs2HostIpuRaiseDmac, cause) sets D_STAT and queues the DMAC handlers for a channel the
++// host IPU finished. An address outside the hardware's IO space, so no game can write it.
++constexpr uint32_t kPs2HostIpuRaiseDmac = 0xFFFFFFF0u;
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index dc8ee58..cd423ef 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -858,6 +858,10 @@ int EeScheduler::rotateReadyQueue(int priority, bool interruptSafe)
+         enqueueReady(*self);
+         m_currentThreadId = 0;
+         m_rescheduleRequested = true;
++        // A thread that polls by yielding (the movie player's threads do nothing else while they wait) runs almost no
++        // guest instructions, so guest time, and with it the VBlanks, hardly moved: 5 fields/s during a movie. A switch
++        // takes tens of microseconds here and thousands of cycles on the console: charge it as time passing.
++        accountCycles(16384u);
+     }
+     else
+     {
+@@ -2047,6 +2051,9 @@ void EeScheduler::processEvent(const EeEvent &event)
+         break;
+     case EeEventType::Dmac:
+         break;
++    case EeEventType::GsInterrupt:
++        dispatchIrq(false, 0u);
++        break;
+     case EeEventType::Alarm:
+     {
+         auto it = m_alarms.find(static_cast<int>(event.id));
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 9047eb2..b57c276 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -12,6 +12,20 @@
+ #include <iostream>
+ #include <sstream>
+ 
++// The EE GS interrupt (INTC cause 0) on unmasked FINISH and SIGNAL: upstream PR #411 by 0xLeathery, with the callback as a
++// free function so that gs_frontend.h, which all generated code includes, stays as it is. The hook posts an EE event.
++namespace
++{
++    void (*g_gsInterruptHook)(void *) = nullptr;
++    void *g_gsInterruptUser = nullptr;
++}
++void ps2tkSetGsInterruptHook(void (*hook)(void *), void *user)
++{
++    g_gsInterruptHook = hook;
++    g_gsInterruptUser = user;
++}
++
++
+ namespace
+ {
+     static constexpr uint32_t kHostFrameWidth = 640u;
+@@ -1591,6 +1605,8 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
+             lo = (lo & ~mask) | (id & mask);
+             m_privRegs->siglblid = (m_privRegs->siglblid & 0xFFFFFFFF00000000ULL) | lo;
+             m_privRegs->csr.fetch_or(0x1);
++            if ((m_privRegs->imr & (1ull << 8)) == 0 && g_gsInterruptHook)
++                g_gsInterruptHook(g_gsInterruptUser);
+         }
+         break;
+     }
+@@ -1602,7 +1618,11 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
+             m_backend->Sync(GSSyncReason::Finish);
+         }
+         if (m_privRegs)
++        {
+             m_privRegs->csr.fetch_or(0x2);
++            if ((m_privRegs->imr & (1ull << 9)) == 0 && g_gsInterruptHook)
++                g_gsInterruptHook(g_gsInterruptUser);
++        }
+         break;
+     }
+     case GS_REG_LABEL:
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+index 568f5c6..abbbc15 100644
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -1,3 +1,4 @@
++#include "runtime/ps2_host_ipu.h"
+ #include "runtime/ps2_memory.h"
+ #include "runtime/ps2tk_gs_hooks.h"
+ #include "runtime/ps2_address.h"
+@@ -673,6 +674,22 @@ int32_t PS2Memory::tlbProbe(uint32_t vpn) const
+     return -1;
+ }
+ 
++// The IPU lives in the port (patch 0055): registers, FIFOs and its two DMA channels go to it when it is installed.
++namespace
++{
++    PS2HostIpu g_hostIpu{};
++
++    inline bool hostIpuHandles(uint32_t address) noexcept
++    {
++        return g_hostIpu.handles != nullptr && g_hostIpu.handles(address);
++    }
++}
++
++void ps2SetHostIpu(const PS2HostIpu &hooks)
++{
++    g_hostIpu = hooks;
++}
++
+ uint8_t PS2Memory::read8(uint32_t address)
+ {
+     const bool scratch = isScratchpad(address);
+@@ -825,6 +842,11 @@ uint64_t PS2Memory::read64(uint32_t address)
+         return loadScalar<uint64_t>(vuMem, vuOffset, vuLimit, "read64 vu", address);
+     }
+ 
++    if (hostIpuHandles(physAddr))
++    {
++        return g_hostIpu.read64(physAddr);
++    }
++
+     // 64-bit IO read: compose from the two adjacent 32-bit IO register slots
+     // to avoid any side-effects from read32 handlers.
+     if (isIoRegister(address))
+@@ -864,6 +886,13 @@ __m128i PS2Memory::read128(uint32_t address)
+         return _mm_loadu_si128(reinterpret_cast<const __m128i *>(vuMem + vuOffset));
+     }
+ 
++    if (physAddr == 0x10007000u && g_hostIpu.fifoRead != nullptr) // IPU_out_FIFO
++    {
++        alignas(16) uint8_t qword[16];
++        g_hostIpu.fifoRead(qword);
++        return _mm_load_si128(reinterpret_cast<const __m128i *>(qword));
++    }
++
+     // 128-bit reads are primarily for quad-word loads in the EE, which are only valid for RAM areas
+     // Return zeroes for unsupported areas
+     return _mm_setzero_si128();
+@@ -1061,6 +1090,11 @@ void PS2Memory::write64(uint32_t address, uint64_t value)
+             return;
+         }
+     }
++    if (hostIpuHandles(physAddr))
++    {
++        g_hostIpu.write64(physAddr, value);
++        return;
++    }
+     if (isIoRegister(physAddr))
+     {
+         write32(address, (uint32_t)value);
+@@ -1092,6 +1126,13 @@ void PS2Memory::write128(uint32_t address, __m128i value)
+         processVIF1Data(fifoData, sizeof(fifoData));
+         return;
+     }
++    if (!scratch && physAddr == 0x10007010u && g_hostIpu.fifoWrite != nullptr) // IPU_in_FIFO
++    {
++        alignas(16) uint8_t fifoData[16];
++        _mm_storeu_si128(reinterpret_cast<__m128i *>(fifoData), value);
++        g_hostIpu.fifoWrite(fifoData);
++        return;
++    }
+ 
+     if (scratch)
+     {
+@@ -1194,6 +1235,27 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+         return true;
+     }
+ 
++    if (address == kPs2HostIpuRaiseDmac)
++    {
++        // The host IPU's DMA channel finished: value is its D_STAT cause. Not a hardware register.
++        static constexpr uint32_t kDStat = 0x1000E010u;
++        uint32_t dstat = m_ioRegisters.count(kDStat) ? m_ioRegisters[kDStat] : 0u;
++        dstat |= 1u << value;
++        if (((dstat & 0x3FFu) & ((dstat >> 16u) & 0x3FFu)) != 0u)
++            dstat |= 1u << 31u;
++        else
++            dstat &= ~(1u << 31u);
++        m_ioRegisters[kDStat] = dstat;
++        queueCompletedDmacCause(value);
++        return true;
++    }
++
++    if (hostIpuHandles(address))
++    {
++        g_hostIpu.write32(address, value);
++        return true;
++    }
++
+     if (address >= 0x10002000 && address <= 0x10002030)
+     {
+         if (address == 0x10002010)
+@@ -1237,11 +1299,22 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+         // (bit 16) to suspend DMA; transfers here finish synchronously, so there is nothing to hold back.
+         m_ioRegisters[address] = value;
+         m_ioRegisters[0x1000F520u] = value;
++        if (g_hostIpu.dmacEnable != nullptr)
++        {
++            const uint32_t dctrl = m_ioRegisters.count(0x1000E000u) ? m_ioRegisters[0x1000E000u] : 1u;
++            g_hostIpu.dmacEnable((dctrl & 1u) != 0u && (value & 0x10000u) == 0u);
++        }
+         return true;
+     }
+ 
+     m_ioRegisters[address] = value;
+ 
++    if (address == 0x1000E000u && g_hostIpu.dmacEnable != nullptr)
++    {
++        const uint32_t denable = m_ioRegisters.count(0x1000F590u) ? m_ioRegisters[0x1000F590u] : 0u;
++        g_hostIpu.dmacEnable((value & 1u) != 0u && (denable & 0x10000u) == 0u);
++    }
++
+     if (address >= 0x10003C00u && address < 0x10003E00u)
+     {
+         m_vifWriteCount.fetch_add(1, std::memory_order_relaxed);
+@@ -2671,6 +2744,15 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
+         return 0u;
+     }
+ 
++    if (hostIpuHandles(address))
++    {
++        return g_hostIpu.read32(address);
++    }
++    if (address == 0x1000E010u && g_hostIpu.poll != nullptr)
++    {
++        g_hostIpu.poll(); // let a DMA that is due finish before the game reads D_STAT
++    }
++
+     if (address >= 0x10002000 && address <= 0x10002030)
+     {
+         uint32_t val = 0;
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 00d8fbd..50ebdf0 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -661,6 +661,8 @@ bool PS2Runtime::isIopMemoryRange(uint32_t address, size_t size) const
+     return m_iopSubsystem && m_iopSubsystem->isMemoryRange(address, size);
+ }
+ 
++void ps2tkSetGsInterruptHook(void (*hook)(void *), void *user); // gs_frontend.cpp
++
+ bool PS2Runtime::syncCoreSubsystems()
+ {
+     uint8_t *const rdram = m_memory.getRDRAM();
+@@ -676,6 +678,9 @@ bool PS2Runtime::syncCoreSubsystems()
+     }
+ 
+     m_gs.init(gsVram, static_cast<uint32_t>(PS2_GS_VRAM_SIZE), &m_memory.gs());
++    ps2tkSetGsInterruptHook([](void *self)
++                            { static_cast<PS2Runtime *>(self)->postEeEvent(EeEvent{EeEventType::GsInterrupt, 0, 0}); },
++                            this);
+     m_gifArbiter.setProcessPacketFn([this](const uint8_t *data, uint32_t size)
+                                     { m_gs.processGIFPacket(data, size); });
+     m_memory.setGifArbiter(&m_gifArbiter);
+diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
+index 0003c68..0a1a5cd 100644
+--- a/ps2xRuntime/src/main.cpp
++++ b/ps2xRuntime/src/main.cpp
+@@ -2,6 +2,9 @@
+ #ifdef PS2TK_VU1_INSTALL_HOOK
+ bool ps2tkVu1Install(PS2Runtime &runtime); // defined by the port
+ #endif
++#ifdef PS2TK_IPU_INSTALL_HOOK
++bool ps2tkIpuInstall(PS2Runtime &runtime); // defined by the port
++#endif
+ #ifdef PS2TK_GS_INSTALL_HOOK
+ void ps2tkGsInstall(); // defined by the port: sets ps2tk_gs::hooks() (runtime/ps2tk_gs_hooks.h)
+ #endif
+@@ -264,6 +267,10 @@ int main(int argc, char *argv[])
+         // A port can replace the VU1 interpreter before the game runs (e.g. PCSX2 microVU through kzvu).
+         ps2tkVu1Install(runtime);
+ #endif
++#ifdef PS2TK_IPU_INSTALL_HOOK
++        // A port can supply the IPU (e.g. PCSX2's through kzipu).
++        ps2tkIpuInstall(runtime);
++#endif
+ #ifdef PS2TK_GS_INSTALL_HOOK
+         // A port can attach an external GS (e.g. PCSX2's GS); it is created in run(), before the game thread.
+         ps2tkGsInstall();

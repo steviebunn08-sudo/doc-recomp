@@ -22,6 +22,7 @@ import struct
 import subprocess
 import sys
 import zlib
+from bisect import bisect_right
 
 BASE = 0xAA0000
 END = 0xBBFF00          # .kel_net starts here
@@ -29,11 +30,8 @@ HASH_LEN = 0x400        # code and constants only: overlays write to their own d
 # Word at +0x40. Only this build matches the boot executable: the disc also holds images built against other
 # executables, whose calls land inside the wrong functions. The game rejects anything older (0x23BF90).
 GAME_VERSION = 0x44991BB4
-# Images left out of the swap. Their calls still go into the function map.
-# f68b7a81 is entered once at boot with (2, 1). It stops IOP modules and loads new ones from inside itself, and the
-# port's IOP cannot run the second one (execution outside RAM at 0xC054484, black screen). The game has always run
-# without it here: the entry falls through to the title's function, as it did before overlays existed.
-NO_SWAP = {0xF68B7A81}
+# Images left out of the swap. Their calls still go into the function map. None since the movie player, f68b7a81, runs.
+NO_SWAP = set()
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -133,6 +131,54 @@ def wrap_elf(img, path):
         f.write(out)
 
 
+def pointed_functions(img):
+    """Functions the image only reaches through pointers in its own data: handler tables such as libmpeg's extension
+    table (a jalr to 0xABC060 in f68b7a81). The tool sees one section, so find_functions.py cannot tell that data from
+    code. A word counts when it points at the first instruction after padding, and that instruction opens a frame or
+    builds an address, as a function's first instruction does."""
+    words = struct.unpack_from(f"<{len(img) // 4}I", img)
+    found = set()
+    for v in words:
+        o = v - BASE
+        if v & 3 or o < 8 or o >= len(img) - 4:
+            continue
+        first, before = words[o // 4], words[o // 4 - 1]
+        opens_frame = first >> 16 == 0x27BD and first & 0x8000
+        if before == 0 and (opens_frame or first >> 26 == 0x0F):
+            found.add(v)
+    return found
+
+
+def add_hand_written_tails(img, csv_path):
+    """find_functions.py drops a start when it meets a word that does not decode before any return. libmpeg's hand-written
+    MMX-style routines keep constants in their instruction stream (0xABA4F8 in f68b7a81: four 0x00FF00FF words, which
+    execute as no-ops, then `jr ra`). A `j` from mapped code that lands in unmapped code after padding is such a routine:
+    it runs up to the next mapped function, as long as that stretch has a return."""
+    words = struct.unpack_from(f"<{len(img) // 4}I", img)
+    with open(csv_path) as f:
+        header = f.readline()
+        rows = [line.strip() for line in f if line.strip()]
+    spans = sorted((int(r.split(",")[1], 16), int(r.split(",")[2], 16)) for r in rows)
+    starts = [a for a, _ in spans]
+    added = []
+    for start, end in spans:
+        for a in range(start, end, 4):
+            w = words[(a - BASE) // 4]
+            t = (w & 0x3FFFFFF) << 2
+            if w >> 26 != 2 or not BASE + 8 <= t < BASE + len(img) - 4 or words[(t - BASE) // 4 - 1] != 0:
+                continue
+            i = bisect_right(starts, t)
+            if i and t < spans[i - 1][1]:
+                continue  # already mapped
+            stop = spans[i][0] if i < len(spans) else BASE + len(img)
+            last = next((x for x in range(t, stop, 4) if words[(x - BASE) // 4] == 0x03E00008), None)
+            if last is not None and (t, last + 8) not in added:
+                added.append((t, last + 8))
+    if added:
+        with open(csv_path, "a") as f:
+            f.writelines(f"sub_{t:08X},0x{t:08X},0x{e:08X},{e - t}\n" for t, e in added)
+
+
 def recompile(crc, img, recomp, work):
     """Returns (merged C++ source, slot list [(address, function name)])."""
     tag = f"{crc:08x}"
@@ -143,8 +189,12 @@ def recompile(crc, img, recomp, work):
     elf = os.path.join(d, "o.elf")
     csv = os.path.join(d, "o.csv")
     wrap_elf(img, elf)
-    subprocess.run([sys.executable, "-I", os.path.join(REPO, "tools", "find_functions.py"), elf, csv],
+    extra = os.path.join(d, "pointers.txt")
+    with open(extra, "w") as f:
+        f.writelines(f"{t:08x}\n" for t in sorted(pointed_functions(img)))
+    subprocess.run([sys.executable, "-I", os.path.join(REPO, "tools", "find_functions.py"), elf, csv, extra],
                    check=True, stdout=subprocess.DEVNULL)
+    add_hand_written_tails(img, csv)
     toml = os.path.join(d, "o.toml")
     with open(toml, "w") as f:
         f.write(f'[general]\ninput = "{elf}"\nghidra_output = "{csv}"\noutput = "{gen}/"\n'.replace("\\", "/"))

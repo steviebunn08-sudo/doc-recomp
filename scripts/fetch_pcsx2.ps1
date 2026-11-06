@@ -18,4 +18,7 @@ cmake -S (Join-Path $repo 'external\kzvu') -B (Join-Path $repo 'out\kzvu') -A x6
 cmake --build (Join-Path $repo 'out\kzvu') --config Release
 & (Join-Path $repo 'out\kzvu\Release\kzvu_test.exe') --no-bench
 if ($LASTEXITCODE -ne 0) { throw "kzvu_test failed" }
+# kzipu: PCSX2's IPU (MPEG-2 decoder) for the movies, from the same PCSX2 commit.
+cmake -S (Join-Path $repo 'external\kzipu') -B (Join-Path $repo 'out\kzipu') -A x64 -DKZIPU_PCSX2_DIR="$dir" -DKZIPU_BUILD_TEST=OFF "-DKZ_ARCH_FLAG=/arch:AVX2"
+cmake --build (Join-Path $repo 'out\kzipu') --config Release
 Write-Host "kzvu.lib ready: reconfigure the game build to use PCSX2 microVU for VU1"

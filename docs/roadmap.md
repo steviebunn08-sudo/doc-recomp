@@ -161,8 +161,14 @@ Each stage is "done" when it has a checkable result, not just code.
   input path: next, check what the game reads (scePadRead / scePadInfoMode /
   analog mode and the data layout our HLE pad stubs return) against PCSX2.
 - **Fixed:** ~~Red flash for a few frames on scene changes / loads.~~ Gone in the playtest of 2026-11-05, and the playtester confirmed on 2026-11-06 that it is solved. Probably the FPU / VU0 fixes in patch 0048 (not proven).
-- **Movie sound is screeching** (no IPU yet); speakers are off by default
-  until it works (`PS2TK_AUDIO=on`).
+- **Screeching and beeping in menu and gameplay sound** (the "movie sound" of earlier notes). About 25 s after the main menu
+  appears the sound turns to full-band noise with clipping (24,000 zero crossings/s), and the playtester (2026-11-06) hears
+  it in gameplay too whenever the game plays a sound. Movie sound itself is clean, and the noise is there with movies off
+  too (`PS2TK_MOVIES=off`), so missing movie decoding was not the cause. For a separate audio session. Speakers
+  stay off by default until it works (`PS2TK_AUDIO=on`).
+- **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
+  and returns to the game. Still open from it: developer logos missing before the movie, about a frame of coloured static
+  between the movie and the logo (PCSX2 stays black there).
 - **Picture shifted and cropped, ghosting on both edges.** Cause of the
   wrap/ghosting fixed 2026-11-01 (stop 23, patch 0018); layout to confirm.
   Original report (2026-10-31,
@@ -244,7 +250,7 @@ Each stage is "done" when it has a checkable result, not just code.
   (2026-11-01). The first two are probably video playback (stage 6).
 - **Menu offset and missing background** (2026-11-01, against PS2 footage):
   content ~64 px right and ~100 px down; background art and the opening
-  movie missing (movies need the IPU MPEG decoder, stage 6).
+  movie missing (movies need the IPU MPEG decoder, stage 6). The movie and the backdrop show since 2026-11-06.
 - **No audio yet** (2026-10-31): the sound driver runs, but nothing reaches
   the PC's output; stage 6.
 - ~~Garbled logo lettering~~: the finished logo (run 87, 120 s) is clean;
