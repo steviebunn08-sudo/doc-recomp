@@ -43,7 +43,7 @@ compiled together with a runtime that stands in for the rest of the console
 | Saves | **The first-run flow works** (2026-11-05): a new game on an empty card asks to create save data, shows the autosave notice and the Config window, then starts the game; later launches show the Load screen and skip Config. Save files have the same names and sizes as on PCSX2's card. **Autosaves work** (stop 31, fixed 2026-11-05): the first in-level autosave writes `scene000` and the level carries on. Loading works too: the playtester loaded the autosave and a temporary save made later |
 
 | Graphics renderer | **Default:** drawn by PCSX2's own hardware GS (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), from PS2Recomp-Fixer by She39. The title sequence and main menu show sharp and correct (the menu's background and position too, both wrong with our software GS). 38-54 fields/s at the menu since patch 0037 (our software GS no longer draws while PCSX2's presents; `PS2TK_GS_BUILTIN=1` brings it back for comparisons). With it, Game Start plays the prologue and **reaches gameplay** (Vincent on the rooftop, HUD, shooting, pause menu) |
-| Current blocker | Playtesting the first level (controls, the first ladder and soldier colours work). Open: the first level's final boss stands idle and takes no damage (stop 33), red flash on scene changes, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
+| Current blocker | Playtesting the first level (controls, the first ladder and soldier colours work). Open: the first level's final boss stands idle and takes no damage (stop 33; under investigation, it reproduces from both the autosave and a temporary save), red flash on scene changes, movie decoding (IPU; also fixes the screeching movie sound), interlacing scanlines. Speed: 60 through menus, prologue and first gameplay |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -136,6 +136,7 @@ Set these environment variables before running (all are off by default):
 | `PS2TK_GS_STATS=1` | Every 5 s: presents/s, where the game thread waited (GS worker, EE pacing, EE idle, own GS sync), VBlank lateness, readbacks |
 | `PS2TK_PAD_SCRIPT=200:down,203:cross,210:ly-:3` | Press pad buttons that many seconds after start (each held 0.15 s, or the third field's seconds); sticks: `lx-` `lx+` `ly-` `ly+` `rx-` `rx+` `ry-` `ry+` push one fully (`ly-` = left stick up) |
 | `PS2TK_MC_LOG=1` | Print every memory card call (caller, path, result) to stderr |
+| `PS2TK_COVERAGE=1` / `PS2TK_COVERAGE_AT=60,70` | Count guest call targets; F9 writes the counts to `coverage_<n>.txt`, F10 writes guest RAM to `ram_<n>.bin`, and `PS2TK_COVERAGE_AT` takes both at those seconds after the first guest call, so a minimised run needs no key presses |
 | `PS2TK_PROFILE=200,30` | Sample the game thread from 200 s for 30 s into `profile.txt`; name the hot functions with `python -I tools/profile_report.py profile.txt doc_recomp.map`. `PS2TK_PROFILE_THREAD=PCSX2GS` samples the PCSX2 GS worker instead |
 
 PS2Recomp's very verbose per-call logs are compiled out by default (they cost the

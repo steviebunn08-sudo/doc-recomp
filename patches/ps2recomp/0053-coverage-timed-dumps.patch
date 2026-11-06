@@ -1,0 +1,53 @@
+ps2-recomp-toolkit patch 0053 (Dirge of Cerberus stop 33: diagnostics only).
+
+PS2TK_COVERAGE_AT=60,70 takes patch 0050's call-count and RAM dumps at those seconds after the first guest call, so a minimised scripted run needs no F9/F10 key presses. It changes nothing unless the variable is set.
+
+Written with Claude Code (Claude Opus 5.5).
+
+Verified: scripted boss runs wrote coverage_<n>.txt and ram_<n>.bin at the requested times (windows with and without firing compared).
+
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index b19b88e..f656150 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -1532,7 +1532,39 @@ namespace
+ #ifdef _WIN32
+         if ((++calls & 0xFFFu) != 0u)
+             return;
+-        const bool f9 = (GetAsyncKeyState(0x78) & 0x8000) != 0, f10 = (GetAsyncKeyState(0x79) & 0x8000) != 0;
++        bool f9 = (GetAsyncKeyState(0x78) & 0x8000) != 0, f10 = (GetAsyncKeyState(0x79) & 0x8000) != 0;
++        // PS2TK_COVERAGE_AT=60,70: the same two dumps at these seconds after the first guest call, so a minimised
++        // scripted run needs no key presses.
++        {
++            static std::vector<double> dumpTimes = []()
++            {
++                std::vector<double> times;
++                if (const char *text = std::getenv("PS2TK_COVERAGE_AT"))
++                {
++                    std::stringstream parts(text);
++                    std::string part;
++                    while (std::getline(parts, part, ','))
++                        times.push_back(std::atof(part.c_str()));
++                }
++                return times;
++            }();
++            static const auto firstCall = std::chrono::steady_clock::now();
++            static size_t nextDump = 0u;
++            static bool timedLast = false;
++            if (timedLast)
++            {
++                // A timed dump is a press followed by a release, so the edge logic below fires once.
++                f9 = f10 = false;
++                timedLast = false;
++            }
++            else if (nextDump < dumpTimes.size() &&
++                     std::chrono::duration<double>(std::chrono::steady_clock::now() - firstCall).count() >= dumpTimes[nextDump])
++            {
++                ++nextDump;
++                f9 = f10 = true;
++                timedLast = true;
++            }
++        }
+         if (f9 && !f9Down)
+         {
+             const auto now = std::chrono::steady_clock::now();
