@@ -165,11 +165,12 @@ Each stage is "done" when it has a checkable result, not just code.
   input path: next, check what the game reads (scePadRead / scePadInfoMode /
   analog mode and the data layout our HLE pad stubs return) against PCSX2.
 - **Fixed:** ~~Red flash for a few frames on scene changes / loads.~~ Gone in the playtest of 2026-11-05, and the playtester confirmed on 2026-11-06 that it is solved. Probably the FPU / VU0 fixes in patch 0048 (not proven).
-- **Screeching and beeping in menu and gameplay sound** (the "movie sound" of earlier notes). About 25 s after the main menu
-  appears the sound turns to full-band noise with clipping (24,000 zero crossings/s), and the playtester (2026-11-06) hears
-  it in gameplay too whenever the game plays a sound. Movie sound itself is clean, and the noise is there with movies off
-  too (`PS2TK_MOVIES=off`), so missing movie decoding was not the cause. For a separate audio session. Speakers
-  stay off by default until it works (`PS2TK_AUDIO=on`).
+- **Fixed 2026-11-06 (stop 35, patches 0057, 0058):** ~~screeching and beeping in menu and gameplay sound~~ and the slow,
+  crunchy gameplay sound that was left after it. The playtester confirmed that menu music, movies, cutscenes, dialogue and
+  gameplay sound are right. Sound is on by default now (`PS2TK_AUDIO=off`).
+- **Fights run below 60.** The Dragonfly GL fight runs at 52-57 fields/s, and the playtester's fights at 45-57. In the same
+  fight, logs show 55-59 before stop 34 (patch 0055) and 52-56 after it, not traced yet. Below 60 the sound and the game both
+  run slow, so this is what is left of the "slow" in gameplay sound.
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
   and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
 - **Picture shifted and cropped, ghosting on both edges.** Cause of the

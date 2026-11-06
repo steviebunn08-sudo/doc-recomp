@@ -1,0 +1,262 @@
+ps2-recomp-toolkit patch 0058 (Dirge of Cerberus stop 35: slow, crunchy gameplay sound; speakers on by default).
+
+The SPU2 runs on emulated time, so below full speed it makes less sound than the host plays and the output kept running
+out. The speaker stream now stretches below a target backlog, at the same pitch (WSOLA, the method of SoundTouch, which
+PCSX2 uses for this; written here, no code taken). The target grows when the backlog runs out and shrinks slowly. Inside
+the target band the output is bit-exact.
+
+Speakers are on unless PS2TK_AUDIO=off (replaces the opt-in of patch 0043). Diagnostics: PS2TK_AUDIO_LOG=1,
+PS2TK_AUDIO_MUTE=1 (the speaker path at volume 0), PS2TK_AUDIO_SPK_DUMP=<file>.
+
+Written with Claude Code (Claude Opus 5.5).
+
+Verified: see the stop 35 entry in games/SLUS-21419.md.
+
+diff --git a/ps2xRuntime/src/lib/ps2_audio.cpp b/ps2xRuntime/src/lib/ps2_audio.cpp
+index 2049959..49dcad9 100644
+--- a/ps2xRuntime/src/lib/ps2_audio.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio.cpp
+@@ -2,6 +2,7 @@
+ #include "runtime/ps2_memory.h"
+ #include "ps2_host_backend.h"
+ #include <algorithm>
++#include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+@@ -83,12 +84,31 @@ struct PS2AudioBackend::Impl
+ };
+ 
+ // SPU2 output is produced as IOP time advances and consumed by the host audio thread.
++//
++// ps2-recomp-toolkit patch 0058: the SPU2 runs on emulated time, so while the game runs below full speed it makes less
++// sound than the host plays (at 50 fields/s, 5 seconds of sound for every 6). Playing it straight leaves a gap every few
++// hundredths of a second, which sounds slow and crunchy. Below a target backlog the stream is stretched instead, keeping
++// its pitch: overlapping blocks are spliced at the offset that best matches what was just played (WSOLA, the method of
++// SoundTouch, which PCSX2 uses for this). The target grows when the backlog runs out and shrinks again slowly, so steady
++// full speed keeps a short delay. Inside the target band the output is bit-exact.
+ struct PS2AudioBackend::PcmStream
+ {
+     static constexpr uint32_t kSampleRate = 48000u;
+     static constexpr size_t kCapacityFrames = kSampleRate;       // 1 s ring
+     static constexpr size_t kMaxQueuedFrames = kSampleRate / 4u; // drop the oldest beyond 250 ms
+ 
++    static constexpr size_t kHopFrames = 1152u;     // 24 ms of output per block
++    static constexpr size_t kOverlapFrames = 288u;  // 6 ms crossfade
++    static constexpr size_t kSeekFrames = 480u;     // 10 ms search for the best splice
++    static constexpr size_t kLookahead = kHopFrames + kOverlapFrames + kSeekFrames;
++    static constexpr double kMinTarget = 3072.0;    // the target backlog (below it: stretch), 64 ms
++    static constexpr double kMaxTarget = 7168.0;    // 149 ms
++    static constexpr double kTargetStep = 1024.0;   // growth each time the backlog runs out
++    static constexpr double kTargetDecay = 0.5;     // shrink per block played at full tempo: 21 ms per second
++    static constexpr double kMinTempo = 0.65;       // tempo at half the target
++    static constexpr double kDrainMargin = 2048.0;  // this far above the target: slightly fast, to shorten the delay
++    static constexpr double kDrainTempo = 1.02;
++
+     std::mutex mutex;
+     std::vector<int16_t> ring = std::vector<int16_t>(kCapacityFrames * 2u);
+     size_t readFrame = 0;
+@@ -99,8 +119,117 @@ struct PS2AudioBackend::PcmStream
+     AudioStream stream{};
+ #endif
+ 
++    int16_t tail[kOverlapFrames * 2u] = {};  // what follows the last block: the fade-out side of the next splice
++    bool tailValid = false;
++    int16_t block[kHopFrames * 2u] = {};
++    size_t blockPos = kHopFrames;            // frames of `block` already played
++    double level = 0.0;                      // smoothed backlog
++    double target = kMinTarget;
++    bool wasFullTempo = true;
++    size_t lastSplice = kSeekFrames / 2u;
++
++    // Diagnostics: PS2TK_AUDIO_LOG=1 reports every 5 s of playback, PS2TK_AUDIO_SPK_DUMP=<file> writes what the speakers
++    // get as raw 48 kHz stereo s16, so this path can be checked without listening.
++    uint64_t statFrames = 0, statGapFrames = 0, statBlocks = 0, statStretched = 0;
++    uint32_t statGaps = 0;
++    double statTempoSum = 0.0;
++
+     static PcmStream *active;
+ 
++    const int16_t *frameAt(size_t offset) const
++    {
++        return &ring[((readFrame + offset) % kCapacityFrames) * 2u];
++    }
++
++    double chooseTempo()
++    {
++        level += 0.25 * (static_cast<double>(queuedFrames) - level);
++        if (level >= target + kDrainMargin)
++            return kDrainTempo;
++        if (level >= target)
++            return 1.0;
++        const double t = (level - target * 0.5) / (target * 0.5);
++        return kMinTempo + (1.0 - kMinTempo) * std::clamp(t, 0.0, 1.0);
++    }
++
++    // The offset in [0, kSeekFrames) at which the input best continues the tail (normalised correlation of the mono mix,
++    // every second sample and offset: this runs on the audio thread, about 40 times a second).
++    size_t bestSplice() const
++    {
++        double bestScore = -2.0;
++        size_t best = kSeekFrames / 2u;
++        for (size_t k = 0; k < kSeekFrames; k += 2u)
++        {
++            double dot = 0.0, energy = 1.0;
++            for (size_t i = 0; i < kOverlapFrames; i += 2u)
++            {
++                const int16_t *in = frameAt(k + i);
++                const double a = static_cast<double>(in[0]) + in[1];
++                const double b = static_cast<double>(tail[i * 2u]) + tail[i * 2u + 1u];
++                dot += a * b;
++                energy += a * a;
++            }
++            const double score = dot / std::sqrt(energy);
++            if (score > bestScore)
++            {
++                bestScore = score;
++                best = k;
++            }
++        }
++        return best;
++    }
++
++    // Makes the next kHopFrames frames of output. False when the backlog is too small.
++    bool makeBlock()
++    {
++        if (queuedFrames < kLookahead)
++            return false;
++        const double tempo = chooseTempo();
++        const bool fullTempo = tempo == 1.0;
++        // At full tempo the read position moves by exactly one hop, so the same offset simply continues the input.
++        const size_t splice = !tailValid || (fullTempo && wasFullTempo) ? lastSplice : bestSplice();
++        for (size_t i = 0; i < kOverlapFrames; ++i)
++        {
++            const int16_t *in = frameAt(splice + i);
++            for (size_t c = 0; c < 2u; ++c)
++            {
++                const int32_t from = tailValid ? tail[i * 2u + c] : in[c];
++                block[i * 2u + c] = static_cast<int16_t>((from * static_cast<int32_t>(kOverlapFrames - i) +
++                                                          in[c] * static_cast<int32_t>(i)) /
++                                                         static_cast<int32_t>(kOverlapFrames));
++            }
++        }
++        for (size_t i = kOverlapFrames; i < kHopFrames; ++i)
++            std::memcpy(&block[i * 2u], frameAt(splice + i), 4u);
++        for (size_t i = 0; i < kOverlapFrames; ++i)
++            std::memcpy(&tail[i * 2u], frameAt(splice + kHopFrames + i), 4u);
++        tailValid = true;
++        wasFullTempo = fullTempo;
++        lastSplice = splice;
++        blockPos = 0;
++        if (fullTempo)
++            target = std::max(kMinTarget, target - kTargetDecay);
++
++        // The read position moves by the hop times the tempo, whatever splice was chosen: that is what makes the tempo
++        // real. Moving from the splice instead would let the search find the plain continuation again and again.
++        const size_t analysisHop = fullTempo ? kHopFrames : static_cast<size_t>(static_cast<double>(kHopFrames) * tempo);
++        const size_t consumed = std::min(queuedFrames, analysisHop);
++        readFrame = (readFrame + consumed) % kCapacityFrames;
++        queuedFrames -= consumed;
++        ++statBlocks;
++        statStretched += fullTempo ? 0u : 1u;
++        statTempoSum += tempo;
++        return true;
++    }
++
++    static void report(const PcmStream &s)
++    {
++        std::fprintf(stderr, "[audio] played %.1f s: %u gaps (%.2f s silent), %llu of %llu blocks stretched, mean tempo %.3f, backlog %zu, target %.0f\n",
++                     s.statFrames / 48000.0, s.statGaps, s.statGapFrames / 48000.0,
++                     static_cast<unsigned long long>(s.statStretched), static_cast<unsigned long long>(s.statBlocks),
++                     s.statBlocks != 0u ? s.statTempoSum / static_cast<double>(s.statBlocks) : 1.0, s.queuedFrames, s.target);
++    }
++
+     static void callback(void *buffer, unsigned int frames)
+     {
+         int16_t *out = static_cast<int16_t *>(buffer);
+@@ -111,27 +240,46 @@ struct PS2AudioBackend::PcmStream
+             return;
+         }
+         std::lock_guard<std::mutex> lock(self->mutex);
+-        // Wait for a little backlog before starting so the first underrun isn't immediate.
+-        if (!self->primed && self->queuedFrames < kSampleRate / 20u)
++        size_t done = 0;
++        while (done < frames)
+         {
+-            std::memset(out, 0, static_cast<size_t>(frames) * 4u);
+-            return;
++            // Wait for a backlog before starting, so the first underrun isn't immediate.
++            if (!self->primed && static_cast<double>(self->queuedFrames) < self->target && self->blockPos >= kHopFrames)
++                break;
++            if (!self->primed)
++                self->level = static_cast<double>(self->queuedFrames);
++            self->primed = true;
++            if (self->blockPos >= kHopFrames && !self->makeBlock())
++            {
++                self->primed = false;
++                self->tailValid = false;
++                self->target = std::min(kMaxTarget, self->target + kTargetStep);
++                ++self->statGaps;
++                break;
++            }
++            const size_t take = std::min<size_t>(frames - done, kHopFrames - self->blockPos);
++            std::memcpy(out + done * 2u, &self->block[self->blockPos * 2u], take * 4u);
++            self->blockPos += take;
++            done += take;
+         }
+-        self->primed = true;
+-        const size_t available = std::min<size_t>(frames, self->queuedFrames);
+-        for (size_t i = 0; i < available; ++i)
++        if (done < frames)
+         {
+-            const size_t index = ((self->readFrame + i) % kCapacityFrames) * 2u;
+-            out[i * 2u] = self->ring[index];
+-            out[i * 2u + 1u] = self->ring[index + 1u];
++            std::memset(out + done * 2u, 0, (frames - done) * 4u);
++            self->statGapFrames += frames - done;
+         }
+-        if (available < frames)
++        static FILE *const speakerDump = []() -> FILE * {
++            const char *path = std::getenv("PS2TK_AUDIO_SPK_DUMP");
++            return (path && *path) ? std::fopen(path, "wb") : nullptr;
++        }();
++        if (speakerDump)
+         {
+-            std::memset(out + available * 2u, 0, (frames - available) * 4u);
+-            self->primed = false;
++            std::fwrite(out, 4u, frames, speakerDump);
++            std::fflush(speakerDump);
+         }
+-        self->readFrame = (self->readFrame + available) % kCapacityFrames;
+-        self->queuedFrames -= available;
++        static const bool logging = std::getenv("PS2TK_AUDIO_LOG") != nullptr;
++        self->statFrames += frames;
++        if (logging && self->statFrames / (5u * kSampleRate) != (self->statFrames - frames) / (5u * kSampleRate))
++            report(*self);
+     }
+ };
+ 
+@@ -158,11 +306,11 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
+         std::fwrite(samples, 4u, frames, dump);
+         std::fflush(dump);
+     }
+-    // Speaker output is off unless PS2TK_AUDIO=on (DoC, 2026-11-04: movie sound is garbage until the IPU is in);
+-    // the SPU2 still runs and the dump above still works, so timing is unchanged.
++    // PS2TK_AUDIO=off: no speaker output (scripted tests); the SPU2 still runs and the dump above still works, so timing
++    // is unchanged. PS2TK_AUDIO_MUTE=1 runs the whole speaker path at volume 0 (tests of it, see PcmStream).
+     static const bool speakers = []() {
+         const char *v = std::getenv("PS2TK_AUDIO");
+-        return v && (std::strcmp(v, "on") == 0 || std::strcmp(v, "1") == 0);
++        return !(v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0));
+     }();
+     if (!speakers || !samples || frames == 0 || !m_audioReady)
+         return;
+@@ -178,6 +326,8 @@ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
+         pcm.stream = LoadAudioStream(PcmStream::kSampleRate, 16, 2);
+         PcmStream::active = &pcm;
+         SetAudioStreamCallback(pcm.stream, &PcmStream::callback);
++        if (std::getenv("PS2TK_AUDIO_MUTE"))
++            SetAudioStreamVolume(pcm.stream, 0.0f);
+         PlayAudioStream(pcm.stream);
+     }
+     std::lock_guard<std::mutex> lock(pcm.mutex);
