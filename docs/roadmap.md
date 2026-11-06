@@ -196,12 +196,7 @@ Each stage is "done" when it has a checkable result, not just code.
   (deinterlace in the presenter) or make the game render full frames (a
   "no-interlace" patch, as PCSX2's widescreen/no-interlace patch sets do);
   check how gta-vcs-recomp and BT3-Recomp handle it first.
-- **Subtitles missing** (playtester, 2026-11-03): some do render in scripted
-  runs ("Good evening, Mr. Valentine.", "What's going on?"), so likely missing
-  in particular scenes or for stretches; to narrow down.
-  **Likely cause (playtester, 2026-11-04): the game's Subtitles option is OFF by default.** Confirm by
-  turning it on in the in-game Config menu (saved to the memory card) and replaying the same cutscene.
-  Possible PC-port nicety later: default subtitles on for new saves.
+- **Fixed:** ~~Subtitles missing.~~ The playtester confirmed on 2026-11-06 that they work, and links it to restoring the first-run Config window (stop 32), where the game's Subtitles option is set.
 - **HD texture pack** (2026-11-03, for later): a 4K AI-upscaled PCSX2 pack for
   this disc (folder `SLUS-21419`) by 1vierock, now offered through
   [the creator's page](https://sites.google.com/view/vierockretrohd/ps2/ff7-dirge)
