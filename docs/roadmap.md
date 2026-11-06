@@ -85,6 +85,10 @@ Each stage is "done" when it has a checkable result, not just code.
      game's own menus. Style points: theme the overlay and launcher to match
      the game's menus (colours/layout from screenshots; the game's font and UI
      art loaded at runtime from the user's ISO, never shipped).
+     **Options to include: "Movies off"** (Armored Wheels, 2026-11-06; for speedruns and anyone else who wants it), in
+     both the launcher and the overlay (restart-only). It sets the existing `PS2TK_MOVIES=off`, which works today from
+     the environment; neither front end exists yet. Before offering it, check it against the movies later in the game:
+     so far it has only been run past the opening, and the game's movie call runs the title's function when it is off.
    - **Resolution and higher frame rates.** Depends on the native renderer
      (stage 5). Higher internal resolution is the main quality option; a PS2
      game renders fast enough at 4K that upscalers aren't needed. DLSS /
