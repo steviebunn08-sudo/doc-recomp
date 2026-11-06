@@ -160,10 +160,7 @@ Each stage is "done" when it has a checkable result, not just code.
   range) and the bug stays with `PS2TK_VU0=builtin`, so it is in the game's
   input path: next, check what the game reads (scePadRead / scePadInfoMode /
   analog mode and the data layout our HLE pad stubs return) against PCSX2.
-- **Red flash for a few frames on scene changes / loads (playtester).** Likely
-  a full-screen fade or overlay drawn with the wrong colour or blend; a
-  snapshot at ~150 s of the scripted prologue caught a fully red frame.
-  Next: record the GIF stream across a scene change (`DOD_GS_CAPTURE`).
+- **Fixed:** ~~Red flash for a few frames on scene changes / loads.~~ Gone in the playtest of 2026-11-05, and the playtester confirmed on 2026-11-06 that it is solved. Probably the FPU / VU0 fixes in patch 0048 (not proven).
 - **Movie sound is screeching** (no IPU yet); speakers are off by default
   until it works (`PS2TK_AUDIO=on`).
 - **Picture shifted and cropped, ghosting on both edges.** Cause of the
