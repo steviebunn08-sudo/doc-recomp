@@ -167,8 +167,7 @@ Each stage is "done" when it has a checkable result, not just code.
   too (`PS2TK_MOVIES=off`), so missing movie decoding was not the cause. For a separate audio session. Speakers
   stay off by default until it works (`PS2TK_AUDIO=on`).
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
-  and returns to the game. Still open from it: developer logos missing before the movie, about a frame of coloured static
-  between the movie and the logo (PCSX2 stays black there).
+  and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
 - **Picture shifted and cropped, ghosting on both edges.** Cause of the
   wrap/ghosting fixed 2026-11-01 (stop 23, patch 0018); layout to confirm.
   Original report (2026-10-31,

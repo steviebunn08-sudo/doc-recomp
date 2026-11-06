@@ -1,0 +1,57 @@
+ps2-recomp-toolkit patch 0056 (Dirge of Cerberus stop 34: boot logo and the static after a movie).
+
+sceGsSwapDBuff sends the clear packet as libgraph does: the stub sent only the draw env of the 14 pairs. Without the clear,
+a buffer change showed whatever was in VRAM. Also: the runner calls ps2tkGameFixesInstall(runtime) after loadELF when
+PS2TK_GAME_FIXES_INSTALL_HOOK is defined, so a port can replace guest functions; DoC's boot logo uses it.
+
+Written with Claude Code (Claude Opus 5.5).
+
+Verified: see the stop 34 entry in games/SLUS-21419.md.
+
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+index e8ac4e6..4fba93a 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+@@ -1212,13 +1212,17 @@ namespace ps2_stubs
+         }
+ 
+         applyGsDispEnv(runtime, db.disp[which]);
++        // libgraph sends NLOOP pairs here: the draw env, then the clear packet when sceGsSetDefDBuff was asked for one.
++        // Sending only the env left the buffer uncleared (Dirge of Cerberus: a frame of old VRAM after a movie).
+         if (which == 0u)
+         {
+             applyGsRegPairs(runtime, reinterpret_cast<const GsRegPairMem *>(&db.draw0), 8u);
++            applyGsClearPacket(runtime, db.clear0);
+         }
+         else
+         {
+             applyGsRegPairs(runtime, reinterpret_cast<const GsRegPairMem *>(&db.draw1), 8u);
++            applyGsClearPacket(runtime, db.clear1);
+         }
+ 
+         setReturnS32(ctx, static_cast<int32_t>(which ^ 1u));
+diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
+index 0a1a5cd..160f10e 100644
+--- a/ps2xRuntime/src/main.cpp
++++ b/ps2xRuntime/src/main.cpp
+@@ -5,6 +5,9 @@ bool ps2tkVu1Install(PS2Runtime &runtime); // defined by the port
+ #ifdef PS2TK_IPU_INSTALL_HOOK
+ bool ps2tkIpuInstall(PS2Runtime &runtime); // defined by the port
+ #endif
++#ifdef PS2TK_GAME_FIXES_INSTALL_HOOK
++void ps2tkGameFixesInstall(PS2Runtime &runtime); // defined by the port
++#endif
+ #ifdef PS2TK_GS_INSTALL_HOOK
+ void ps2tkGsInstall(); // defined by the port: sets ps2tk_gs::hooks() (runtime/ps2tk_gs_hooks.h)
+ #endif
+@@ -271,6 +274,10 @@ int main(int argc, char *argv[])
+         // A port can supply the IPU (e.g. PCSX2's through kzipu).
+         ps2tkIpuInstall(runtime);
+ #endif
++#ifdef PS2TK_GAME_FIXES_INSTALL_HOOK
++        // A port can replace guest functions once the function table is ready.
++        ps2tkGameFixesInstall(runtime);
++#endif
+ #ifdef PS2TK_GS_INSTALL_HOOK
+         // A port can attach an external GS (e.g. PCSX2's GS); it is created in run(), before the game thread.
+         ps2tkGsInstall();
