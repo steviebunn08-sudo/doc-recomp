@@ -69,6 +69,8 @@ Each stage is "done" when it has a checkable result, not just code.
      from the settings GUI below. Proper button and glyph detection, so the game's prompts show the right button for
      the controller in use and for the player's own mapping. Keyboard + mouse may be the easier half, since the game
      already has its own path for them.
+   - **Sprint for Vincent (optional, requested 2026-11-05).** He has no sprint in the original game. Add one if it
+     proves feasible; not yet investigated. Low priority.
    - **Keyboard + mouse.** The PS2 game already supports a USB keyboard and
      mouse, so emulate those IOP USB devices from the PC's real input instead of
      remapping onto the pad: native mouse aim comes for free.
