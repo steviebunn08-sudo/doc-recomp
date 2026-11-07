@@ -168,6 +168,7 @@ say what the default is where there is one.
 | `PS2TK_VIF1_LOG=<file>:<s>:<n>` | From that second, write the next n VIF1 codes as text, with the registers an UNPACK reads and its first source bytes |
 | `PS2TK_IOP_IDLE_FASTPATH=0` | Turn off the IOP idle fast path (for comparisons) |
 | `PS2TK_EE_BATCH=2048` | EE cycles handed to the EE timers and the IOP at a time (default 2048; for tests) |
+| `PS2TK_IOP_THREAD=on` | Experimental (stop 38, patch 0059, off by default): the IOP and SPU2 run on their own thread. Heavy fights reach 60 fields/s, but with movies on the menu does not load after the opening movie yet. `PS2TK_IOP_THREAD_STATS=1` prints its statistics |
 | `PS2TK_EE_PACING=now` | Old EE pacing (alarms, DelayThread and timer waits from "now") instead of one timeline (for comparisons) |
 | `PS2TK_VIF_FASTPATH=0` / `=verify` | VIF1 UNPACK without the fast path / with both paths compared on every UNPACK (tests) |
 | `PS2TK_GS_STATS=1` | Every 5 s: presents/s, where the game thread waited (GS worker, EE pacing, EE idle, own GS sync), VBlank lateness, readbacks |

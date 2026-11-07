@@ -1,0 +1,815 @@
+ps2-recomp-toolkit patch 0059 (Dirge of Cerberus stop 38: the IOP and SPU2 on their own thread, PS2TK_IOP_THREAD=on).
+
+In heavy fights the game thread is the limit, and the IOP and SPU2 took about 11% of it. With PS2TK_IOP_THREAD=on a host
+thread runs them instead. It follows the EE clock (IOP time = EE / 8) and never runs ahead of it. Every IopSubsystem
+entry point takes one recursive lock; inside RPC handlers and module loads the calling (EE) thread still runs the IOP
+under that lock, as before. IOP-to-EE SIF commands are queued and handed to the EE thread through a wake-up event,
+because only the EE thread may queue guest invocations. On the IOP thread the host adapter uses the runtime's RDRAM, not
+the EE thread's call scope.
+
+Taken from PS2Recomp-Fixer by She39 (GPL-3.0: ps2xIOP/src/iop_subsystem.cpp, ps2_iop_host.cpp, ps2_iop_post.h,
+EeScheduler.cpp, ps2_runtime.cpp), which credits KillzoneRecomp patch 0015 by drakolordx7. Left out: Fixer's stall
+watch, its disc change and its watchdog that pushes the IOP ahead of a blocked EE.
+
+Ours: catch-up. The IOP thread may trail the EE by a few milliseconds (25 ms after an EE idle wait at boot). RPC calls,
+binds, module loads and stops, reads of IOP RAM, SIF transfers and resets first run the IOP up to the published EE time
+on the calling thread, which puts back the lock-step order where it matters. Without it Dirge of Cerberus called its
+module loader before the IOP had registered it, in one boot of three, and the boot hung.
+
+Off by default (sound has to be checked by ear first). Statistics: PS2TK_IOP_THREAD_STATS=1 prints an [iop-thread]
+line every 5 s (busy share, lag, EE lock calls and waits, catch-ups).
+
+Written with Claude Code (Claude Opus 5.5).
+
+Verified: see the stop 38 entry in games/SLUS-21419.md.
+
+diff --git a/ps2xIOP/include/ps2x/iop/iop_subsystem.h b/ps2xIOP/include/ps2x/iop/iop_subsystem.h
+index 68fec81..722ff58 100644
+--- a/ps2xIOP/include/ps2x/iop/iop_subsystem.h
++++ b/ps2xIOP/include/ps2x/iop/iop_subsystem.h
+@@ -10,6 +10,10 @@
+ 
+ namespace ps2x::iop
+ {
++    // Patch 0059 (from PS2Recomp-Fixer by She39, which credits KillzoneRecomp patch 0015): true on the thread that runs
++    // the IOP in threaded mode.
++    [[nodiscard]] bool onIopThread() noexcept;
++
+     class IopSubsystem
+     {
+     public:
+@@ -43,6 +47,16 @@ namespace ps2x::iop
+ 
+         [[nodiscard]] DebugSnapshot debugSnapshot() const;
+ 
++        // ---- Threaded mode (patch 0059, from PS2Recomp-Fixer / KillzoneRecomp patch 0015) ----------------------------
++        // enableThread(true) serialises every public entry point above with one recursive lock and lets a host thread
++        // run the IOP off the caller's thread. The thread starts at the first publishEeCycles(); it consumes the
++        // published EE cycles (IOP time = EE / 8, as runEeCycles) in chunks and never runs ahead of them. runEeCycles()
++        // is not used while the thread runs. Inside handleRpc/loadModule/... the calling (EE) thread runs the IOP
++        // while it holds the lock, as before; IopHost callbacks made on the IOP thread must be thread-safe.
++        void enableThread(bool enable);
++        [[nodiscard]] bool threadEnabled() const noexcept;
++        void publishEeCycles(uint64_t totalEeCycles) noexcept;
++
+     private:
+         class Impl;
+         std::unique_ptr<Impl> m_impl;
+diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
+index b498155..40084bc 100644
+--- a/ps2xIOP/src/iop_subsystem.cpp
++++ b/ps2xIOP/src/iop_subsystem.cpp
+@@ -6,13 +6,61 @@
+ #include "module_factories.h"
+ #include "ps2x/iop/ps2_path.h"
+ 
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <mutex>
+ #include <sstream>
++#include <thread>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <utility>
+ 
++#if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)
++#include <xmmintrin.h>
++#endif
++
++#if defined(_WIN32)
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <windows.h>
++#include <process.h>
++#endif
++
++// Patch 0059: threaded IOP, taken from PS2Recomp-Fixer by She39 (third_party/src/PS2Recomp/ps2xIOP/src/
++// iop_subsystem.cpp, GPL-3.0), which credits KillzoneRecomp patch 0015 by drakolordx7. Left out: Fixer's stall-watch
++// heartbeats (DOD_STALL_WATCH) and its disc change. The statistics switch is PS2TK_IOP_THREAD_STATS=1 here.
+ namespace ps2x::iop
+ {
++    namespace
++    {
++        thread_local bool t_onIopThread = false;
++
++        uint64_t nowNs()
++        {
++            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                             std::chrono::steady_clock::now().time_since_epoch())
++                                             .count());
++        }
++
++        // Threaded mode granularity (Fixer's values). The IOP thread runs the IOP in chunks of kChunkEeCycles (4096
++        // IOP cycles, ~110 us of IOP time) so EE-side callers waiting for the lock get in quickly, and only wakes for
++        // work when at least kMinBacklogEeCycles (2048 IOP cycles) are unconsumed.
++        constexpr uint64_t kChunkEeCycles = 4096u * 8u;
++        constexpr uint64_t kMinBacklogEeCycles = 2048u * 8u;
++    }
++
++    bool onIopThread() noexcept
++    {
++        return t_onIopThread;
++    }
++
+     class IopSubsystem::Impl
+     {
+     public:
+@@ -20,6 +68,8 @@ namespace ps2x::iop
+             : host(hostRef),
+               emulator(hostRef)
+         {
++            const char *stats = std::getenv("PS2TK_IOP_THREAD_STATS");
++            statsEnabled = stats && *stats && *stats != '0';
+             coreServices.emplace_back(detail::createMcservService(host));
+             coreServices.emplace_back(detail::createDbcmanService(host));
+             coreServices.emplace_back(detail::createLibSdService(host));
+@@ -27,6 +77,11 @@ namespace ps2x::iop
+             rebuildRoutes();
+         }
+ 
++        ~Impl()
++        {
++            stopThread();
++        }
++
+         bool serviceActive(const detail::IopService &service) const
+         {
+             return moduleManager.isLoaded(service.moduleAliases());
+@@ -78,6 +133,253 @@ namespace ps2x::iop
+             host.log(hle ? LogLevel::Info : LogLevel::Warning, message);
+         }
+ 
++        // ---- Threaded mode (patch 0059, Fixer / KillzoneRecomp patch 0015) ----------------------------------------
++        // Every public IopSubsystem entry point takes execMutex (recursive: handleRpc -> HLE service -> host ->
++        // readIopMemory re-enters). The IOP thread holds it while it runs the IOP. execWaiters lets the IOP thread
++        // hand the lock over between chunks: std::mutex is not fair, and a tight unlock/lock loop would starve the EE.
++        //
++        // Ours: catch-up. The IOP thread may trail the EE by a few milliseconds of emulated time (it sleeps ~100 us
++        // between runs, and an EE idle wait hands over a whole field at once). Calls whose answer depends on the IOP
++        // having reached the EE's time (RPC, bind, module load/stop, reading IOP RAM, SIF transfers, reset) pass
++        // CatchUp::Yes and first run the IOP up to the published EE time on the calling thread, which restores the
++        // lock-step order at those points. Without it Dirge of Cerberus called its module loader (sid 0x800) before
++        // the IOP had registered it, in one boot of three, and the boot hung. Plain memory writes and allocations do
++        // not catch up: the IOP sees them early, which the guest's own handshakes allow.
++        enum class CatchUp
++        {
++            No,
++            Yes
++        };
++
++        struct ExecGuard
++        {
++            Impl *impl = nullptr;
++            explicit ExecGuard(const Impl &owner, CatchUp catchUp = CatchUp::No) noexcept
++            {
++                if (owner.threaded.load(std::memory_order_relaxed))
++                {
++                    impl = const_cast<Impl *>(&owner);
++                    impl->lockExec();
++                    if (catchUp == CatchUp::Yes && !t_onIopThread)
++                        impl->catchUpLocked();
++                }
++            }
++            ~ExecGuard()
++            {
++                if (impl)
++                    impl->execMutex.unlock();
++            }
++            ExecGuard(const ExecGuard &) = delete;
++            ExecGuard &operator=(const ExecGuard &) = delete;
++        };
++
++        void lockExec()
++        {
++            execWaiters.fetch_add(1, std::memory_order_acq_rel);
++            if (statsEnabled)
++            {
++                const uint64_t t0 = nowNs();
++                execMutex.lock();
++                eeWaitNs.fetch_add(nowNs() - t0, std::memory_order_relaxed);
++                eeCalls.fetch_add(1, std::memory_order_relaxed);
++            }
++            else
++            {
++                execMutex.lock();
++            }
++            execWaiters.fetch_sub(1, std::memory_order_acq_rel);
++        }
++
++        // execMutex held. Runs the IOP up to the published EE time.
++        void catchUpLocked() noexcept
++        {
++            const uint64_t target = published.load(std::memory_order_acquire);
++            const uint64_t done = consumed.load(std::memory_order_relaxed);
++            if (target <= done)
++                return;
++            const uint64_t t0 = statsEnabled ? nowNs() : 0u;
++            emulator.runEeCycles(target - done);
++            consumed.store(target, std::memory_order_relaxed);
++            if (statsEnabled)
++            {
++                catchUpNs.fetch_add(nowNs() - t0, std::memory_order_relaxed);
++                catchUps.fetch_add(1, std::memory_order_relaxed);
++            }
++        }
++
++        void startThread()
++        {
++            std::lock_guard<std::mutex> lock(threadStartMutex);
++            if (threadStarted.load(std::memory_order_acquire) || !threaded.load(std::memory_order_acquire))
++                return;
++            stopRequested.store(false, std::memory_order_release);
++#if defined(_WIN32)
++            struct Start
++            {
++                static unsigned __stdcall entry(void *arg)
++                {
++                    static_cast<Impl *>(arg)->threadMain();
++                    return 0;
++                }
++            };
++            // 4 MB: IOP guest callbacks nest (callFunction re-entrancy) and the emulator keeps CPU states on the stack.
++            threadHandle = reinterpret_cast<void *>(_beginthreadex(nullptr, 4u << 20, &Start::entry, this, 0, nullptr));
++            threadStarted.store(threadHandle != nullptr, std::memory_order_release);
++#else
++            worker = std::thread([this]() { threadMain(); });
++            threadStarted.store(true, std::memory_order_release);
++#endif
++        }
++
++        void stopThread()
++        {
++            std::lock_guard<std::mutex> lock(threadStartMutex);
++            if (!threadStarted.load(std::memory_order_acquire))
++                return;
++            stopRequested.store(true, std::memory_order_release);
++#if defined(_WIN32)
++            if (threadHandle)
++            {
++                WaitForSingleObject(static_cast<HANDLE>(threadHandle), INFINITE);
++                CloseHandle(static_cast<HANDLE>(threadHandle));
++                threadHandle = nullptr;
++            }
++#else
++            if (worker.joinable())
++                worker.join();
++#endif
++            threadStarted.store(false, std::memory_order_release);
++        }
++
++        // Sleep ~100 us (a high-resolution waitable timer on Windows; the default timer tick is 15.6 ms).
++        static void idleWait(void *timer)
++        {
++#if defined(_WIN32)
++            if (timer)
++            {
++                LARGE_INTEGER due;
++                due.QuadPart = -1000; // 100 us, relative, in 100 ns units
++                if (SetWaitableTimer(static_cast<HANDLE>(timer), &due, 0, nullptr, nullptr, FALSE))
++                {
++                    WaitForSingleObject(static_cast<HANDLE>(timer), 20);
++                    return;
++                }
++            }
++            Sleep(1);
++#else
++            (void)timer;
++            std::this_thread::sleep_for(std::chrono::microseconds(200));
++#endif
++        }
++
++        void threadMain()
++        {
++            t_onIopThread = true;
++#if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)
++            // Same floating-point environment as the EE thread (FTZ|DAZ), which used to run the IOP.
++            _mm_setcsr(_mm_getcsr() | 0x8040u);
++#endif
++            void *timer = nullptr;
++#if defined(_WIN32)
++            if (const HMODULE kernel = GetModuleHandleW(L"kernel32.dll"))
++            {
++                using SetDesc = HRESULT(WINAPI *)(HANDLE, PCWSTR);
++                if (const auto setDesc = reinterpret_cast<SetDesc>(GetProcAddress(kernel, "SetThreadDescription")))
++                    setDesc(GetCurrentThread(), L"ps2 IOP");
++            }
++            // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x2 (Windows 10 1803+); falls back to Sleep(1) if unsupported.
++            timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002u, TIMER_ALL_ACCESS);
++#endif
++            uint64_t lastStatNs = nowNs();
++            uint64_t statRunNs = 0;
++            uint64_t statMaxLag = 0;
++            while (!stopRequested.load(std::memory_order_acquire))
++            {
++                const uint64_t target = published.load(std::memory_order_acquire);
++                if (statsEnabled)
++                    statMaxLag = std::max<uint64_t>(statMaxLag, target - std::min(target, consumed.load(std::memory_order_relaxed)));
++                if (target < consumed.load(std::memory_order_relaxed) + kMinBacklogEeCycles)
++                {
++                    idleWait(timer);
++                }
++                else
++                {
++                    while (consumed.load(std::memory_order_relaxed) < target && !stopRequested.load(std::memory_order_acquire))
++                    {
++                        {
++                            std::lock_guard<std::recursive_mutex> lock(execMutex);
++                            // Ours: the EE may have caught the IOP up meanwhile (consumed only changes under the lock).
++                            const uint64_t done = consumed.load(std::memory_order_relaxed);
++                            if (done >= target)
++                                break;
++                            const uint64_t chunk = std::min<uint64_t>(target - done, kChunkEeCycles);
++                            const uint64_t t0 = statsEnabled ? nowNs() : 0u;
++                            emulator.runEeCycles(chunk);
++                            consumed.store(done + chunk, std::memory_order_relaxed);
++                            if (statsEnabled)
++                                statRunNs += nowNs() - t0;
++                        }
++                        // Let EE-side callers that queued for the lock in before taking it again.
++                        while (execWaiters.load(std::memory_order_acquire) > 0 && !stopRequested.load(std::memory_order_acquire))
++                        {
++#if defined(_WIN32)
++                            SwitchToThread();
++#else
++                            std::this_thread::yield();
++#endif
++                        }
++                    }
++                }
++                if (statsEnabled)
++                {
++                    const uint64_t now = nowNs();
++                    if (now - lastStatNs >= 5000000000ull)
++                    {
++                        // Ours: also printed while idle, with the largest lag seen and per-interval EE lock counts.
++                        const double wall = static_cast<double>(now - lastStatNs);
++                        const uint64_t pub = published.load(std::memory_order_relaxed);
++                        const uint64_t done = consumed.load(std::memory_order_relaxed);
++                        std::fprintf(stderr,
++                                     "[iop-thread] busy %.1f%% of wall, lag %.2f ms (max %.2f), EE lock calls %llu, EE lock wait %.2f ms, "
++                                     "EE catch-ups %llu (%.2f ms)\n",
++                                     100.0 * static_cast<double>(statRunNs) / wall,
++                                     static_cast<double>(pub > done ? pub - done : 0u) / 294912.0,
++                                     static_cast<double>(statMaxLag) / 294912.0,
++                                     static_cast<unsigned long long>(eeCalls.exchange(0, std::memory_order_relaxed)),
++                                     static_cast<double>(eeWaitNs.exchange(0, std::memory_order_relaxed)) / 1.0e6,
++                                     static_cast<unsigned long long>(catchUps.exchange(0, std::memory_order_relaxed)),
++                                     static_cast<double>(catchUpNs.exchange(0, std::memory_order_relaxed)) / 1.0e6);
++                        lastStatNs = now;
++                        statRunNs = 0;
++                        statMaxLag = 0;
++                    }
++                }
++            }
++#if defined(_WIN32)
++            if (timer)
++                CloseHandle(static_cast<HANDLE>(timer));
++#endif
++        }
++
++        mutable std::recursive_mutex execMutex;
++        std::atomic<int> execWaiters{0};
++        std::atomic<bool> threaded{false};
++        std::atomic<bool> threadStarted{false};
++        std::atomic<bool> stopRequested{false};
++        std::mutex threadStartMutex;
++        std::atomic<uint64_t> published{0};
++        std::atomic<uint64_t> consumed{0}; // ours: EE cycles the IOP has run in threaded mode; written under execMutex
++        std::atomic<uint64_t> catchUps{0};
++        std::atomic<uint64_t> catchUpNs{0};
++        std::atomic<uint64_t> eeCalls{0};
++        std::atomic<uint64_t> eeWaitNs{0};
++        bool statsEnabled = false;
++#if defined(_WIN32)
++        void *threadHandle = nullptr;
++#else
++        std::thread worker;
++#endif
++
+         IopHost &host;
+         detail::ServiceList coreServices;
+         std::unordered_map<uint32_t, detail::IopService *> routes;
+@@ -99,6 +401,7 @@ namespace ps2x::iop
+ 
+     void IopSubsystem::reset()
+     {
++        const Impl::ExecGuard guard(*m_impl, Impl::CatchUp::Yes);
+         m_impl->moduleManager.reset();
+         m_impl->loadOutcomes.clear();
+         m_impl->loggedLoadPaths.clear();
+@@ -116,6 +419,7 @@ namespace ps2x::iop
+ 
+     ModuleLoadResult IopSubsystem::loadModule(std::string_view path, const void *arguments, uint32_t argumentSize)
+     {
++        const Impl::ExecGuard guard(*m_impl, Impl::CatchUp::Yes);
+         const ParsedPs2Path parsed = parsePs2Path(path);
+         if (!parsed)
+             return {true, -1, -1};
+@@ -147,11 +451,13 @@ namespace ps2x::iop
+ 
+     ModuleLoadResult IopSubsystem::loadModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
+     {
++        const Impl::ExecGuard guard(*m_impl, Impl::CatchUp::Yes);
+         return m_impl->emulator.loadModuleBuffer(guestAddress, arguments, argumentSize);
+     }
+ 
+     bool IopSubsystem::stopModule(int32_t moduleId, int32_t *result)
+     {
++        const Impl::ExecGuard guard(*m_impl, Impl::CatchUp::Yes);
+         if (m_impl->moduleManager.stopHle(moduleId, result))
+         {
+             m_impl->rebuildRoutes();
+@@ -166,11 +472,13 @@ namespace ps2x::iop
+ 
+     void IopSubsystem::runEeCycles(uint64_t eeCycles) noexcept
+     {
++        const Impl::ExecGuard guard(*m_impl);
+         m_impl->emulator.runEeCycles(eeCycles);
+     }
+ 
+     RpcAbi IopSubsystem::selectRpcAbi(const RpcAbiRequest &request) const
+     {
++        const Impl::ExecGuard guard(*m_impl);
+         for (const auto &service : m_impl->coreServices)
+         {
+             if (service && m_impl->serviceActive(*service))
+@@ -187,6 +495,7 @@ namespace ps2x::iop
+ 
+     bool IopSubsystem::canBindRpc(uint32_t sid) const noexcept
+     {
++        const Impl::ExecGuard guard(*m_impl, Impl::CatchUp::Yes);
+         if (m_impl->routes.find(sid) != m_impl->routes.end())
+         {
+             return true;
+@@ -196,6 +505,7 @@ namespace ps2x::iop
+ 
+     RpcResult IopSubsystem::handleRpc(const RpcRequest &request)
+     {
++        const Impl::ExecGuard guard(*m_impl, Impl::CatchUp::Yes);
+         const auto route = m_impl->routes.find(request.sid);
+         detail::IopService *hle = route != m_impl->routes.end() ? route->second : nullptr;
+ 
+@@ -209,6 +519,7 @@ namespace ps2x::iop
+ 
+     void IopSubsystem::onSifTransfer(const SifTransfer &transfer)
+     {
++        const Impl::ExecGuard guard(*m_impl, Impl::CatchUp::Yes);
+         for (auto &service : m_impl->coreServices)
+         {
+             if (service && m_impl->serviceActive(*service))
+@@ -221,26 +532,31 @@ namespace ps2x::iop
+ 
+     uint32_t IopSubsystem::allocateMemory(uint32_t size, uint32_t alignment)
+     {
++        const Impl::ExecGuard guard(*m_impl);
+         return m_impl->emulator.allocateMemory(size, alignment);
+     }
+ 
+     bool IopSubsystem::freeMemory(uint32_t address)
+     {
++        const Impl::ExecGuard guard(*m_impl);
+         return m_impl->emulator.freeMemory(address);
+     }
+ 
+     bool IopSubsystem::readMemory(uint32_t address, void *destination, size_t size) const
+     {
++        const Impl::ExecGuard guard(*m_impl, Impl::CatchUp::Yes);
+         return m_impl->emulator.readMemory(address, destination, size);
+     }
+ 
+     bool IopSubsystem::writeMemory(uint32_t address, const void *source, size_t size)
+     {
++        const Impl::ExecGuard guard(*m_impl);
+         return m_impl->emulator.writeMemory(address, source, size);
+     }
+ 
+     bool IopSubsystem::zeroMemory(uint32_t address, size_t size)
+     {
++        const Impl::ExecGuard guard(*m_impl);
+         return m_impl->emulator.zeroMemory(address, size);
+     }
+ 
+@@ -251,6 +567,7 @@ namespace ps2x::iop
+ 
+     DebugSnapshot IopSubsystem::debugSnapshot() const
+     {
++        const Impl::ExecGuard guard(*m_impl);
+         DebugSnapshot snapshot;
+         snapshot.emulatorCycles = m_impl->emulator.cycles();
+         snapshot.emulatorInstructions = m_impl->emulator.instructions();
+@@ -274,4 +591,34 @@ namespace ps2x::iop
+         }
+         return snapshot;
+     }
++
++    void IopSubsystem::enableThread(bool enable)
++    {
++        if (enable)
++        {
++            m_impl->threaded.store(true, std::memory_order_release);
++            return;
++        }
++        m_impl->stopThread();
++        m_impl->threaded.store(false, std::memory_order_release);
++    }
++
++    bool IopSubsystem::threadEnabled() const noexcept
++    {
++        return m_impl->threaded.load(std::memory_order_acquire);
++    }
++
++    void IopSubsystem::publishEeCycles(uint64_t totalEeCycles) noexcept
++    {
++        if (!m_impl->threaded.load(std::memory_order_relaxed))
++            return;
++        // Never backwards: the IOP thread counts on target >= what it consumed.
++        uint64_t current = m_impl->published.load(std::memory_order_relaxed);
++        while (totalEeCycles > current &&
++               !m_impl->published.compare_exchange_weak(current, totalEeCycles, std::memory_order_release, std::memory_order_relaxed))
++        {
++        }
++        if (!m_impl->threadStarted.load(std::memory_order_relaxed))
++            m_impl->startThread();
++    }
+ }
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index cd423ef..eb5df60 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -1,4 +1,5 @@
+ #include "runtime/ee_scheduler.h"
++#include "../ps2_iop_post.h"
+ #include "runtime/ps2tk_gs_hooks.h"
+ 
+ #include "ps2_log.h"
+@@ -2050,6 +2051,8 @@ void EeScheduler::processEvent(const EeEvent &event)
+         dispatchIrq(false, 3u);
+         break;
+     case EeEventType::Dmac:
++        if (event.id == kIopPostedWorkEventId) // patch 0059: SIF commands queued by the IOP thread
++            ps2IopDrainPosted(m_runtime);
+         break;
+     case EeEventType::GsInterrupt:
+         dispatchIrq(false, 0u);
+diff --git a/ps2xRuntime/src/lib/ps2_iop_host.cpp b/ps2xRuntime/src/lib/ps2_iop_host.cpp
+index 73e3e48..20e3c87 100644
+--- a/ps2xRuntime/src/lib/ps2_iop_host.cpp
++++ b/ps2xRuntime/src/lib/ps2_iop_host.cpp
+@@ -1,6 +1,8 @@
+ #include "ps2_iop_host.h"
++#include "ps2_iop_post.h"
+ 
+ #include "ps2_runtime.h"
++#include "ps2x/iop/iop_subsystem.h"
+ #include "ps2_stubs.h"
+ #include "Kernel/Stubs/SIF.h"
+ #include "runtime/ps2_memory.h"
+@@ -95,6 +97,14 @@ PS2IopHostAdapter::~PS2IopHostAdapter()
+     m_hostFiles.clear();
+ }
+ 
++// Patch 0059: the IOP thread never runs inside an EE call scope (m_activeRdram belongs to the EE thread).
++uint8_t *PS2IopHostAdapter::activeRdram() const
++{
++    if (!ps2x::iop::onIopThread() && m_activeRdram)
++        return m_activeRdram;
++    return m_runtime.memory().getRDRAM();
++}
++
+ PS2IopHostAdapter::CallScope PS2IopHostAdapter::enterCall(R5900Context *context, uint8_t *rdram)
+ {
+     return CallScope(*this, context, rdram);
+@@ -103,9 +113,7 @@ PS2IopHostAdapter::CallScope PS2IopHostAdapter::enterCall(R5900Context *context,
+ bool PS2IopHostAdapter::guestRange(uint32_t address, size_t size, uint8_t *&begin) const
+ {
+     begin = nullptr;
+-    uint8_t *const rdram = m_activeRdram
+-                               ? m_activeRdram
+-                               : m_runtime.memory().getRDRAM();
++    uint8_t *const rdram = activeRdram();
+     if (!rdram)
+     {
+         return false;
+@@ -160,7 +168,7 @@ bool PS2IopHostAdapter::writeGuest(uint32_t address, const void *source, size_t
+     }
+     if (size != 0)
+     {
+-        uint8_t *const rdram = m_activeRdram ? m_activeRdram : m_runtime.memory().getRDRAM();
++        uint8_t *const rdram = activeRdram();
+         ps2TraceGuestRangeWrite(rdram, address, static_cast<uint32_t>(size), "IopHost::writeGuest", nullptr);
+         std::memcpy(destination, source, size);
+     }
+@@ -176,7 +184,7 @@ bool PS2IopHostAdapter::zeroGuest(uint32_t address, size_t size)
+     }
+     if (size != 0)
+     {
+-        uint8_t *const rdram = m_activeRdram ? m_activeRdram : m_runtime.memory().getRDRAM();
++        uint8_t *const rdram = activeRdram();
+         ps2TraceGuestRangeWrite(rdram, address, static_cast<uint32_t>(size), "IopHost::zeroGuest", nullptr);
+         std::memset(destination, 0, size);
+     }
+@@ -222,9 +230,7 @@ bool PS2IopHostAdapter::normalizeIopAddress(uint32_t address, uint32_t &normaliz
+ 
+ uint32_t PS2IopHostAdapter::allocateIopHandle(ps2x::iop::IopHandleKind kind)
+ {
+-    uint8_t *const rdram = m_activeRdram
+-                               ? m_activeRdram
+-                               : m_runtime.memory().getRDRAM();
++    uint8_t *const rdram = activeRdram();
+     if (!rdram)
+     {
+         return 0;
+@@ -476,7 +482,7 @@ int32_t PS2IopHostAdapter::memoryCard(const ps2x::iop::MemoryCardRequest &reques
+     // EE n32 ABI: the fifth argument travels in $t0, matching the sceMc* stubs.
+     setRegU32(&context, 8, request.arguments[4]);
+ 
+-    handler(m_activeRdram ? m_activeRdram : m_runtime.memory().getRDRAM(),
++    handler(activeRdram(),
+             &context,
+             &m_runtime);
+     return ps2_stubs::getMemoryCardDebugSnapshot().lastResult;
+@@ -508,13 +514,68 @@ bool PS2IopHostAdapter::invokeGuestFunction(uint64_t callToken,
+     return false;
+ }
+ 
++namespace
++{
++    // Patch 0059: the adapter whose posted-work queue EeScheduler drains (ps2_iop_post.h). One runtime per process.
++    std::atomic<PS2IopHostAdapter *> g_postAdapter{nullptr};
++}
++
++void PS2IopHostAdapter::setPostSifCommands(bool enable)
++{
++    m_postSifCommands.store(enable, std::memory_order_release);
++    if (enable)
++        g_postAdapter.store(this, std::memory_order_release);
++}
++
++void PS2IopHostAdapter::drainPosted()
++{
++    // EE thread. Commands posted while this runs get their own wake-up event.
++    std::vector<PostedSifCommand> batch;
++    {
++        std::lock_guard<std::mutex> lock(m_postMutex);
++        batch.swap(m_posted);
++        m_postWakeQueued = false;
++    }
++    uint8_t *const rdram = m_runtime.memory().getRDRAM();
++    for (const PostedSifCommand &command : batch)
++        (void)ps2_stubs::dispatchSifCommand(rdram, &m_runtime, command.commandId, command.packet.data(), command.packet.size());
++}
++
++void ps2IopDrainPosted(PS2Runtime &runtime)
++{
++    (void)runtime;
++    if (PS2IopHostAdapter *adapter = g_postAdapter.load(std::memory_order_acquire))
++        adapter->drainPosted();
++}
++
+ bool PS2IopHostAdapter::sendSifCommand(uint32_t commandId,
+                                        const void *packet,
+                                        size_t packetSize)
+ {
+-    uint8_t *const rdram = m_activeRdram
+-                               ? m_activeRdram
+-                               : m_runtime.memory().getRDRAM();
++    if (m_postSifCommands.load(std::memory_order_acquire))
++    {
++        // Patch 0059 (Fixer): threaded IOP: queue the packet (in order) for the EE thread. dispatchSifCommand queues
++        // an EE invocation, which only the EE thread may do. Returns true like a delivered command.
++        if (!packet || packetSize < 16u || packetSize > 112u)
++            return false;
++        bool wake = false;
++        {
++            std::lock_guard<std::mutex> lock(m_postMutex);
++            PostedSifCommand posted;
++            posted.commandId = commandId;
++            posted.packet.assign(static_cast<const uint8_t *>(packet), static_cast<const uint8_t *>(packet) + packetSize);
++            m_posted.push_back(std::move(posted));
++            if (!m_postWakeQueued)
++            {
++                m_postWakeQueued = true;
++                wake = true;
++            }
++        }
++        if (wake)
++            m_runtime.postEeEvent(EeEvent{EeEventType::Dmac, kIopPostedWorkEventId, 0u});
++        return true;
++    }
++    uint8_t *const rdram = activeRdram();
+     return ps2_stubs::dispatchSifCommand(rdram,
+                                          &m_runtime,
+                                          commandId,
+diff --git a/ps2xRuntime/src/lib/ps2_iop_host.h b/ps2xRuntime/src/lib/ps2_iop_host.h
+index 85e1b9d..7ae2793 100644
+--- a/ps2xRuntime/src/lib/ps2_iop_host.h
++++ b/ps2xRuntime/src/lib/ps2_iop_host.h
+@@ -2,10 +2,12 @@
+ 
+ #include "ps2x/iop/iop_host.h"
+ 
++#include <atomic>
+ #include <cstdint>
+ #include <cstdio>
+ #include <mutex>
+ #include <unordered_map>
++#include <vector>
+ 
+ class PS2Runtime;
+ struct R5900Context;
+@@ -87,10 +89,16 @@ public:
+ 
+     void log(ps2x::iop::LogLevel level, std::string_view message) override;
+ 
++    // Patch 0059 (threaded IOP, from PS2Recomp-Fixer / KillzoneRecomp patch 0015): sendSifCommand queues the packet
++    // instead of dispatching it, and posts a wake-up event; drainPosted() (EE thread) applies the queue in order.
++    void setPostSifCommands(bool enable);
++    void drainPosted();
++
+ private:
+     friend class CallScope;
+ 
+     bool guestRange(uint32_t address, size_t size, uint8_t *&begin) const;
++    uint8_t *activeRdram() const; // patch 0059
+ 
+     PS2Runtime &m_runtime;
+     std::recursive_mutex m_callMutex;
+@@ -106,4 +114,13 @@ private:
+     mutable std::mutex m_hostFileMutex;
+     std::unordered_map<uint64_t, HostFile> m_hostFiles;
+     uint64_t m_nextHostFileHandle = 1u;
++    struct PostedSifCommand
++    {
++        uint32_t commandId = 0u;
++        std::vector<uint8_t> packet;
++    };
++    std::atomic<bool> m_postSifCommands{false};
++    std::mutex m_postMutex;
++    std::vector<PostedSifCommand> m_posted;
++    bool m_postWakeQueued = false;
+ };
+diff --git a/ps2xRuntime/src/lib/ps2_iop_post.h b/ps2xRuntime/src/lib/ps2_iop_post.h
+new file mode 100644
+index 0000000..3592fcc
+--- /dev/null
++++ b/ps2xRuntime/src/lib/ps2_iop_post.h
+@@ -0,0 +1,14 @@
++#pragma once
++
++#include <cstdint>
++
++class PS2Runtime;
++
++// Patch 0059: IOP thread -> EE thread work (threaded IOP, PS2TK_IOP_THREAD; from PS2Recomp-Fixer by She39, which
++// credits KillzoneRecomp patch 0015). The IOP thread must not touch EE scheduler state, so what it wants the EE to do
++// (SIF commands to the EE's registered handlers) is queued by the host adapter and a wake-up event with this id
++// (EeEventType::Dmac, otherwise a no-op) is posted; EeScheduler::processEvent then calls ps2IopDrainPosted() on the EE
++// thread, which applies the queue in order.
++constexpr uint32_t kIopPostedWorkEventId = 0x494F5000u; // 'IOP\0'
++
++void ps2IopDrainPosted(PS2Runtime &runtime);
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 50ebdf0..fb9fe41 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -489,6 +489,17 @@ PS2Runtime::PS2Runtime()
+ {
+     m_iopHost = std::make_unique<PS2IopHostAdapter>(*this);
+     m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
++    // Patch 0059 (threaded IOP, from PS2Recomp-Fixer by She39 / KillzoneRecomp patch 0015): PS2TK_IOP_THREAD=on runs
++    // the IOP and SPU2 on their own thread, which follows the EE clock and never runs ahead of it. Off by default.
++    {
++        const char *v = std::getenv("PS2TK_IOP_THREAD");
++        if (v && (std::strcmp(v, "on") == 0 || std::strcmp(v, "1") == 0))
++        {
++            m_iopHost->setPostSifCommands(true);
++            m_iopSubsystem->enableThread(true);
++            std::fprintf(stderr, "[iop] threaded IOP on (PS2TK_IOP_THREAD)\n");
++        }
++    }
+ 
+     m_eeScheduler = std::make_unique<EeScheduler>(*this);
+ 
+@@ -618,6 +629,15 @@ void PS2Runtime::notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransf
+ 
+ void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
+ {
++    // Patch 0059: threaded IOP: publish the EE clock; the IOP thread follows it (IOP time = EE / 8). Called with the
++    // scheduler's batches (patch 0044, 2048 EE cycles by default), so one atomic store per batch.
++    if (m_iopSubsystem->threadEnabled())
++    {
++        static uint64_t total = 0;
++        total += eeCycles;
++        m_iopSubsystem->publishEeCycles(total);
++        return;
++    }
+     m_iopSubsystem->runEeCycles(eeCycles);
+ }
+ 

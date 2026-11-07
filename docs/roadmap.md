@@ -194,6 +194,10 @@ Each stage is "done" when it has a checkable result, not just code.
     5%.
   - Next, cheapest first: ~~field-offset fix off by default~~ (stop 37), the IOP/SPU2 on its own thread, direct
     lookup tables, fewer readback waits, LTO/PGO on the generated code.
+  - **Stop 38 (2026-11-07, patch 0059): the IOP/SPU2 thread works but is off by default.** `PS2TK_IOP_THREAD=on`
+    takes the fight from a median of about 56 to 60 fields/s (5 of 5 runs, lowest 58.8). Still open before it can be
+    the default: with movies on, the playtester got no menu after the opening movie (scripted runs had movies off).
+    Then the playtester's listening test.
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
   and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
 - **Fixed (stop 23, then PCSX2's GS):** ~~Picture shifted and cropped, ghosting on both edges.~~ The wrap/ghosting was
