@@ -44,7 +44,7 @@ only ever been set up on that one PC (see "Getting started").
 | Movies | **The opening movie plays with its sound** (2026-11-06, playtester confirmed): the game's own player runs as recompiled code on PCSX2's IPU (kzipu, from KillzoneRecomp). Start skips it, it returns to the logo and menu, and the menu's idle replay works. `PS2TK_MOVIES=off` skips it entirely. Movies later in the game (up to 15 more) are not checked yet. The SQUARE ENIX logo before it shows too (`runtime/game_fixes.cpp`) |
 | Saves | **The first-run flow works** (2026-11-05): a new game on an empty card asks to create save data, shows the autosave notice and the Config window, then starts the game; later launches show the Load screen and skip Config. Save files have the same names and sizes as on PCSX2's card. **Autosaves work** (stop 31): the first in-level autosave writes `scene000` and the level carries on. Loading works too: the playtester loaded the autosave and a temporary save made later |
 | Bosses | The chapter 1 mid-boss (Dragonfly) and final boss (Dragonfly GL) both fight and can be beaten. The final boss's AI is a code overlay the game loads from the disc; 18 such overlays are recompiled and swapped in (stop 33), and two of them have run so far (the movie player and that boss) |
-| Open | Heavy fights below 60; chapters 2 onward, later movies, Training Mode and the Tutorial not rechecked; interlacing scanlines (reported on the old software renderer, not rechecked since); USB keyboard and mouse; a clean install (setup gap below). The full list is in [docs/roadmap.md](docs/roadmap.md) |
+| Open | Heavy fights below 60; chapters 2 onward, later movies, Training Mode and the Tutorial not rechecked; interlacing scanlines (reported on the old software renderer, not rechecked since); USB keyboard and mouse; a setup on another PC (only ever tried on the playtester's). The full list is in [docs/roadmap.md](docs/roadmap.md) |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -95,24 +95,27 @@ cd doc-recomp
 powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 -Iso "C:\path\to\Dirge of Cerberus - Final Fantasy VII (USA).iso"
 ```
 
-`setup_windows.ps1` patches PS2Recomp (see below), builds the recompiler,
-copies the executable out of your ISO into `game/`, recompiles it into
-`generated/`, recompiles the code overlays on the disc into `generated_overlays/`,
-and builds `doc_recomp.exe`. It is safe to run again.
+`setup_windows.ps1` does everything, in seven steps:
 
-**Known gap: the setup script does not yet build the three PCSX2 parts the game uses by default.** Without them a
-fresh clone falls back to slower, older paths:
+1. checks for Git, CMake, Python and the Visual Studio C++ tools;
+2. fetches PS2Recomp at its pinned commit and applies our patches (see below);
+3. fetches and builds the three PCSX2 parts the game uses by default:
+   - `scripts/fetch_pcsx2.ps1`: PCSX2's source at commit `646df006a4`, built into kzvu (VU0/VU1 on PCSX2's
+     microVU, checked by its own test) and kzipu (the movie decoder);
+   - `scripts/fetch_pcsx2gs.ps1`: [PS2Recomp-Fixer](https://github.com/w1284603830/PS2Recomp-Fixer) at commit
+     `cc3b5e1`, whose subset of PCSX2 is built into `pcsx2gs.dll` (PCSX2's hardware GS, the renderer);
+4. builds the recompiler;
+5. copies the executable out of your ISO into `game/`;
+6. recompiles it into `generated/` and the code overlays on the disc into `generated_overlays/`;
+7. builds `doc_recomp.exe` and puts `pcsx2gs.dll` and the DLLs it needs next to it.
 
-- `scripts/fetch_pcsx2.ps1` (run it once by hand) fetches PCSX2's source at a pinned commit and builds kzvu (VU0/VU1
-  on PCSX2's microVU) and kzipu (the movie decoder). Without them the port uses PS2Recomp's slow VU interpreter and
-  has no movies.
-- `pcsx2gs.dll` (PCSX2's hardware GS) is built by hand: clone
-  [PS2Recomp-Fixer](https://github.com/w1284603830/PS2Recomp-Fixer) at commit `cc3b5e1` into `out\deps\fixer`, then
-  build its vendored PCSX2 subset into `out\pcsx2gs` as in
-  [ps2-recomp-toolkit's docs/pcsx2gs-plan.md](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/docs/pcsx2gs-plan.md)
-  ("Build"). The next build of the game copies it next to the exe. Without it the port draws with the software GS.
+It is safe to run again. Everything it downloads goes into git-ignored folders (`external/PS2Recomp`, `out\`), and
+nothing from your disc leaves your PC. A finished install takes about 3 GB besides your ISO.
 
-A clean install on another PC has never been tried.
+Tested from a fresh clone in a new folder on 2026-11-07 (the playtester's PC, Windows 11, Visual Studio 2026 Build
+Tools): all seven steps ran unattended in about 30 minutes, and the game reached its title menu on PCSX2's GS. It
+has not yet been tried on another PC. kzipu is built for CPUs with AVX2
+(most PCs from 2013 on).
 
 ## Running
 
@@ -345,7 +348,7 @@ which CMake applies to the submodule at configure time:
   `external/kzvu`: VU1 now runs on **PCSX2's microVU** through kzvu (from
   KillzoneRecomp, as packaged and wired in
   [PS2Recomp-Fixer](https://github.com/w1284603830/PS2Recomp-Fixer) by
-  **She39**). Run `scripts/fetch_pcsx2.ps1` once: it fetches PCSX2's source at
+  **She39**). `scripts/fetch_pcsx2.ps1` (run by the setup) fetches PCSX2's source at
   a pinned commit and builds kzvu; without it the port keeps the old VU1
   interpreter. `PS2TK_VU1=builtin` switches back for comparison.
 - `0035-external-gs-hooks.patch`, `0036-external-gs-picture.patch`, `0037-external-gs-exclusive.patch`
