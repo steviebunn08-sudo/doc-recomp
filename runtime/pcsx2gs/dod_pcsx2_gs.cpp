@@ -510,6 +510,7 @@ namespace dodpcsx2
     // it), so the 3D shook by a line from field to field. This takes the half line out of the copy of the GIF stream
     // that PCSX2's GS gets (the game's memory and state are untouched): every field lines up. A tag walker per GIF
     // path, because tags continue across transfers. DOD_GS_FIELD_OFFSET=keep sends the stream as it is.
+    // (Ours: in this port the stream goes as it is by default; see fieldOffsetFixOn.)
     struct GifFieldOffsetFix
     {
         uint32_t left = 0u;
@@ -520,9 +521,13 @@ namespace dodpcsx2
     };
     GifFieldOffsetFix g_fieldFix[4];
 
+    // Ours: off by default in this port, DOD_GS_FIELD_OFFSET=fix turns it on (keep, or anything else, leaves it off).
+    // Dirge does not draw its fields half a line apart: from boot to the end of the chapter 1 final boss this changed
+    // no command at all (DOD_GS_FIELD_LOG=40, stop 36), and walking every GIF packet on the game thread cost about
+    // 1.5-2 fields/s in that fight. Fixer's walker below is left as it was, so the file still compares with Fixer's.
     bool fieldOffsetFixOn()
     {
-        static const bool on = []() { const char *v = std::getenv("DOD_GS_FIELD_OFFSET"); return !(v && std::strcmp(v, "keep") == 0); }();
+        static const bool on = []() { const char *v = std::getenv("DOD_GS_FIELD_OFFSET"); return v && std::strcmp(v, "fix") == 0; }();
         return on;
     }
 

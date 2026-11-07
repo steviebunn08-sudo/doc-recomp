@@ -38,7 +38,7 @@ only ever been set up on that one PC (see "Getting started").
 |---|---|
 | Boot | Boots from the ISO through the disc, the game's own I/O-processor modules (sound driver, memory card) and into the game's main loop. The USB keyboard and mouse modules do **not** run: the game's module loader is cut short on purpose before it finishes unpacking a USB driver stack the port can't run yet (stop 34; the log shows `unhandled import usbd:4` twice at each boot) |
 | Graphics | Drawn by **PCSX2's own hardware GS** (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), the default renderer since 2026-11-04, through the bridge from PS2Recomp-Fixer by She39. Title sequence, main menu (right position and backdrop), font text, 3D scenes, cutscenes with subtitles and gameplay with HUD all draw. The old software GS (`PS2TK_GS=soft`) is kept for comparisons; with it the menu is offset and its backdrop is missing |
-| Speed | **A steady 60 fields/s through menus, movies, cutscenes and ordinary gameplay.** Heavy fights still dip: the chapter 1 final boss runs at a median of about 55 fields/s (lowest about 51), and below 60 the game and its sound slow down together instead of stuttering. The game thread is the limit there, not the renderer or the resolution (stop 36). VU1 and VU0 run on PCSX2's microVU (kzvu), the IOP skips its idle scans (0041), EE timers / IOP get time in batches (0044), VIF1 UNPACK has a verified fast path (0046), and every EE wait is paced on one timeline so overruns are made up (0047). PCSX2's shader cache survives rebuilds (fewer first-time hitches at scene changes) |
+| Speed | **A steady 60 fields/s through menus, movies, cutscenes and ordinary gameplay.** Heavy fights still dip: the chapter 1 final boss runs at a median of about 56 fields/s (lowest about 52; 55 before stop 37 turned off Fixer's field-offset fix), and below 60 the game and its sound slow down together instead of stuttering. The game thread is the limit there, not the renderer or the resolution (stop 36). VU1 and VU0 run on PCSX2's microVU (kzvu), the IOP skips its idle scans (0041), EE timers / IOP get time in batches (0044), VIF1 UNPACK has a verified fast path (0046), and every EE wait is paced on one timeline so overruns are made up (0047). PCSX2's shader cache survives rebuilds (fewer first-time hitches at scene changes) |
 | Audio | **Menu music, movies, cutscenes, dialogue and gameplay sound all sound right** (playtester, 2026-11-06, stop 35). **Sound is on by default** (`PS2TK_AUDIO=off` silences it). The SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040). Music is ATRAC3, decoded by the game's own code on the EE, which needed correct MMI instructions (patch 0057). When the game runs below full speed the sound slows with it at the same pitch instead of breaking up (patch 0058) |
 | Input | A controller drives the menus and **gameplay**: Vincent runs with the left stick, the right stick turns the camera and aim, R1 fires and R2 reloads. The playtester has played the whole of chapter 1 with it (only an Xbox controller tried so far). The broken controls were a recompiler bug: `sqrt.s` read register $f0 instead of its operand, so all 357 square roots in the game (vector lengths, normalisation) were wrong; fixed with PS2Recomp-Fixer's FPU/VU0/MMI fixes (patch 0048). LT/RT reach the game as L2/R2 (patch 0045). No keyboard or mouse yet |
 | Movies | **The opening movie plays with its sound** (2026-11-06, playtester confirmed): the game's own player runs as recompiled code on PCSX2's IPU (kzipu, from KillzoneRecomp). Start skips it, it returns to the logo and menu, and the menu's idle replay works. `PS2TK_MOVIES=off` skips it entirely. Movies later in the game (up to 15 more) are not checked yet. The SQUARE ENIX logo before it shows too (`runtime/game_fixes.cpp`; playtester confirmed 2026-11-07) |
@@ -180,14 +180,14 @@ say what the default is where there is one.
 **`DOD_*` switches.** These come with code carried from
 [PS2Recomp-Fixer](https://github.com/w1284603830/PS2Recomp-Fixer): the PCSX2 GS bridge in `runtime/pcsx2gs` and the
 SPU2 core in patch 0040. **"DoD" there is Fixer's own reference game, *Shin Onimusha: Dawn of Dreams*, not Dirge of
-Cerberus**; the names were kept so the code stays easy to compare with Fixer's. Two of them are on by default and
-change what you see: see the notes under the table.
+Cerberus**; the names were kept so the code stays easy to compare with Fixer's. The field-offset fix is off by
+default since stop 37; the story-movie cadence is still on by default: see the notes under the table.
 
 | Variable | What it does |
 |---|---|
 | `DOD_FPS=1` | Every 300 fields: fields/s, and the game's frame rate counted as display-buffer flips. The frame-rate figures in the notes come from it. In gameplay the flip count reads 0.0, because the game doesn't flip display buffers there; the "EE clock" figure always reads 0.0 here (this port doesn't feed Fixer's counter) |
-| `DOD_GS_FIELD_OFFSET=keep` | Turn **off** the field-offset fix, which is **on by default**: it takes a half-line offset out of every second field's 3D in the copy of the stream PCSX2's GS gets (written for Dawn of Dreams; see the note below) |
-| `DOD_GS_FIELD_LOG=<n>` | Log the first n offsets the field-offset fix changes |
+| `DOD_GS_FIELD_OFFSET=fix` | Turn **on** the field-offset fix, which is **off by default** since stop 37 (`keep`, the default, sends the stream as it is): it takes a half-line offset out of every second field's 3D in the copy of the stream PCSX2's GS gets (written for Dawn of Dreams; see the note below) |
+| `DOD_GS_FIELD_LOG=<n>` | Log the first n offsets the field-offset fix changes (only with `DOD_GS_FIELD_OFFSET=fix`) |
 | `DOD_GS_FIELD_INVERT=1` | Give PCSX2's GS the other field than the game sees (to check field order) |
 | `DOD_CG_CADENCE=keep` | Turn off Fixer's story-movie frame cadence (on by default; its trigger is never called in this port) |
 | `DOD_CG_GS_TRACE=<field>:<count>` | Trace that cadence code's uploads |
@@ -206,12 +206,13 @@ change what you see: see the notes under the table.
 | `DOD_ADMA_WATCH=1`, `DOD_ADMA_WATCH_PC=<lo>:<hi>` | Track which code last wrote each sound-buffer halfword before AutoDMA pulled it (slow) |
 | `DOD_IO_CENSUS=<name>` | Count IOP hardware register accesses and write them to `<name>.iop.csv` |
 
-Open items, not changed yet: the **field-offset fix** is on by default, although it was written for Dawn of Dreams,
-whose fields are rendered half a line apart. **Dirge does not draw its fields that way**: from boot to the end of the
-chapter 1 final boss it never changed a single command (`DOD_GS_FIELD_LOG=40` logged none, stop 36), and it costs
-about 1.5-2 fields/s in that fight (`DOD_GS_FIELD_OFFSET=keep` compares). Turning it off by default waits for the
-playtester's OK. The **story-movie cadence** code also runs its stream scan on every packet, though only Dawn of Dreams'
-movie hook starts it.
+The **field-offset fix** is **off by default since stop 37** (2026-11-07, with the playtester's OK). Fixer wrote it
+for Dawn of Dreams, whose fields are rendered half a line apart. **Dirge does not draw its fields that way**: from
+boot to the end of the chapter 1 final boss it never changed a single command (`DOD_GS_FIELD_LOG=40` logged none,
+stop 36), but it still read every packet on the game thread. With it off, the Dragonfly GL fight's median went from
+54.5-54.7 to 55.4-56.5 fields/s (two scripted runs each). Fixer's code is still in the file; `DOD_GS_FIELD_OFFSET=fix`
+turns it back on. Open item: the **story-movie cadence** code still runs its stream scan on every packet, though only
+Dawn of Dreams' movie hook starts it.
 
 PS2Recomp's very verbose per-call logs are compiled out by default (they cost the
 menu ~60% of its time). Configure with `-DDOC_VERBOSE_LOGS=ON` to get them back.

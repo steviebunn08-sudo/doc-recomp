@@ -185,14 +185,15 @@ Each stage is "done" when it has a checkable result, not just code.
     fight, so lowering the default would gain little.
   - **The field-offset fix does nothing for Dirge and costs about 1.5-2 fields/s.** It never changed a single
     command from boot to the end of the fight: Dirge's fields carry no half-line offset there. With it off
-    (`DOD_GS_FIELD_OFFSET=keep`) the fight's medians are 56.6 and 56.9. Turning it off by default waits for the
-    playtester's OK.
+    (`DOD_GS_FIELD_OFFSET=keep`) the fight's medians are 56.6 and 56.9.
+    **Done (stop 37, 2026-11-07, with the playtester's OK):** off by default (`DOD_GS_FIELD_OFFSET=fix` turns it on).
+    Fight medians 55.4 and 56.5, against 54.5 and 54.7 before: about 1-2 fields/s more.
   - **The game thread is the limit.** It is never idle in the fight. It waits for the renderer 5-7% of the time,
     mostly because the game reads GS memory back 150-220 times a second and each read waits for the renderer
     to catch up. Its own time: recompiled game code 30%, the IOP and SPU2 11%, function lookups (hash maps) 9%, VIF1
     5%.
-  - Next, cheapest first: field-offset fix off by default, the IOP/SPU2 on its own thread, direct lookup tables,
-    fewer readback waits.
+  - Next, cheapest first: ~~field-offset fix off by default~~ (stop 37), the IOP/SPU2 on its own thread, direct
+    lookup tables, fewer readback waits, LTO/PGO on the generated code.
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
   and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
 - **Fixed (stop 23, then PCSX2's GS):** ~~Picture shifted and cropped, ghosting on both edges.~~ The wrap/ghosting was
