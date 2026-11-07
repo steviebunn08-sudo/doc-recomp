@@ -1,3 +1,5 @@
+// Ours (doc-recomp): copied from PS2Recomp-Fixer (She39, GPL-3.0), see README.md. "dod" / "DoD" / DOD_* here mean
+// Fixer's reference game, Shin Onimusha: Dawn of Dreams, not Dirge of Cerberus; comments about "DoD" describe that game.
 #pragma once
 
 // Progressive story-CG cadence, on the GS thread. The native player submits

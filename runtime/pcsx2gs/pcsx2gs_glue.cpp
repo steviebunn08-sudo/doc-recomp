@@ -1,9 +1,12 @@
-// Ours: what dod_pcsx2_gs.cpp expects from the rest of PS2Recomp-Fixer's runtime, which this port does not have (yet).
+// Ours: what dod_pcsx2_gs.cpp expects from the rest of PS2Recomp-Fixer's runtime, which this port does not have.
+// "dod" / "DoD" in these names is Fixer's reference game, Shin Onimusha: Dawn of Dreams, not Dirge of Cerberus.
 #include <atomic>
 #include <cstdint>
 
-std::atomic<uint64_t> g_dodIopEeCyclesTotal{0}; // Fixer counts EE cycles handed to the IOP; only a diagnostic here
-extern "C" void ps2_ipu_report(void) {}         // Fixer's IPU (movies) report; no IPU here yet
+std::atomic<uint64_t> g_dodIopEeCyclesTotal{0}; // Fixer counts EE cycles here; nothing feeds it in this port, so
+                                                // DOD_FPS's "EE clock" reads 0
+extern "C" void ps2_ipu_report(void) {}         // Fixer's IPU report (DOD_IPU_REPORT). This port's movies use kzipu
+                                                // (runtime/kzipu_ipu.cpp), which has no report, so it does nothing
 
 // Ours: DoC's external-GS install (main.cpp patch 0035 calls it before PS2Runtime::run). PCSX2's GS is used when
 // pcsx2gs.dll sits next to the exe (the default; PS2TK_GS=soft keeps the software GS). Settings:

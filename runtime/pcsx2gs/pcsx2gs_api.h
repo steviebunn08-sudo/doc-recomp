@@ -1,3 +1,5 @@
+// Ours (doc-recomp): copied from PS2Recomp-Fixer (She39, GPL-3.0), see README.md. "dod" / "DoD" / DOD_* here mean
+// Fixer's reference game, Shin Onimusha: Dawn of Dreams, not Dirge of Cerberus; comments about "DoD" describe that game.
 // C interface of pcsx2gs.dll: PCSX2's GS (hardware renderer) as the port's GS back end (docs/GS_PCSX2.md, phase 2).
 // urban.exe loads the DLL at run time (LoadLibrary + pcsx2gs_get_api), so it starts without it and its own ImGui
 // never meets the copy inside the DLL. Every call except pcsx2gs_get_api must come from one thread (the GS thread).

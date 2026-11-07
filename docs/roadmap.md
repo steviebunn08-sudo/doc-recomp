@@ -8,16 +8,19 @@ Each stage is "done" when it has a checkable result, not just code.
    *Done when:* `generated/` compiles with no missing-function errors.
 3. **Runtime core.** Memory map (32 MB RDRAM, scratchpad, I/O regs), BIOS syscalls, threads/semaphores, SIF RPC with high-level IOP emulation (CDVD, memory card, pad, sound).
    *Done when:* the game reaches its main loop without crashing.
+   *Status (2026-11-07):* stages 1-3 done.
 4. **VU0 / VU1.** VU0 macro mode comes from the recompiler. VU1 microprograms need interpreting or recompiling separately.
+   *Done (2026-11-04):* VU1 and VU0 micro mode run on PCSX2's microVU through kzvu.
 5. **Graphics.** GIF/DMA path into a GS backend (Vulkan or D3D12), then native rendering of the 3D where practical.
    *Done when:* the title screen draws.
+   *Done (2026-11-04):* PCSX2's hardware GS (DX11) is the default renderer, so the Vulkan / D3D12 question is moot.
 6. **Audio, FMV, input.** SPU2, IPU (MPEG-2 movies), controller mapping.
-   Expect A/V desync: the custom `iopsound.irx` needs high-level emulation of
-   its RPC commands, and the EE (paced by the scheduler against host time) and
-   audio output run on separate clocks. Plan: audio output as master clock with
-   small corrections (resample / drop-repeat samples), FMV synced on IPU
-   timestamps, and re-check sync after any frame-rate patch.
+   *Done for chapter 1 (2026-11-06):* the game's own sound driver (`iopsound.irx`) runs on the emulated SPU2, so no
+   high-level emulation of it was needed; the opening movie plays on PCSX2's IPU; a controller works. Below full speed
+   the sound is stretched to match the game (patch 0058). Still open: movies after the opening, movie A/V sync (never
+   measured), USB keyboard and mouse.
 7. **Verification.** Trace-compare against PCSX2 for divergence hunting.
+   *Status:* done case by case so far (logs, screenshots, the playtester's PCSX2 runs); no trace-compare tool.
 8. **Enhancements.** Resolution, frame rate, widescreen, controls. Last.
    Wishlist (2026-10-30), roughly cheapest first:
    - **Portable launcher** (can come early: small, and makes testing easier).
@@ -73,10 +76,12 @@ Each stage is "done" when it has a checkable result, not just code.
      proves feasible; not yet investigated. Low priority.
    - **Keyboard + mouse.** The PS2 game already supports a USB keyboard and
      mouse, so emulate those IOP USB devices from the PC's real input instead of
-     remapping onto the pad: native mouse aim comes for free.
+     remapping onto the pad: native mouse aim comes for free. **Today the USB stack does not run:** the game's
+     module loader (its memory manager's RPC, sid 0x800) is cut short on purpose before it finishes unpacking the USB drivers,
+     because with them the boot never reached the title (stop 34; `unhandled import usbd:4` at each boot). This item
+     starts with running that stack, or emulating `usbd` itself.
    - **Settings GUI** with the usual PC options (Dear ImGui is already in the
-     build for the debug panel). Internal resolution / filtering depend on the
-     GS backend from stage 5. Two front ends, one settings file next to the exe:
+     build for the debug panel). Internal resolution and filtering are PCSX2 GS options. Two front ends, one settings file next to the exe:
      the launcher (everything set before the game starts) and an in-game
      overlay on a hotkey (default an F key, rebindable; plus a controller combo
      or guide button). The overlay key is consumed by us, never forwarded to the
@@ -89,8 +94,8 @@ Each stage is "done" when it has a checkable result, not just code.
      both the launcher and the overlay (restart-only). It sets the existing `PS2TK_MOVIES=off`, which works today from
      the environment; neither front end exists yet. Before offering it, check it against the movies later in the game:
      so far it has only been run past the opening, and the game's movie call runs the title's function when it is off.
-   - **Resolution and higher frame rates.** Depends on the native renderer
-     (stage 5). Higher internal resolution is the main quality option; a PS2
+   - **Resolution and higher frame rates.** Internal resolution already works: PCSX2's GS renders at 1-8x
+     (`PS2TK_GS_SCALE`, default 4x). Higher internal resolution is the main quality option; a PS2
      game renders fast enough at 4K that upscalers aren't needed. DLSS /
      FSR 2+ are dropped unless that turns out wrong (2026-10-30, user's call);
      an FSR 1-style sharpening pass stays an optional extra. Frame rate: target 60. Measure
@@ -147,61 +152,65 @@ Each stage is "done" when it has a checkable result, not just code.
 ## Known issues (what the playtester sees)
 
 - **Fixed 2026-11-05 (patch 0048):** ~~Gameplay controls broken (2026-11-04, playtester).~~ Cause: `sqrt.s` read $f0 instead of its operand (357 sites). Original report: Vincent
+  drifts left by himself; the left stick does not move him (Y only starts a
+  step animation); shots go straight up whatever the aim; the red reticle
+  shows only now and then; camera rotation works. Host pad was fine
+  (`PS2TK_PAD_LOG=1`) and the bug stayed with `PS2TK_VU0=builtin`. The playtester has since played the whole of
+  chapter 1.
 - **Fixed 2026-11-05 (function map):** ~~Hangs at the first autosave (stop 31).~~ Cause: `tools/find_functions.py` read a data table inside `.text` (0x2df694..) as `jal` instructions, which cut the save routine at 0x23FFD8 into one-word functions. One sat on a branch delay slot, so the code after it (0x24001c) had no entry and save thread 6 died; thread 10 then polled the save slots forever. The finder now rejects a `jal` whose delay slot does not decode or whose target is the delay slot of a call or conditional branch (12 false starts gone, none added). Playtester: the level carries on past the autosave; the log shows one 14256-byte write to `scene000`, which changed on disk.
 - **Fixed 2026-11-06 (code overlays, patch 0054):** ~~First level's final boss does nothing (stop 33).~~ Cause: its AI is in a code overlay the game loads from the disc at runtime, and the recompile only knew the ELF, so the entry ran the title's function. `tools/recomp_overlays.py` now recompiles the overlays and `runtime/overlay_swap.cpp` swaps them in. The playtester beat the boss. Temporary saves made before the fix keep it idle.
-- **Boot overlay not run (2026-11-06):** overlay f68b7a81, entered once at boot, stops IOP modules and loads new ones from inside itself. The port's IOP cannot run the second (modload 20/21 are unhandled imports), so it stays left out, as the port has always run. The first level plays to its end without it. To find out: what it should have changed, and whether later levels need it.
-- **Other boss overlays untested (2026-11-06):** 17 overlays are swapped in, and only Dragonfly GL's has run. Watch for `[overlay]` and `missing-target` lines when a new boss or scene misbehaves, and record each boss in the toolkit's Boss AI tracker.
+- **Fixed 2026-11-06 (stop 34):** ~~Boot overlay not run.~~ Overlay f68b7a81 is the game's movie player; its
+  (2, 1) entry is movie id 2, the opening. Since stop 34 (patch 0055) the port's IOP can stop and load the modules it
+  swaps, so it runs like the others (`NO_SWAP` in `tools/recomp_overlays.py` is empty).
+- **Other code overlays untested (2026-11-07):** 18 overlays are recompiled and swapped in, and two have run in any
+  log: the movie player (f68b7a81) and Dragonfly GL's AI (3a7b196a). Watch for `[overlay]` and `missing-target`
+  lines when a new boss or scene misbehaves, and record each boss in the toolkit's Boss AI tracker.
 - **Map general enemy AI (later, after stop 33; requested 2026-11-05):** record the first level's enemy types and how their AI runs, so they can be worked on if needed. The playtester can replay the level for a capture. Starting point: the object table in the toolkit's stop 33 notes.
 - **Saving icon barely visible (2026-11-05, playtester):** the playtester thinks it does appear and the save is just too quick to see. Each save finishes within a frame or so because card calls complete immediately in the port. Polish only: card calls could be made to take a realistic time.
 - **Game and Claude desktop closed together during that playtest (2026-11-05, playtester):** the game's log stops mid-play with no error at 18:28:28 after 60 fields/s throughout; Windows has no crash record or GPU reset for it. The game was started from the Claude app, so it most likely went down with the app, but that is not proven. Watch for it in later playtests.
 - **Fixed 2026-11-05 (stop 32, no PS2Recomp patch):** ~~No settings window on New Game.~~ Config is a first-run screen, and the port's card already held a save from 2026-11-01, so it was skipped. With an empty card it opened, but OK then froze the title screen: 7 "potential self-modifying code" nops from `ps2_analyzer` in `config/doc.toml` had removed plain stores, and one left a stale pointer that was deleted twice. All 7 removed; the playtester confirmed the fix.
 - **Fixed 2026-11-05 (patch 0051):** ~~Rainbow soldiers (stop 30).~~ Cause: VIF1 UNPACK skipped CL=0 fills, which read no source data but write ROW/COL, so the colour slots kept stale skinning normals. Playtester: no rainbow colours from the rooftop to the first autosave.
 - **Fixed 2026-11-05 (patch 0050):** ~~Vincent clips through the first ladder (stop 29).~~ Cause: the runtime's VIF0 UNPACK skipped 16/8-bit formats and mask/mode and ended packets at MSCAL/MSCNT, so the game's collision data never reached VU0 and the head-height wall test after each rung found nothing (climb-off after one rung).
-  drifts left by himself; the left stick does not move him (Y only starts a
-  step animation); shots go straight up whatever the aim; the red reticle
-  shows only now and then; camera rotation works. Host pad is fine
-  (`PS2TK_PAD_LOG=1`: one "Xbox Controller", sticks rest at 0.00, full
-  range) and the bug stays with `PS2TK_VU0=builtin`, so it is in the game's
-  input path: next, check what the game reads (scePadRead / scePadInfoMode /
-  analog mode and the data layout our HLE pad stubs return) against PCSX2.
 - **Fixed:** ~~Red flash for a few frames on scene changes / loads.~~ Gone in the playtest of 2026-11-05, and the playtester confirmed on 2026-11-06 that it is solved. Probably the FPU / VU0 fixes in patch 0048 (not proven).
 - **Fixed 2026-11-06 (stop 35, patches 0057, 0058):** ~~screeching and beeping in menu and gameplay sound~~ and the slow,
   crunchy gameplay sound that was left after it. The playtester confirmed that menu music, movies, cutscenes, dialogue and
   gameplay sound are right. Sound is on by default now (`PS2TK_AUDIO=off`).
-- **Fights run below 60.** The Dragonfly GL fight runs at 52-57 fields/s, and the playtester's fights at 45-57. In the same
-  fight, logs show 55-59 before stop 34 (patch 0055) and 52-56 after it, not traced yet. Below 60 the sound and the game both
-  run slow, so this is what is left of the "slow" in gameplay sound.
+- **Fights run below 60.** The Dragonfly GL fight runs at 52-57 fields/s, and the playtester's fights at 45-57. Below 60
+  the sound and the game both run slow, so this is what is left of the "slow" in gameplay sound. **Not shown: that
+  fights got slower at stop 34.** An earlier note said so (55-59 before patch 0055, 52-56 after), but the "before" runs
+  used 1x resolution and the "after" runs 4x, and the playtester's own 4x fight from before stop 34 already dipped to
+  50.7 (state report, 2026-11-07). Settle it with like-for-like runs on today's build: 1x and 4x, `PS2TK_GS_STATS=1`,
+  one with `DOD_GS_FIELD_OFFSET=keep`, and a fresh profile.
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
   and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
-- **Picture shifted and cropped, ghosting on both edges.** Cause of the
-  wrap/ghosting fixed 2026-11-01 (stop 23, patch 0018); layout to confirm.
+- **Fixed (stop 23, then PCSX2's GS):** ~~Picture shifted and cropped, ghosting on both edges.~~ The wrap/ghosting was
+  fixed 2026-11-01 (patch 0018); the layout is right on PCSX2's GS (default since 2026-11-04).
   Original report (2026-10-31,
   2026-10-31: right side first, then "wrapping over and over" on the left):
   the main menu shows the logo top-right and the menu cut off at the bottom.
   Likely the display region (DISPFB/DISPLAY offset, width, magnification)
   read wrong; the frame is 512 wide, the window shows 640. Stop 23.
-- **Input lag** (2026-10-31): pad input moves the menu cursor, but late.
-  Measured 2026-11-01: the menu runs 8–15 fps (60 on real hardware).
-- **Up/down jitter** (2026-11-01): fixed by patch 0019.
-- **Tutorial Menu "hangs"** on an empty window (2026-11-01, stop 24): not a
-  hang; font text wasn't drawn. Fixed by patch 0025 (2026-11-01).
-- **Training Mode shows a red screen** (2026-11-01, stop 25): a transition;
-  after ~110 s of grey the first 3D scene appears. The long load is open.
-- **3D a "jagged mess of rainbow colors"** (playtester, 2026-11-02, Game
+- **Fixed (speed work, 2026-11-04/05):** ~~Input lag~~ (2026-10-31): pad input moved the menu cursor late because the
+  menu ran 8–15 fps; it runs at 60 now.
+- **Fixed:** ~~Up/down jitter~~ (2026-11-01): patch 0019.
+- **Fixed:** ~~Tutorial Menu "hangs"~~ on an empty window (2026-11-01, stop 24): not a
+  hang; font text wasn't drawn. Fixed by patch 0025 (2026-11-01). Not rechecked since 2026-11-03.
+- **Training Mode: red screen, then a ~110 s load** (2026-11-01, stop 25): the red was a transition. The long load
+  was measured before the speed work and has **not been rechecked** (Training Mode was last run on 2026-11-03).
+- **Fixed:** ~~3D a "jagged mess of rainbow colors"~~ (playtester, 2026-11-02, Game
   Start and Training Mode): most geometry collapsed to points (wrong
-  `sceVu0MulMatrix` order). Fixed by patch 0026; Game Start to recheck.
-- **Game Start: prologue breaks, then freezes on garbage** (2026-11-02,
+  `sceVu0MulMatrix` order). Fixed by patch 0026; Game Start has been played through since.
+- **Fixed:** ~~Game Start: prologue breaks, then freezes on garbage~~ (2026-11-02,
   stop 26): fixed by patches 0027/0028 (VU0 vf0 and MAC flags); the
-  prologue plays. The smoke is fine once it builds up. Open: the prologue
-  runs below real time (VU1 interpreter ~100% of the game thread; patch
-  0029 takes ~14% off). The incomplete packets were a VIF stream desync
-  (CL=0), fixed by patch 0030: 0 overflows.
-- **Rainbow soldiers in the prologue's town scene** (2026-11-02): ~~wrong
-  texture/palette or environment map~~ wrong vertex colours, fixed by patch 0051 (stop 30). The flat yellow triangle
-  top right reported with them was not looked at on 2026-11-05.
-- **Red tint over the first Training Mode corridor shots** (2026-11-02):
-  a bug; fixed by patches 0027/0028.
-- **Visible interlacing scanlines** (playtester, 2026-11-03): the game renders
+  prologue plays. The incomplete packets were a VIF stream desync
+  (CL=0), fixed by patch 0030. The prologue ran below real time then; it runs at 60 since VU1 moved to microVU
+  (2026-11-04) and the pacing work (2026-11-05).
+- **Fixed:** ~~Rainbow soldiers in the prologue's town scene~~ (2026-11-02): wrong vertex colours, fixed by patch 0051
+  (stop 30). **Not checked:** the flat yellow triangle top right reported with them; it may have gone with the
+  renderer change. Ask the playtester.
+- **Fixed:** ~~Red tint over the first Training Mode corridor shots~~ (2026-11-02): patches 0027/0028.
+- **Visible interlacing scanlines** (playtester, 2026-11-03, **on the old software renderer; not rechecked** since PCSX2's
+  GS became the default on 2026-11-04, which shows the fields progressive): the game renders
   interlaced fields (half the lines per frame). Options: blend the two fields
   (deinterlace in the presenter) or make the game render full frames (a
   "no-interlace" patch, as PCSX2's widescreen/no-interlace patch sets do);
@@ -210,8 +219,9 @@ Each stage is "done" when it has a checkable result, not just code.
 - **HD texture pack** (2026-11-03, for later): a 4K AI-upscaled PCSX2 pack for
   this disc (folder `SLUS-21419`) by 1vierock, now offered through
   [the creator's page](https://sites.google.com/view/vierockretrohd/ps2/ff7-dirge)
-  (Ko-fi). Needs PCSX2-style texture hashing and a renderer above native
-  resolution; players supply the pack themselves, never bundled.
+  (Ko-fi). PCSX2's GS, now the renderer, brings PCSX2's texture hashing and rendering above native resolution, and
+  `PS2TK_GS_TEXTURES=<folder>` loads a pack; **not tested yet** (parked until the game is playable, the playtester's
+  choice). Players supply the pack themselves, never bundled.
   **Release plan:** the launcher (or installer) offers an optional "add HD
   texture pack" drop-in step, and links to the creator's page as the place to
   get it, with credit. The port works the same without a pack.
@@ -242,21 +252,16 @@ Each stage is "done" when it has a checkable result, not just code.
   PCSX2-style layout the texture loader reads. Nothing derived from the game
   is distributed, as with building from the player's own ISO. Hard parts:
   coverage (only drawn textures get dumped), cleanup (alpha edges, text/HUD,
-  tiling seams) and GPU time. Needs texture replacement (PCSX2-style hashing;
-  BT3-Recomp has it) and rendering above native resolution first.
-- **Speed** (playtester, 2026-11-03): "the speed of everything is atrocious".
-  Done 2026-11-04: PCSX2's microVU through kzvu (VU1 went from ~100% of the
-  game thread to ~3%; the game thread now waits 75% of the time). Next from Fixer:
-  SPU2 (sound), IPU (movies), PCSX2 hardware GS. Earlier candidates (hctp
-  compiled VU1, BT3 generator, paraLLEl-GS) stay as fallbacks. See the
-  toolkit's docs/other-recomps.md.
-- **Missing: opening cinematic, menu backdrop, some menu effects**
-  (2026-11-01). The first two are probably video playback (stage 6).
-- **Menu offset and missing background** (2026-11-01, against PS2 footage):
-  content ~64 px right and ~100 px down; background art and the opening
-  movie missing (movies need the IPU MPEG decoder, stage 6). The movie and the backdrop show since 2026-11-06.
-- **No audio yet** (2026-10-31): the sound driver runs, but nothing reaches
-  the PC's output; stage 6.
+  tiling seams) and GPU time. Texture dumping and replacement come with PCSX2's GS (untested here).
+- **Fixed for all but heavy fights:** ~~Speed~~ (playtester, 2026-11-03): "the speed of everything is atrocious".
+  2026-11-04: PCSX2's microVU through kzvu (VU1 from ~100% of the game thread to ~3%), then PCSX2's hardware GS;
+  2026-11-05: patches 0041, 0044, 0046, 0047, a steady 60 outside fights. Sound (SPU2) and movies (IPU) came after.
+  What is left: "Fights run below 60" above.
+- **Fixed:** ~~Missing: opening cinematic, menu backdrop, some menu effects~~ (2026-11-01). The backdrop and position
+  are right on PCSX2's GS (2026-11-04); the opening movie plays since 2026-11-06 (stop 34).
+- **Fixed:** ~~Menu offset and missing background~~ (2026-11-01, against PS2 footage): the software GS's fault; right
+  on PCSX2's GS.
+- **Fixed:** ~~No audio yet~~ (2026-10-31): sound since patches 0038/0040, right since stop 35 (2026-11-06).
 - ~~Garbled logo lettering~~: the finished logo (run 87, 120 s) is clean;
   the earlier garbled look was probably the logo mid-animation.
 
@@ -275,7 +280,8 @@ Each stage is "done" when it has a checkable result, not just code.
 
 ## Open decisions
 
-- **Graphics API.** PS2Recomp's runtime currently draws through raylib/OpenGL. Keep that, or move to Vulkan / D3D12 later.
+- ~~**Graphics API.**~~ Settled by using PCSX2's GS (DX11 by default, DX12 available in `pcsx2gs.dll`). raylib still
+  opens the window and runs the debug panel.
 
 ## Long-term direction (agreed 2026-11-04)
 
@@ -283,7 +289,8 @@ Each stage is "done" when it has a checkable result, not just code.
   the static recompilation. Afterwards, decompile and override only the functions a PC feature needs (true 60 fps:
   timing code; widescreen: camera / HUD; controls: input), through PS2Recomp's function overrides. A full matching
   decompilation is not planned unless a community effort for DoC appears; we would then adopt it piece by piece.
-- **Base: possibly PS2Recomp-Fixer later.** Keep taking Fixer's pieces (microVU done; hardware GS, SPU2, IPU next) into
+- **Base: possibly PS2Recomp-Fixer later.** Keep taking Fixer's pieces (microVU, hardware GS and SPU2 done; the IPU
+  came from KillzoneRecomp's kzipu instead) into
   our tree and testing each on DoC. If we end up carrying most of Fixer, dry-run DoC on Fixer plus our DoC-only fixes
   (alarm syscalls, LoadImage, MulMatrix, CL=0, VCLIP) in a separate folder, compare title / menu / Tutorial /
   prologue with the current build, and switch only if it is at least as good. The toolkit stays documented against

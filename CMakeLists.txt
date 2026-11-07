@@ -157,7 +157,7 @@ else()
     message(STATUS "IPU: none, no movies (no kzipu.lib at ${DOC_KZIPU_LIB})")
 endif()
 
-# PCSX2's GS (work in progress, docs/pcsx2gs-plan.md in the toolkit): the bridge from PS2Recomp-Fixer. It loads
+# PCSX2's GS (the default renderer; docs/pcsx2gs-plan.md in the toolkit): the bridge from PS2Recomp-Fixer. It loads
 # pcsx2gs.dll at run time and falls back to the software GS without it.
 option(DOC_PCSX2_GS "Build the PCSX2 GS bridge" ON)
 if(DOC_PCSX2_GS AND WIN32)

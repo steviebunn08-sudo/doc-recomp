@@ -1,3 +1,5 @@
+// Ours (doc-recomp): copied from PS2Recomp-Fixer (She39, GPL-3.0), see README.md. "dod" / "DoD" / DOD_* here mean
+// Fixer's reference game, Shin Onimusha: Dawn of Dreams, not Dirge of Cerberus; comments about "DoD" describe that game.
 #pragma once
 
 // [DoD] PCSX2's GS (hardware renderer, pcsx2gs.dll built from third_party/src/pcsx2gs, the Urban Reign port's

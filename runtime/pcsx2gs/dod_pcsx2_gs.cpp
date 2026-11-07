@@ -1,3 +1,5 @@
+// Ours (doc-recomp): copied from PS2Recomp-Fixer (She39, GPL-3.0), see README.md. "dod" / "DoD" / DOD_* here mean
+// Fixer's reference game, Shin Onimusha: Dawn of Dreams, not Dirge of Cerberus; comments about "DoD" describe that game.
 // [DoD] PCSX2's GS as the image source (dod_pcsx2_gs.h). Adapted from the Urban Reign port's gs_pcsx2_backend.cpp
 // (github.com/thiagordsfx/urban-reign-recomp, GPL-3.0): same DLL interface and child window; here the raw GIF is
 // taken per path where the runtime submits it (PS2Memory::submitGifPacket) instead of through a raster back end, so

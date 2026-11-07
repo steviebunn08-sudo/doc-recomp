@@ -1,4 +1,5 @@
 diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index 02197ec..4c4420b 100644
 --- a/ps2xIOP/src/emulator/iop_emulator.cpp
 +++ b/ps2xIOP/src/emulator/iop_emulator.cpp
 @@ -19,6 +19,9 @@
@@ -43,38 +44,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
  
              if (iequals(call.library, "sysmem") && sysmem.dispatchImport(call.ordinal, cpu))
                  return ImportDisposition::Handled;
-@@ -308,14 +336,92 @@ namespace ps2x::iop::detail
-                     break;
-                 }
-             }
-+            if (iequals(call.library, "modload") || iequals(call.library, "ioman") || iequals(call.library, "sysmem"))
-+            {
-+                static uint32_t traced = 0u;
-+                if (traced++ < 64u)
-+                {
-+                    std::ostringstream out;
-+                    out << "[IOP] " << call.library << ':' << std::dec << call.ordinal;
-+                    if (iequals(call.library, "ioman") && call.ordinal == 4u)
-+                    {
-+                        std::string path;
-+                        for (uint32_t i = 0; i < 128u; ++i)
-+                        {
-+                            const uint8_t c = read8(a0 + i);
-+                            if (!c)
-+                                break;
-+                            path.push_back(static_cast<char>(c));
-+                        }
-+                        out << " \"" << path << "\"";
-+                    }
-+                    out << " a0=0x" << std::hex << a0
-+                        << " a1=0x" << cpu.gpr[5] << " a2=0x" << cpu.gpr[6] << " a3=0x" << cpu.gpr[7]
-+                        << " ra=0x" << cpu.gpr[31];
-+                    log(LogLevel::Info, out.str());
-+                }
-+            }
-             if (iequals(call.library, "modload") && call.ordinal == 13u)
-             {
-                 checkKelfPathCallback = {a0, cpu.gpr[28]};
+@@ -314,6 +342,50 @@ namespace ps2x::iop::detail
                  setV0(0);
                  return ImportDisposition::Handled;
              }
@@ -123,20 +93,9 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
 +                return ImportDisposition::Handled;
 +            }
              if (iequals(call.library, "ioman") && ioman.dispatchImport(call.ordinal, cpu, *this))
-+            {
-+                static uint32_t tracedResults = 0u;
-+                if (tracedResults++ < 64u)
-+                {
-+                    std::ostringstream out;
-+                    out << "[IOP]   ioman:" << std::dec << call.ordinal << " -> " << static_cast<int32_t>(cpu.gpr[2]);
-+                    log(LogLevel::Info, out.str());
-+                }
                  return ImportDisposition::Handled;
-+            }
              if (iequals(call.library, "sifman"))
-             {
-                 return rpc.dispatchSifManImport(call.ordinal, cpu)
-@@ -641,6 +747,122 @@ namespace ps2x::iop::detail
+@@ -641,6 +713,122 @@ namespace ps2x::iop::detail
              return result;
          }
  
@@ -260,7 +219,7 @@ diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_em
          {
              std::vector<uint8_t> image;
 diff --git a/ps2xIOP/src/emulator/services/iop_rpc.cpp b/ps2xIOP/src/emulator/services/iop_rpc.cpp
-index cf4fdc6..72f682c 100644
+index cf4fdc6..185f894 100644
 --- a/ps2xIOP/src/emulator/services/iop_rpc.cpp
 +++ b/ps2xIOP/src/emulator/services/iop_rpc.cpp
 @@ -7,8 +7,11 @@
@@ -288,7 +247,7 @@ index cf4fdc6..72f682c 100644
              if (server.serverData != 0u)
              {
                  m_memory.write32(server.serverData + 0x20u, server.sid);
-@@ -244,9 +253,39 @@ namespace ps2x::iop::detail
+@@ -244,9 +253,38 @@ namespace ps2x::iop::detail
              m_kernel.sleepCurrent(cpu);
              setV0(0);
              return true;
@@ -316,13 +275,12 @@ index cf4fdc6..72f682c 100644
 +                                                                       static_cast<std::streamsize>(scratch.size()));
 +                }
 +            }
-+            static uint32_t logged = 0u;
-+            if (logged++ < 16u)
++            if (!ok)
 +            {
 +                std::ostringstream out;
-+                out << "[IOP] sceSifGetOtherData ee=0x" << std::hex << src << " -> iop=0x" << dest
-+                    << " size=0x" << size << (ok ? "" : " FAILED");
-+                m_host.log(LogLevel::Info, out.str());
++                out << "[IOP] sceSifGetOtherData ee=0x" << std::hex << src << " -> iop=0x" << dest << " size=0x" << size
++                    << " FAILED";
++                m_host.log(LogLevel::Warning, out.str());
 +            }
 +            setV0(ok ? 0u : static_cast<uint32_t>(-1));
              return true;
@@ -330,20 +288,3 @@ index cf4fdc6..72f682c 100644
          case 24: // RemoveRpc
          {
              const uint32_t serverData = cpu.gpr[4];
-@@ -281,6 +320,16 @@ namespace ps2x::iop::detail
-             return result;
- 
-         RpcServer &server = serverIt->second;
-+        {
-+            static uint32_t logged = 0u;
-+            if (logged++ < 64u)
-+            {
-+                std::ostringstream out;
-+                out << "[IOP] rpc sid=0x" << std::hex << request.sid << " fn=" << std::dec << request.function
-+                    << " send=" << request.send.size << " recv=" << request.receive.size;
-+                m_host.log(LogLevel::Info, out.str());
-+            }
-+        }
-         if (request.send.size != 0u && server.buffer != 0u)
-         {
-             const uint32_t copySize = std::min<uint32_t>(request.send.size, IopMemory::RamSize - std::min(server.buffer, IopMemory::RamSize));
