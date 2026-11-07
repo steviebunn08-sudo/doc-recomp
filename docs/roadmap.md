@@ -167,7 +167,7 @@ Each stage is "done" when it has a checkable result, not just code.
   lines when a new boss or scene misbehaves, and record each boss in the toolkit's Boss AI tracker.
 - **Map general enemy AI (later, after stop 33; requested 2026-11-05):** record the first level's enemy types and how their AI runs, so they can be worked on if needed. The playtester can replay the level for a capture. Starting point: the object table in the toolkit's stop 33 notes.
 - **Saving icon barely visible (2026-11-05, playtester):** the playtester thinks it does appear and the save is just too quick to see. Each save finishes within a frame or so because card calls complete immediately in the port. Polish only: card calls could be made to take a realistic time.
-- **Game and Claude desktop closed together during that playtest (2026-11-05, playtester):** the game's log stops mid-play with no error at 18:28:28 after 60 fields/s throughout; Windows has no crash record or GPU reset for it. The game was started from the Claude app, so it most likely went down with the app, but that is not proven. Watch for it in later playtests.
+- **Game and Claude desktop closed together during that playtest (2026-11-05, playtester):** the game's log stops mid-play with no error at 18:28:28 after 60 fields/s throughout; Windows has no crash record or GPU reset for it. The game was started from the Claude app, so it most likely went down with the app, but that is not proven. Watch for it in later playtests. Playtester, 2026-11-07: it has not happened again.
 - **Fixed 2026-11-05 (stop 32, no PS2Recomp patch):** ~~No settings window on New Game.~~ Config is a first-run screen, and the port's card already held a save from 2026-11-01, so it was skipped. With an empty card it opened, but OK then froze the title screen: 7 "potential self-modifying code" nops from `ps2_analyzer` in `config/doc.toml` had removed plain stores, and one left a stale pointer that was deleted twice. All 7 removed; the playtester confirmed the fix.
 - **Fixed 2026-11-05 (patch 0051):** ~~Rainbow soldiers (stop 30).~~ Cause: VIF1 UNPACK skipped CL=0 fills, which read no source data but write ROW/COL, so the colour slots kept stale skinning normals. Playtester: no rainbow colours from the rooftop to the first autosave.
 - **Fixed 2026-11-05 (patch 0050):** ~~Vincent clips through the first ladder (stop 29).~~ Cause: the runtime's VIF0 UNPACK skipped 16/8-bit formats and mask/mode and ended packets at MSCAL/MSCNT, so the game's collision data never reached VU0 and the head-height wall test after each rung found nothing (climb-off after one rung).
@@ -175,12 +175,24 @@ Each stage is "done" when it has a checkable result, not just code.
 - **Fixed 2026-11-06 (stop 35, patches 0057, 0058):** ~~screeching and beeping in menu and gameplay sound~~ and the slow,
   crunchy gameplay sound that was left after it. The playtester confirmed that menu music, movies, cutscenes, dialogue and
   gameplay sound are right. Sound is on by default now (`PS2TK_AUDIO=off`).
-- **Fights run below 60.** The Dragonfly GL fight runs at 52-57 fields/s, and the playtester's fights at 45-57. Below 60
-  the sound and the game both run slow, so this is what is left of the "slow" in gameplay sound. **Not shown: that
-  fights got slower at stop 34.** An earlier note said so (55-59 before patch 0055, 52-56 after), but the "before" runs
-  used 1x resolution and the "after" runs 4x, and the playtester's own 4x fight from before stop 34 already dipped to
-  50.7 (state report, 2026-11-07). Settle it with like-for-like runs on today's build: 1x and 4x, `PS2TK_GS_STATS=1`,
-  one with `DOD_GS_FIELD_OFFSET=keep`, and a fresh profile.
+- **Fights run below 60 (stop 36, measured 2026-11-07).** The Dragonfly GL fight runs at a median of about 55
+  fields/s, and the playtester's fights at 45-57. Below 60 the sound and the game both run slow. Like-for-like
+  scripted runs on build 9b01edf (8 runs, minimised, sound and movies off; full account in the toolkit's game note,
+  stop 36) show:
+  - **Stop 34 did not slow fights by 3 fields/s.** At 1x, today's fight medians are 55.0 and 56.4; the same fight
+    before stop 34 was 57.0. The gap is at most about 1 field/s, the same as between two identical runs today.
+  - **4x resolution costs about 1 field/s** (4x medians 54.5-56.0). The renderer thread is idle about 65% of the
+    fight, so lowering the default would gain little.
+  - **The field-offset fix does nothing for Dirge and costs about 1.5-2 fields/s.** It never changed a single
+    command from boot to the end of the fight: Dirge's fields carry no half-line offset there. With it off
+    (`DOD_GS_FIELD_OFFSET=keep`) the fight's medians are 56.6 and 56.9. Turning it off by default waits for the
+    playtester's OK.
+  - **The game thread is the limit.** It is never idle in the fight. It waits for the renderer 5-7% of the time,
+    mostly because the game reads GS memory back 150-220 times a second and each read waits for the renderer
+    to catch up. Its own time: recompiled game code 30%, the IOP and SPU2 11%, function lookups (hash maps) 9%, VIF1
+    5%.
+  - Next, cheapest first: field-offset fix off by default, the IOP/SPU2 on its own thread, direct lookup tables,
+    fewer readback waits.
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
   and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
 - **Fixed (stop 23, then PCSX2's GS):** ~~Picture shifted and cropped, ghosting on both edges.~~ The wrap/ghosting was
@@ -206,15 +218,12 @@ Each stage is "done" when it has a checkable result, not just code.
   (CL=0), fixed by patch 0030. The prologue ran below real time then; it runs at 60 since VU1 moved to microVU
   (2026-11-04) and the pacing work (2026-11-05).
 - **Fixed:** ~~Rainbow soldiers in the prologue's town scene~~ (2026-11-02): wrong vertex colours, fixed by patch 0051
-  (stop 30). **Not checked:** the flat yellow triangle top right reported with them; it may have gone with the
-  renderer change. Ask the playtester.
+  (stop 30). The flat yellow triangle top right reported with them: the playtester has not seen it since 2 Nov
+  (asked 2026-11-07).
 - **Fixed:** ~~Red tint over the first Training Mode corridor shots~~ (2026-11-02): patches 0027/0028.
-- **Visible interlacing scanlines** (playtester, 2026-11-03, **on the old software renderer; not rechecked** since PCSX2's
-  GS became the default on 2026-11-04, which shows the fields progressive): the game renders
-  interlaced fields (half the lines per frame). Options: blend the two fields
-  (deinterlace in the presenter) or make the game render full frames (a
-  "no-interlace" patch, as PCSX2's widescreen/no-interlace patch sets do);
-  check how gta-vcs-recomp and BT3-Recomp handle it first.
+- **Fixed (PCSX2's GS, 2026-11-04):** ~~Visible interlacing scanlines~~ (playtester, 2026-11-03, on the old software
+  renderer). PCSX2's GS shows the fields progressive; the playtester confirmed on 2026-11-07 that the scanlines are gone.
+  The field-offset fix had no part in it: it never fires for Dirge (stop 36).
 - **Fixed:** ~~Subtitles missing.~~ The playtester confirmed on 2026-11-06 that they work, and links it to restoring the first-run Config window (stop 32), where the game's Subtitles option is set.
 - **HD texture pack** (2026-11-03, for later): a 4K AI-upscaled PCSX2 pack for
   this disc (folder `SLUS-21419`) by 1vierock, now offered through
