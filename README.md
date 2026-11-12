@@ -30,8 +30,10 @@ compiled together with a runtime that stands in for the rest of the console
 
 *Updated at each milestone. Last update: 2026-11-11 (stop 39: the IOP and SPU2 run on their own thread by default, so heavy fights reach 60 fields/s; the playtester confirmed menu, movie and fight sound).*
 
-**Early but playable: chapter 1 plays from the opening movie to the end of its final boss**, with picture, sound,
-subtitles, controls and saves, on the playtester's PC. Nothing past chapter 1 has been tried yet, and the build has
+**Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
+playtester's PC (chapter 2 since 2026-11-11; open: vehicles jitter a little in its in-engine cutscenes). Nothing past
+chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F9) shows a stats box, `scriptsecord_game.ps1` records
+the game window and `toolsideo_tools.py` reads the recording. The build has
 only ever been set up on that one PC (see "Getting started").
 
 | Area | State |

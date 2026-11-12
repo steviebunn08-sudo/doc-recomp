@@ -1,0 +1,90 @@
+Ours (stop 40, 2026-11-11; code written by Claude, an AI). Counters for the port's on-screen stats box (PS2TK_OSD=1,
+F9 toggles; runtime/pcsx2gs/pcsx2gs_glue.cpp) and the [gs-stats] log line: game frames handed to the display
+(sceGsSwapDBuff / sceGsSwapDBuffDc calls) with the longest host gap between two, sceGsSyncV calls, and sound gaps.
+DOD_FPS's "game frames/s" counts DISPFB changes and reads 0 in Dirge of Cerberus; these counters replace it.
+
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+index 4fba93a..79df525 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+@@ -4,6 +4,33 @@
+ #include "runtime/gs/ps2_gs_common.h"
+ #include "runtime/gs/ps2_gs_psmct16.h"
+ #include "runtime/ee_scheduler.h"
++#include <atomic>
++#include <chrono>
++
++// Patch 0061 (ours): game frame counters for the port's on-screen stats (PS2TK_OSD) and the [gs-stats] log line.
++// A swap is a game frame handed to the display; the gap is the longest host time between two swaps since the last read.
++std::atomic<uint64_t> g_ps2tkGsSwaps{0};
++std::atomic<uint64_t> g_ps2tkGsSyncVs{0};
++std::atomic<uint64_t> g_ps2tkGsSwapMaxGapNs{0};
++
++namespace
++{
++    void ps2tkNoteSwap()
++    {
++        static std::chrono::steady_clock::time_point last{};
++        const auto now = std::chrono::steady_clock::now();
++        if (last.time_since_epoch().count() != 0)
++        {
++            const uint64_t gap = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count());
++            uint64_t seen = g_ps2tkGsSwapMaxGapNs.load(std::memory_order_relaxed);
++            while (gap > seen && !g_ps2tkGsSwapMaxGapNs.compare_exchange_weak(seen, gap, std::memory_order_relaxed))
++            {
++            }
++        }
++        last = now;
++        g_ps2tkGsSwaps.fetch_add(1u, std::memory_order_relaxed);
++    }
++}
+ 
+ namespace ps2_stubs
+ {
+@@ -1143,6 +1170,7 @@ namespace ps2_stubs
+ 
+     void sceGsSwapDBuffDc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        ps2tkNoteSwap(); // patch 0061
+         const uint32_t envAddr = getRegU32(ctx, 4);
+         const uint32_t which = getRegU32(ctx, 5) & 1u;
+ 
+@@ -1201,6 +1229,7 @@ namespace ps2_stubs
+ 
+     void sceGsSwapDBuff(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        ps2tkNoteSwap(); // patch 0061
+         const uint32_t envAddr = getRegU32(ctx, 4);
+         const uint32_t which = getRegU32(ctx, 5) & 1u;
+ 
+@@ -1297,6 +1326,7 @@ namespace ps2_stubs
+ 
+     void sceGsSyncV(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        g_ps2tkGsSyncVs.fetch_add(1u, std::memory_order_relaxed); // patch 0061
+         ps2_syscalls::WaitVSyncTick(rdram,
+                                     ctx,
+                                     runtime,
+diff --git a/ps2xRuntime/src/lib/ps2_audio.cpp b/ps2xRuntime/src/lib/ps2_audio.cpp
+index 49dcad9..f6d6362 100644
+--- a/ps2xRuntime/src/lib/ps2_audio.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio.cpp
+@@ -7,6 +7,10 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <vector>
++#include <atomic>
++
++// Patch 0061 (ours): sound gaps so far, for the port's on-screen stats (PS2TK_OSD).
++std::atomic<uint32_t> g_ps2tkAudioGaps{0};
+ 
+ namespace
+ {
+@@ -255,6 +259,7 @@ struct PS2AudioBackend::PcmStream
+                 self->tailValid = false;
+                 self->target = std::min(kMaxTarget, self->target + kTargetStep);
+                 ++self->statGaps;
++                g_ps2tkAudioGaps.fetch_add(1u, std::memory_order_relaxed); // patch 0061
+                 break;
+             }
+             const size_t take = std::min<size_t>(frames - done, kHopFrames - self->blockPos);

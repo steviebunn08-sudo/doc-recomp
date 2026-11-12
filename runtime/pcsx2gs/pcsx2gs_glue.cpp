@@ -18,6 +18,10 @@ extern "C" void ps2_ipu_report(void) {}         // Fixer's IPU report (DOD_IPU_R
 #include "runtime/ps2tk_gs_hooks.h"
 
 #include <cstdio>
+#include <algorithm>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -44,6 +48,9 @@ namespace
 // The runtime's wait counters (patch 0047): EeScheduler.cpp and gs_frontend.cpp.
 extern std::atomic<uint64_t> g_ps2tkEePacingWaitNs, g_ps2tkEeIdleWaitNs, g_ps2tkVblankLateNs, g_ps2tkVblanks;
 extern std::atomic<uint64_t> g_ps2tkGsSyncWaitNs;
+// Patch 0061: game frame counters (Kernel/Stubs/GS.cpp) and sound gaps (ps2_audio.cpp).
+extern std::atomic<uint64_t> g_ps2tkGsSwaps, g_ps2tkGsSyncVs, g_ps2tkGsSwapMaxGapNs;
+extern std::atomic<uint32_t> g_ps2tkAudioGaps;
 
 namespace
 {
@@ -67,15 +74,45 @@ namespace
         }();
         static const auto start = std::chrono::steady_clock::now();
         const int sec = static_cast<int>(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        // Ours (stop 40): one sampler a second feeds both the [gs-stats] log line (every 5 s, as before) and the
+        // on-screen stats box (PS2TK_OSD=1, F9 shows / hides it while the game window has the focus).
         static const bool stats = std::getenv("PS2TK_GS_STATS") != nullptr;
+        static bool osd = [] { const char *v = std::getenv("PS2TK_OSD"); return v && *v && *v != '0'; }();
         static int lastStat = 0;
-        if (stats && sec >= lastStat + 5)
+        static bool f9Was = false;
         {
-            const int span = sec - lastStat;
-            lastStat = sec;
-            static uint64_t lastPresents = 0, lastCalls = 0, lastBytes = 0;
+            const bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+            if (f9 && !f9Was)
+            {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+                if (pid == GetCurrentProcessId())
+                {
+                    osd = !osd;
+                    if (!osd)
+                        dodpcsx2::setOsd(nullptr, 0u, 0.0f, nullptr);
+                }
+            }
+            f9Was = f9;
+        }
+        static const auto sampleStart = std::chrono::steady_clock::now();
+        static auto lastSample = sampleStart;
+        const auto nowSample = std::chrono::steady_clock::now();
+        const double sampleSpan = std::chrono::duration<double>(nowSample - lastSample).count();
+        if ((stats || osd) && sampleSpan >= 1.0)
+        {
+            lastSample = nowSample;
+            // Accumulated for the 5 s log line; the box shows the last second.
+            static double accWait = 0, accPacing = 0, accIdle = 0, accSync = 0, accLate = 0;
+            static uint64_t accVblanks = 0;
+            static uint64_t lastPresents = 0, lastCalls = 0, lastSwaps = 0, lastSyncVs = 0;
+            static uint64_t logPresents = 0, logCalls = 0, logSwaps = 0;
+            static double logGapMs = 0;
             const uint64_t presents = dodpcsx2::presents();
-            const uint64_t calls = g_readFifoCalls.load(), bytes = g_readFifoBytes.load();
+            const uint64_t calls = g_readFifoCalls.load();
+            const uint64_t swaps = g_ps2tkGsSwaps.load(std::memory_order_relaxed);
+            const uint64_t syncVs = g_ps2tkGsSyncVs.load(std::memory_order_relaxed);
+            const double gapMs = g_ps2tkGsSwapMaxGapNs.exchange(0) / 1e6;
             // Game thread time spent waiting for the GS worker (fields in flight, queue full, readback flushes).
             const double waitMs = dodpcsx2::takeGuestWaitNs() / 1e6;
             const double pacingMs = g_ps2tkEePacingWaitNs.exchange(0) / 1e6;
@@ -83,14 +120,44 @@ namespace
             const double syncMs = g_ps2tkGsSyncWaitNs.exchange(0) / 1e6;
             const double lateMs = g_ps2tkVblankLateNs.exchange(0) / 1e6;
             const uint64_t vblanks = g_ps2tkVblanks.exchange(0);
-            std::fprintf(stderr,
-                         "[gs-stats] %d s: %.1f presents/s; game thread waits ms/s: GS worker %.0f, EE pacing %.0f, EE idle "
-                         "%.0f, own GS sync %.0f; VBlank late avg %.2f ms; readbacks %.1f/s\n",
-                         sec, double(presents - lastPresents) / span, waitMs / span, pacingMs / span, idleMs / span,
-                         syncMs / span, vblanks ? lateMs / double(vblanks) : 0.0, double(calls - lastCalls) / span);
+            accWait += waitMs; accPacing += pacingMs; accIdle += idleMs; accSync += syncMs; accLate += lateMs;
+            accVblanks += vblanks;
+            logGapMs = std::max(logGapMs, gapMs);
+            if (osd)
+            {
+                const int t = static_cast<int>(std::chrono::duration<double>(nowSample - sampleStart).count());
+                char text[512];
+                std::snprintf(text, sizeof(text),
+                              "%d:%02d  fields %.0f/s  game frames %.0f/s (longest %.0f ms)\n"
+                              "GS wait %.0f ms/s  VBlank late %.1f ms  readbacks %.0f/s\n"
+                              "EE pacing %.0f  idle %.0f ms/s  sound gaps %u  syncV %.0f/s",
+                              t / 60, t % 60, (presents - lastPresents) / sampleSpan, (swaps - lastSwaps) / sampleSpan,
+                              gapMs, waitMs / sampleSpan, vblanks ? lateMs / double(vblanks) : 0.0,
+                              (calls - lastCalls) / sampleSpan, pacingMs / sampleSpan, idleMs / sampleSpan,
+                              g_ps2tkAudioGaps.load(std::memory_order_relaxed), (syncVs - lastSyncVs) / sampleSpan);
+                dodpcsx2::setOsd(text, 0x000000FFu, 0.55f, nullptr);
+            }
             lastPresents = presents;
             lastCalls = calls;
-            lastBytes = bytes;
+            lastSwaps = swaps;
+            lastSyncVs = syncVs;
+            if (stats && sec >= lastStat + 5)
+            {
+                const int span = sec - lastStat;
+                lastStat = sec;
+                std::fprintf(stderr,
+                             "[gs-stats] %d s: %.1f presents/s; game thread waits ms/s: GS worker %.0f, EE pacing %.0f, EE idle "
+                             "%.0f, own GS sync %.0f; VBlank late avg %.2f ms; readbacks %.1f/s; game frames %.1f/s, longest %.0f ms\n",
+                             sec, double(presents - logPresents) / span, accWait / span, accPacing / span, accIdle / span,
+                             accSync / span, accVblanks ? accLate / double(accVblanks) : 0.0, double(calls - logCalls) / span,
+                             double(swaps - logSwaps) / span, logGapMs);
+                logPresents = presents;
+                logCalls = calls;
+                logSwaps = swaps;
+                logGapMs = 0;
+                accWait = accPacing = accIdle = accSync = accLate = 0;
+                accVblanks = 0;
+            }
         }
         // PS2TK_GS_LINECAP=<s>:<folder> (tests): the bridge's line capture (30 fields of snapshots, the draw table and
         // PCSX2's dump of the draws) once, at that second.

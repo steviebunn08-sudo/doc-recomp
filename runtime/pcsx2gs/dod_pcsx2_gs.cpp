@@ -1030,6 +1030,13 @@ namespace dodpcsx2
             g_api->set_menu(draw, user);
     }
 
+    // Ours (PS2TK_OSD, pcsx2gs_glue.cpp).
+    void setOsd(const char *top, uint32_t topRgba, float topAlpha, const char *bottom)
+    {
+        if (g_api && g_api->set_osd)
+            g_api->set_osd(top, topRgba, topAlpha, bottom);
+    }
+
     // The cursor from Win32 in the GS child window's client area, scaled to the size given to the GS (the image's
     // pixels): the same numbers ImGui lays out with, whatever the DPI awareness, Windows scaling, window size or
     // fullscreen mode. GetAsyncKeyState reads physical buttons, so swapped mouse buttons are swapped back.
@@ -1088,6 +1095,7 @@ namespace dodpcsx2
     uint64_t queuedVsyncs() { return 0u; }
     void cgSubmit(uint32_t, bool) {}
     void setMenu(void (*)(const ::Pcsx2GsUi *, void *), void *) {}
+    void setOsd(const char *, uint32_t, float, const char *) {}
     void menuInput(uint32_t, uint32_t, float) {}
 }
 

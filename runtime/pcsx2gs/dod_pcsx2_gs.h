@@ -69,6 +69,9 @@ namespace dodpcsx2
     // The GS's in-game menu (pcsx2gs_api.h set_menu; the F2 cheat panel, ps2_cheats.cpp): draw runs on the GS
     // thread at every present, null hides it. Any thread.
     void setMenu(void (*draw)(const ::Pcsx2GsUi *ui, void *user), void *user);
+    // Ours (PS2TK_OSD): on-screen text over the image (pcsx2gs_api.h set_osd; top = box at the top left, bottom = a
+    // line at the bottom left; null or "" = none). Any thread.
+    void setOsd(const char *top, uint32_t topRgba, float topAlpha, const char *bottom);
     // Window thread, while a menu is shown: its input. keys / pad are PCSX2GS_KEY_* / PCSX2GS_PAD_* bits held, wheel the
     // notches since the last call; the mouse is read here from Win32 (the cursor in the GS window, in image pixels).
     void menuInput(uint32_t keys, uint32_t pad, float wheel);

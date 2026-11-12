@@ -23,6 +23,8 @@ Each stage is "done" when it has a checkable result, not just code.
    *Status:* done case by case so far (logs, screenshots, the playtester's PCSX2 runs); no trace-compare tool.
 8. **Enhancements.** Resolution, frame rate, widescreen, controls. Last.
    Wishlist (2026-10-30), roughly cheapest first:
+   - **Performance stats box as a setting (Armored Wheels, 2026-11-11).** The corner stats box built for testing
+     (`PS2TK_OSD=1`, F9) becomes an option in the settings GUI of the release.
    - **Portable launcher** (can come early: small, and makes testing easier).
      No argument → use an `.iso` next to the exe (or in `game\`); none or
      several → Windows file picker. Remember the choice in a settings file next
