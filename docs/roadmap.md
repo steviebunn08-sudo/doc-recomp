@@ -202,8 +202,8 @@ Each stage is "done" when it has a checkable result, not just code.
     16 scripted boots with the thread on and movies on reached the menu, and so did the playtester's 11-minute run
     (three movie plays, "menu and sound fine", median 60 fields/s). The 2026-11-07 log shows the movie player waiting
     for its last pictures to leave the display queue, which depends on the vblank and GS FINISH interrupts, not on
-    the IOP. `PS2TK_THREAD_DUMP` (new) will name the broken link if it comes back. Open: the playtester's decision on
-    the default, and the cause.
+    the IOP. `PS2TK_THREAD_DUMP` (new) will name the broken link if it comes back. **The playtester chose to make the
+    thread the default (patch 0060); `PS2TK_IOP_THREAD=off` is the way back.** Open: the cause of that one hang.
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
   and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
 - **Fixed (stop 23, then PCSX2's GS):** ~~Picture shifted and cropped, ghosting on both edges.~~ The wrap/ghosting was

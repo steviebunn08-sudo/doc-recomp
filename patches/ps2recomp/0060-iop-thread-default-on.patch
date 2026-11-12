@@ -1,0 +1,40 @@
+ps2-recomp-toolkit patch 0060 (Dirge of Cerberus stop 39: the IOP/SPU2 thread of patch 0059 on by default).
+
+The playtester's choice after a listening test on 2026-11-11 (thread on, sound on, 11 minutes: menu, movie and fight
+sound fine, median 60 fields/s). PS2TK_IOP_THREAD=off (or 0) runs the IOP on the game thread again, as before patch
+0059. The start-up line "[iop] threaded IOP on" is unchanged, and "[iop] threaded IOP off" is printed when it is off,
+so a log always says which mode ran.
+
+Known and open: on 2026-11-07 one run with the thread on did not load the menu after the opening movie. Stop 39 could
+not reproduce it (19 scripted boots and the playtester's run) and found no cause; see games/SLUS-21419.md, stop 39.
+
+Ours (AI-written with Claude, playtested by Armored Wheels). The thread itself is from PS2Recomp-Fixer by She39, which
+credits KillzoneRecomp patch 0015 by drakolordx7 (see patch 0059).
+
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index fb9fe41..83c652d 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -490,15 +490,20 @@ PS2Runtime::PS2Runtime()
+     m_iopHost = std::make_unique<PS2IopHostAdapter>(*this);
+     m_iopSubsystem = std::make_unique<ps2x::iop::IopSubsystem>(*m_iopHost);
+     // Patch 0059 (threaded IOP, from PS2Recomp-Fixer by She39 / KillzoneRecomp patch 0015): PS2TK_IOP_THREAD=on runs
+-    // the IOP and SPU2 on their own thread, which follows the EE clock and never runs ahead of it. Off by default.
++    // the IOP and SPU2 on their own thread, which follows the EE clock and never runs ahead of it.
++    // Patch 0060: on by default (the playtester's choice, stop 39); PS2TK_IOP_THREAD=off or 0 is the way back.
+     {
+         const char *v = std::getenv("PS2TK_IOP_THREAD");
+-        if (v && (std::strcmp(v, "on") == 0 || std::strcmp(v, "1") == 0))
++        if (!(v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0)))
+         {
+             m_iopHost->setPostSifCommands(true);
+             m_iopSubsystem->enableThread(true);
+             std::fprintf(stderr, "[iop] threaded IOP on (PS2TK_IOP_THREAD)\n");
+         }
++        else
++        {
++            std::fprintf(stderr, "[iop] threaded IOP off (PS2TK_IOP_THREAD)\n");
++        }
+     }
+ 
+     m_eeScheduler = std::make_unique<EeScheduler>(*this);

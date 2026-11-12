@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-11 (stop 39: the one-off "no menu after the movie" hang with the experimental IOP thread could not be reproduced; no game change. The last game change was stop 35 on 2026-11-06, sound right in menus and gameplay).*
+*Updated at each milestone. Last update: 2026-11-11 (stop 39: the IOP and SPU2 run on their own thread by default, so heavy fights reach 60 fields/s; the playtester confirmed menu, movie and fight sound).*
 
 **Early but playable: chapter 1 plays from the opening movie to the end of its final boss**, with picture, sound,
 subtitles, controls and saves, on the playtester's PC. Nothing past chapter 1 has been tried yet, and the build has
@@ -38,13 +38,13 @@ only ever been set up on that one PC (see "Getting started").
 |---|---|
 | Boot | Boots from the ISO through the disc, the game's own I/O-processor modules (sound driver, memory card) and into the game's main loop. The USB keyboard and mouse modules do **not** run: the game's module loader is cut short on purpose before it finishes unpacking a USB driver stack the port can't run yet (stop 34; the log shows `unhandled import usbd:4` twice at each boot) |
 | Graphics | Drawn by **PCSX2's own hardware GS** (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), the default renderer since 2026-11-04, through the bridge from PS2Recomp-Fixer by She39. Title sequence, main menu (right position and backdrop), font text, 3D scenes, cutscenes with subtitles and gameplay with HUD all draw. The old software GS (`PS2TK_GS=soft`) is kept for comparisons; with it the menu is offset and its backdrop is missing |
-| Speed | **A steady 60 fields/s through menus, movies, cutscenes and ordinary gameplay.** Heavy fights still dip: the chapter 1 final boss runs at a median of about 56 fields/s (lowest about 52; 55 before stop 37 turned off Fixer's field-offset fix), and below 60 the game and its sound slow down together instead of stuttering. The game thread is the limit there, not the renderer or the resolution (stop 36). VU1 and VU0 run on PCSX2's microVU (kzvu), the IOP skips its idle scans (0041), EE timers / IOP get time in batches (0044), VIF1 UNPACK has a verified fast path (0046), and every EE wait is paced on one timeline so overruns are made up (0047). PCSX2's shader cache survives rebuilds (fewer first-time hitches at scene changes) |
+| Speed | **A steady 60 fields/s through menus, movies, cutscenes and ordinary gameplay.** Heavy fights too since stop 39: with the IOP and SPU2 on their own thread (now the default) the chapter 1 final boss runs at a median of 60.0 fields/s (lowest about 59; about 56 without it, `PS2TK_IOP_THREAD=off`). Below 60 the game and its sound slow down together instead of stuttering. VU1 and VU0 run on PCSX2's microVU (kzvu), the IOP skips its idle scans (0041), EE timers / IOP get time in batches (0044), VIF1 UNPACK has a verified fast path (0046), and every EE wait is paced on one timeline so overruns are made up (0047). PCSX2's shader cache survives rebuilds (fewer first-time hitches at scene changes) |
 | Audio | **Menu music, movies, cutscenes, dialogue and gameplay sound all sound right** (playtester, 2026-11-06, stop 35). **Sound is on by default** (`PS2TK_AUDIO=off` silences it). The SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040). Music is ATRAC3, decoded by the game's own code on the EE, which needed correct MMI instructions (patch 0057). When the game runs below full speed the sound slows with it at the same pitch instead of breaking up (patch 0058) |
 | Input | A controller drives the menus and **gameplay**: Vincent runs with the left stick, the right stick turns the camera and aim, R1 fires and R2 reloads. The playtester has played the whole of chapter 1 with it (only an Xbox controller tried so far). The broken controls were a recompiler bug: `sqrt.s` read register $f0 instead of its operand, so all 357 square roots in the game (vector lengths, normalisation) were wrong; fixed with PS2Recomp-Fixer's FPU/VU0/MMI fixes (patch 0048). LT/RT reach the game as L2/R2 (patch 0045). No keyboard or mouse yet |
 | Movies | **The opening movie plays with its sound** (2026-11-06, playtester confirmed): the game's own player runs as recompiled code on PCSX2's IPU (kzipu, from KillzoneRecomp). Start skips it, it returns to the logo and menu, and the menu's idle replay works. `PS2TK_MOVIES=off` skips it entirely. Movies later in the game (up to 15 more) are not checked yet. The SQUARE ENIX logo before it shows too (`runtime/game_fixes.cpp`; playtester confirmed 2026-11-07) |
 | Saves | **The first-run flow works** (2026-11-05): a new game on an empty card asks to create save data, shows the autosave notice and the Config window, then starts the game; later launches show the Load screen and skip Config. Save files have the same names and sizes as on PCSX2's card. **Autosaves work** (stop 31): the first in-level autosave writes `scene000` and the level carries on. Loading works too: the playtester loaded the autosave and a temporary save made later |
 | Bosses | The chapter 1 mid-boss (Dragonfly) and final boss (Dragonfly GL) both fight and can be beaten. The final boss's AI is a code overlay the game loads from the disc; 18 such overlays are recompiled and swapped in (stop 33), and two of them have run so far (the movie player and that boss) |
-| Open | Heavy fights below 60; chapters 2 onward, later movies, Training Mode and the Tutorial not rechecked; USB keyboard and mouse; a setup on another PC (only ever tried on the playtester's). The full list is in [docs/roadmap.md](docs/roadmap.md) |
+| Open | The cause of one hang seen once with the IOP thread (stop 39); chapters 2 onward, later movies, Training Mode and the Tutorial not rechecked; USB keyboard and mouse; a setup on another PC (only ever tried on the playtester's). The full list is in [docs/roadmap.md](docs/roadmap.md) |
 
 Milestones so far: main loop reached (boot stop 18), first image (stop 18),
 playable speed on the first screen (stop 19), title screen (stop 20), full
@@ -169,7 +169,7 @@ say what the default is where there is one.
 | `PS2TK_VIF1_LOG=<file>:<s>:<n>` | From that second, write the next n VIF1 codes as text, with the registers an UNPACK reads and its first source bytes |
 | `PS2TK_IOP_IDLE_FASTPATH=0` | Turn off the IOP idle fast path (for comparisons) |
 | `PS2TK_EE_BATCH=2048` | EE cycles handed to the EE timers and the IOP at a time (default 2048; for tests) |
-| `PS2TK_IOP_THREAD=on` | Experimental (stop 38, patch 0059, off by default): the IOP and SPU2 run on their own thread. Heavy fights reach 60 fields/s. On 2026-11-07 one run with it did not load the menu after the opening movie; stop 39 could not make that happen again (over 20 movie plays since, the playtester's included) and did not find the cause, so it stays off. `PS2TK_IOP_THREAD_STATS=1` prints its statistics |
+| `PS2TK_IOP_THREAD=off` | Run the IOP and SPU2 on the game thread again, as before stop 38. Since stop 39 (patch 0060, the playtester's choice) they run on their own thread by default (patch 0059), which takes heavy fights to 60 fields/s. Known: on 2026-11-07 one run with the thread did not load the menu after the opening movie; it never happened again and the cause is not known. If it does, this switch is the way back. `PS2TK_IOP_THREAD_STATS=1` prints the thread's statistics |
 | `PS2TK_EE_PACING=now` | Old EE pacing (alarms, DelayThread and timer waits from "now") instead of one timeline (for comparisons) |
 | `PS2TK_VIF_FASTPATH=0` / `=verify` | VIF1 UNPACK without the fast path / with both paths compared on every UNPACK (tests) |
 | `PS2TK_GS_STATS=1` | Every 5 s: presents/s, where the game thread waited (GS worker, EE pacing, EE idle, own GS sync), VBlank lateness, readbacks |
@@ -413,6 +413,10 @@ which CMake applies to the submodule at configure time:
 - `0058-audio-time-stretch-default-on.patch` (ours): the speaker stream stretches at the same
   pitch when the game runs below full speed, and sound is on by default. The method (WSOLA) is
   SoundTouch's, which PCSX2 uses; no code was taken from it.
+- `0059-iop-thread.patch` (from PS2Recomp-Fixer by She39, which credits KillzoneRecomp patch
+  0015 by drakolordx7; the catch-up is ours): the IOP and SPU2 on their own host thread.
+- `0060-iop-thread-default-on.patch` (ours): that thread on by default; `PS2TK_IOP_THREAD=off`
+  turns it off.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
