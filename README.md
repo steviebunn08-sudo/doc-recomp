@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-07 (docs and code cleanup after the state report; the last game change was stop 35 on 2026-11-06, sound right in menus and gameplay).*
+*Updated at each milestone. Last update: 2026-11-11 (stop 39: the one-off "no menu after the movie" hang with the experimental IOP thread could not be reproduced; no game change. The last game change was stop 35 on 2026-11-06, sound right in menus and gameplay).*
 
 **Early but playable: chapter 1 plays from the opening movie to the end of its final boss**, with picture, sound,
 subtitles, controls and saves, on the playtester's PC. Nothing past chapter 1 has been tried yet, and the build has
@@ -147,6 +147,7 @@ say what the default is where there is one.
 | `PS2TK_TRACE_IOP_IMPORTS=3000` | Log the first N IOP import calls with arguments and return address |
 | `PS2TK_TRACE_IOP_FILTER=<library>` | With `PS2TK_TRACE_IOP_IMPORTS`: only that library's calls (e.g. `modload`), so tracing doesn't slow the game |
 | `PS2TK_DUMP_IRX=C:\some\dir` | Save every IOP module the game loads from IOP RAM, and every block an IOP module pulls from EE memory |
+| `PS2TK_THREAD_DUMP=10` | Print every game thread's state every 10 s, stalled or not (the stall watchdog alone stays silent while a thread spins). `PS2TK_THREAD_DUMP_PEEK=ac0090:12/ac1b40:9` adds guest memory words (hex address:count) to each dump |
 | `PS2TK_WATCH_WORD=4faf50` | Log each change of one guest word, with the branches around it (finds who writes a value) |
 | `PS2TK_GS=soft` | Draw with the runtime's software GS instead of PCSX2's hardware GS (which is the default whenever `pcsx2gs.dll` sits next to the exe) |
 | `PS2TK_GS_THREADS=8` | Software GS only: worker threads for large sprite and triangle draws (0 = draw serially) |
@@ -168,7 +169,7 @@ say what the default is where there is one.
 | `PS2TK_VIF1_LOG=<file>:<s>:<n>` | From that second, write the next n VIF1 codes as text, with the registers an UNPACK reads and its first source bytes |
 | `PS2TK_IOP_IDLE_FASTPATH=0` | Turn off the IOP idle fast path (for comparisons) |
 | `PS2TK_EE_BATCH=2048` | EE cycles handed to the EE timers and the IOP at a time (default 2048; for tests) |
-| `PS2TK_IOP_THREAD=on` | Experimental (stop 38, patch 0059, off by default): the IOP and SPU2 run on their own thread. Heavy fights reach 60 fields/s, but with movies on the menu does not load after the opening movie yet. `PS2TK_IOP_THREAD_STATS=1` prints its statistics |
+| `PS2TK_IOP_THREAD=on` | Experimental (stop 38, patch 0059, off by default): the IOP and SPU2 run on their own thread. Heavy fights reach 60 fields/s. On 2026-11-07 one run with it did not load the menu after the opening movie; stop 39 could not make that happen again (over 20 movie plays since, the playtester's included) and did not find the cause, so it stays off. `PS2TK_IOP_THREAD_STATS=1` prints its statistics |
 | `PS2TK_EE_PACING=now` | Old EE pacing (alarms, DelayThread and timer waits from "now") instead of one timeline (for comparisons) |
 | `PS2TK_VIF_FASTPATH=0` / `=verify` | VIF1 UNPACK without the fast path / with both paths compared on every UNPACK (tests) |
 | `PS2TK_GS_STATS=1` | Every 5 s: presents/s, where the game thread waited (GS worker, EE pacing, EE idle, own GS sync), VBlank lateness, readbacks |

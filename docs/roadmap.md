@@ -198,6 +198,12 @@ Each stage is "done" when it has a checkable result, not just code.
     takes the fight from a median of about 56 to 60 fields/s (5 of 5 runs, lowest 58.8). Still open before it can be
     the default: with movies on, the playtester got no menu after the opening movie (scripted runs had movies off).
     Then the playtester's listening test.
+  - **Stop 39 (2026-11-11, no patch): that hang could not be made to happen again; cause not found, thread still off.**
+    16 scripted boots with the thread on and movies on reached the menu, and so did the playtester's 11-minute run
+    (three movie plays, "menu and sound fine", median 60 fields/s). The 2026-11-07 log shows the movie player waiting
+    for its last pictures to leave the display queue, which depends on the vblank and GS FINISH interrupts, not on
+    the IOP. `PS2TK_THREAD_DUMP` (new) will name the broken link if it comes back. Open: the playtester's decision on
+    the default, and the cause.
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
   and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
 - **Fixed (stop 23, then PCSX2's GS):** ~~Picture shifted and cropped, ghosting on both edges.~~ The wrap/ghosting was

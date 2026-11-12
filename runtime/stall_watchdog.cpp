@@ -6,6 +6,8 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <thread>
 
 namespace
@@ -49,8 +51,12 @@ namespace
 
     void dump(const EeKernelSnapshot &s, double stalledFor)
     {
-        std::fprintf(stderr, "\n[stall] no runnable EE thread for %.1fs  eeCycle=%llu nextEvent=%llu running=%d\n",
-                     stalledFor, (unsigned long long)s.eeCycle, (unsigned long long)s.nextEventCycle, s.runningThreadId);
+        if (stalledFor < 0) // a timed dump (PS2TK_THREAD_DUMP), not a stall
+            std::fprintf(stderr, "\n[stall] timed thread dump  eeCycle=%llu nextEvent=%llu running=%d\n",
+                         (unsigned long long)s.eeCycle, (unsigned long long)s.nextEventCycle, s.runningThreadId);
+        else
+            std::fprintf(stderr, "\n[stall] no runnable EE thread for %.1fs  eeCycle=%llu nextEvent=%llu running=%d\n",
+                         stalledFor, (unsigned long long)s.eeCycle, (unsigned long long)s.nextEventCycle, s.runningThreadId);
         for (const auto &t : s.threads)
         {
             std::fprintf(stderr,
@@ -107,10 +113,47 @@ namespace doc_diag
                         clock::time_point stalledSince{};
                         clock::time_point lastDump{};
                         bool stalled = false;
+                        // Stop 39: PS2TK_THREAD_DUMP=<seconds> also prints the snapshot every that many seconds,
+                        // stalled or not: a game that waits in a polling loop always has a runnable thread.
+                        const char *everyText = std::getenv("PS2TK_THREAD_DUMP");
+                        const int every = everyText ? std::atoi(everyText) : 0;
+                        clock::time_point lastTimed = clock::now();
                         for (;;)
                         {
                             std::this_thread::sleep_for(std::chrono::milliseconds(500));
                             const EeKernelSnapshot s = runtime.eeScheduler().snapshot();
+                            if (every > 0 && clock::now() - lastTimed >= std::chrono::seconds(every))
+                            {
+                                lastTimed = clock::now();
+                                dump(s, -1.0);
+                                // PS2TK_THREAD_DUMP_PEEK=<hex address>:<words>/... (or commas) adds guest memory words to each
+                                // timed dump (read from another thread: a snapshot, not exact).
+                                if (const char *peek = std::getenv("PS2TK_THREAD_DUMP_PEEK"))
+                                {
+                                    const uint8_t *const rdram = runtime.memory().getRDRAM();
+                                    while (rdram && *peek)
+                                    {
+                                        char *end = nullptr;
+                                        const uint32_t address = static_cast<uint32_t>(std::strtoul(peek, &end, 16));
+                                        uint32_t words = 1;
+                                        if (end && *end == ':')
+                                            words = static_cast<uint32_t>(std::strtoul(end + 1, &end, 10));
+                                        std::fprintf(stderr, "[stall]  peek %08x:", address);
+                                        for (uint32_t i = 0; i < words && i < 64u; ++i)
+                                        {
+                                            const uint32_t at = (address + i * 4u) & PS2_RAM_MASK & ~3u;
+                                            uint32_t value = 0;
+                                            std::memcpy(&value, rdram + at, sizeof(value));
+                                            std::fprintf(stderr, " %08x", value);
+                                        }
+                                        std::fprintf(stderr, "\n");
+                                        if (!end || end == peek)
+                                            break;
+                                        peek = (*end == ',' || *end == '/') ? end + 1 : end;
+                                    }
+                                    std::fflush(stderr);
+                                }
+                            }
                             if (s.threads.empty() || anyRunnable(s))
                             {
                                 stalled = false;
