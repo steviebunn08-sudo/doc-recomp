@@ -208,6 +208,11 @@ Each stage is "done" when it has a checkable result, not just code.
     for its last pictures to leave the display queue, which depends on the vblank and GS FINISH interrupts, not on
     the IOP. `PS2TK_THREAD_DUMP` (new) will name the broken link if it comes back. **The playtester chose to make the
     thread the default (patch 0060); `PS2TK_IOP_THREAD=off` is the way back.** Open: the cause of that one hang.
+- **Fixed 2026-11-13 (stop 41, patch 0063):** ~~no subtitles in movies, and pausing a movie froze the picture without
+  the pause screen~~. The movie player draws both in the GS's second drawing context and relies on
+  `sceGsResetGraph` having reset the GS (it never sets that context's screen offset); the port's stub did not reset
+  it, so they were drawn off screen. Playtester confirmed on the prologue movie. Still open in movies: repeated words
+  in the sound, a thin strip at the bottom edge.
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
   and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
 - **Fixed (stop 23, then PCSX2's GS):** ~~Picture shifted and cropped, ghosting on both edges.~~ The wrap/ghosting was

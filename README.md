@@ -28,13 +28,15 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-11 (stop 39: the IOP and SPU2 run on their own thread by default, so heavy fights reach 60 fields/s; the playtester confirmed menu, movie and fight sound).*
+*Updated at each milestone. Last update: 2026-11-13 (stop 41: subtitles and the pause screen show in movies; the playtester confirmed it on the prologue movie).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
-the IOP's memory now reuses freed space (patch 0062). Open: movie subtitles and pause screen, repeated words in movie
-sound, cutscene shake and vehicle jitter. Nothing past
-chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F9) shows a stats box, `scriptsecord_game.ps1` records
+the IOP's memory now reuses freed space (patch 0062). Movies show their subtitles and the pause screen since
+2026-11-13 (patch 0063). Open: repeated words in movie sound, a thin strip at the bottom edge of movies, cutscene
+shake and vehicle jitter. Nothing past
+chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts
+ecord_game.ps1` records
 the game window and `toolsideo_tools.py` reads the recording. The build has
 only ever been set up on that one PC (see "Getting started").
 
@@ -45,7 +47,7 @@ only ever been set up on that one PC (see "Getting started").
 | Speed | **A steady 60 fields/s through menus, movies, cutscenes and ordinary gameplay.** Heavy fights too since stop 39: with the IOP and SPU2 on their own thread (now the default) the chapter 1 final boss runs at a median of 60.0 fields/s (lowest about 59; about 56 without it, `PS2TK_IOP_THREAD=off`). Below 60 the game and its sound slow down together instead of stuttering. VU1 and VU0 run on PCSX2's microVU (kzvu), the IOP skips its idle scans (0041), EE timers / IOP get time in batches (0044), VIF1 UNPACK has a verified fast path (0046), and every EE wait is paced on one timeline so overruns are made up (0047). PCSX2's shader cache survives rebuilds (fewer first-time hitches at scene changes) |
 | Audio | **Menu music, movies, cutscenes, dialogue and gameplay sound all sound right** (playtester, 2026-11-06, stop 35). **Sound is on by default** (`PS2TK_AUDIO=off` silences it). The SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040). Music is ATRAC3, decoded by the game's own code on the EE, which needed correct MMI instructions (patch 0057). When the game runs below full speed the sound slows with it at the same pitch instead of breaking up (patch 0058) |
 | Input | A controller drives the menus and **gameplay**: Vincent runs with the left stick, the right stick turns the camera and aim, R1 fires and R2 reloads. The playtester has played the whole of chapter 1 with it (only an Xbox controller tried so far). The broken controls were a recompiler bug: `sqrt.s` read register $f0 instead of its operand, so all 357 square roots in the game (vector lengths, normalisation) were wrong; fixed with PS2Recomp-Fixer's FPU/VU0/MMI fixes (patch 0048). LT/RT reach the game as L2/R2 (patch 0045). No keyboard or mouse yet |
-| Movies | **The opening movie plays with its sound** (2026-11-06, playtester confirmed): the game's own player runs as recompiled code on PCSX2's IPU (kzipu, from KillzoneRecomp). Start skips it, it returns to the logo and menu, and the menu's idle replay works. `PS2TK_MOVIES=off` skips it entirely. Movies later in the game (up to 15 more) are not checked yet. The SQUARE ENIX logo before it shows too (`runtime/game_fixes.cpp`; playtester confirmed 2026-11-07) |
+| Movies | **The opening movie plays with its sound** (2026-11-06, playtester confirmed): the game's own player runs as recompiled code on PCSX2's IPU (kzipu, from KillzoneRecomp). Start skips it, it returns to the logo and menu, and the menu's idle replay works. `PS2TK_MOVIES=off` skips it entirely. The prologue movie (Game Start, Midgar) plays with its subtitles, and Start pauses it with the pause screen and its skip option (patch 0063, playtester confirmed 2026-11-13). Other movies later in the game are not all checked yet. The SQUARE ENIX logo before it shows too (`runtime/game_fixes.cpp`; playtester confirmed 2026-11-07) |
 | Saves | **The first-run flow works** (2026-11-05): a new game on an empty card asks to create save data, shows the autosave notice and the Config window, then starts the game; later launches show the Load screen and skip Config. Save files have the same names and sizes as on PCSX2's card. **Autosaves work** (stop 31): the first in-level autosave writes `scene000` and the level carries on. Loading works too: the playtester loaded the autosave and a temporary save made later |
 | Bosses | The chapter 1 mid-boss (Dragonfly) and final boss (Dragonfly GL) both fight and can be beaten. The final boss's AI is a code overlay the game loads from the disc; 18 such overlays are recompiled and swapped in (stop 33), and two of them have run so far (the movie player and that boss) |
 | Open | The cause of one hang seen once with the IOP thread (stop 39); chapters 2 onward, later movies, Training Mode and the Tutorial not rechecked; USB keyboard and mouse; a setup on another PC (only ever tried on the playtester's). The full list is in [docs/roadmap.md](docs/roadmap.md) |
@@ -160,7 +162,8 @@ say what the default is where there is one.
 | `PS2TK_GS_VSYNC=1` | PCSX2 GS vsync: 0 off, 1 on (default), 2 mailbox |
 | `PS2TK_GS_TEXTURES=<folder>` | PCSX2 GS: load an HD texture pack in PCSX2's layout (e.g. `...\SLUS-21419`) |
 | `PS2TK_GS_BUILTIN=1` | Keep the software GS drawing alongside PCSX2's (slow; for comparisons) |
-| `PS2TK_GS_SNAPSHOT=30,60` | Save PCSX2's picture as `gs_<s>.bmp` at those seconds after start |
+| `PS2TK_GS_SNAPSHOT=30,60` | Save PCSX2's picture as `gs_<s>.bmp` at those seconds after start (taken from the game's main loop, so none are taken while a movie plays) |
+| `PS2TK_GS_SNAPSHOT_EVERY=<folder>:<n>` | Save PCSX2's picture as `<folder>/f_<field>.bmp` every n fields, movies included (tests; use with `PS2TK_GS_SCALE=1` to keep the files small) |
 | `PS2TK_GS_LINECAP=<s>:<folder>` | Once, at that second: the bridge's line capture into the folder (30 fields of snapshots, the draw table and PCSX2's dump of the draws) |
 | `PS2TK_MOVIES=off` | Skip the movies (the game's movie call runs the title's code instead). Scripted runs use it for the old timing, title at about 28 s. Only tried at the opening movie |
 | `PS2TK_IPU=off` | Don't attach PCSX2's IPU (kzipu): no movie decoding (for comparisons) |
@@ -421,6 +424,11 @@ which CMake applies to the submodule at configure time:
   0015 by drakolordx7; the catch-up is ours): the IOP and SPU2 on their own host thread.
 - `0060-iop-thread-default-on.patch` (ours): that thread on by default; `PS2TK_IOP_THREAD=off`
   turns it off.
+- `0061-osd-frame-counters.patch` (ours): counters for the stats box.
+- `0062-iop-heap-reuse-freed.patch` (ours): the IOP heap reuses freed memory (no hang after a movie).
+- `0063-gs-resetgraph-resets-gs.patch` (ours): `sceGsResetGraph(0, ...)` resets the GS as on a PS2, so the movie
+  player's subtitles and pause screen are drawn on screen; it also stops writing the display registers to the wrong
+  GS registers.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

@@ -463,6 +463,22 @@ namespace dodpcsx2
                 }
                 return f;
             }();
+            // Ours (stop 41): PS2TK_GS_SNAPSHOT_EVERY=<dir>:<fields> (tests) saves the picture every <fields> fields as
+            // <dir>/f_<n>.bmp. Runs on the GS side, so it also works while a movie blocks the game thread (the
+            // per-second PS2TK_GS_SNAPSHOT is taken from the host tick, which a movie does not reach).
+            static const std::pair<std::string, uint64_t> every = []() {
+                std::pair<std::string, uint64_t> e{std::string(), 0u};
+                if (const char *v = std::getenv("PS2TK_GS_SNAPSHOT_EVERY"))
+                {
+                    std::string text(v);
+                    const size_t c = text.rfind(':');
+                    if (c != std::string::npos && c > 0)
+                        e = {text.substr(0, c), std::strtoull(text.c_str() + c + 1, nullptr, 10)};
+                }
+                return e;
+            }();
+            if (every.second != 0u && snapshot.empty() && fields % every.second == 0u)
+                snapshot = every.first + "/f_" + std::to_string(fields) + ".bmp";
             if (!shots.dir.empty() && fields >= shots.first && fields < shots.last)
             {
                 std::fprintf(stderr, "[pcsx2-field] %llu pmode %llX smode2 %llX dispfb1 %llX display1 %llX dispfb2 %llX display2 %llX csr %llX\n",
