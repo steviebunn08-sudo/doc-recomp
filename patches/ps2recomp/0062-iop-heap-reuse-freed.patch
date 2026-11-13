@@ -1,0 +1,129 @@
+Ours (stop 40, 2026-11-13; code written by Claude, an AI). The IOP heap reuses freed memory.
+
+IopMemory::allocate searched for space only above the highest address ever handed out (m_heapCursor), so a block
+freed below it was never used again. Dirge of Cerberus reloads its sound driver after every movie through a fresh
+~285 KB AllocSysMemory buffer (0xC9D60 at boot, 0x10F740 after the first movie, 0x155120 after the second, each one
+higher); after a few movies the heap ran out, the game's module loader (sid 0x800, function 11 at IOP 0x1324C)
+waited for memory forever in its allocate / DelayThread(100) loop at 0x133BC, was cut off by its 2 M instruction
+budget, the sound driver (sid 0x1000) never came back and the game waited for it: no menu or no level after a movie
+(the playtester's 2026-11-07 and 2026-11-13 hangs). Allocation is now first fit from the bottom of the heap, as the
+IOP's sysmem does, and QueryMaxFreeMemSize / QueryTotalFreeMemSize report the largest free block.
+
+Diagnostics (off unless set): PS2TK_IOP_CALL_LOG=1 logs each small-budget host call (the module loader) with its
+function number and the instructions it used; PS2TK_IOP_CUT_DUMP=<folder> writes the IOP RAM and registers at the
+first 8 cut-short host calls.
+
+diff --git a/ps2xIOP/src/emulator/core/iop_memory.cpp b/ps2xIOP/src/emulator/core/iop_memory.cpp
+index 4e46cfa..4781bd4 100644
+--- a/ps2xIOP/src/emulator/core/iop_memory.cpp
++++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
+@@ -1,6 +1,7 @@
+ #include "iop_memory.h"
+ 
+ #include <algorithm>
++#include <vector>
+ #include <cstring>
+ 
+ namespace ps2x::iop::detail
+@@ -344,7 +345,11 @@ namespace ps2x::iop::detail
+             return address;
+         }
+ 
+-        uint32_t candidate = alignUp(m_heapCursor, alignment);
++        // Patch 0062 (ours): first fit from the bottom of the heap, as the IOP's sysmem does. The search used to start at
++        // the high-water mark (m_heapCursor), so a freed block below it was never used again: Dirge of Cerberus reloads
++        // its sound driver through a fresh ~285 KB AllocSysMemory buffer after every movie, each one higher, until the
++        // heap ran out and the module loader waited for memory forever (no menu / no level after a movie).
++        uint32_t candidate = alignUp(HeapBase, alignment);
+         for (;;)
+         {
+             bool overlap = false;
+@@ -384,7 +389,26 @@ namespace ps2x::iop::detail
+ 
+     uint32_t IopMemory::maxFreeMemory() const
+     {
+-        return m_heapCursor < HeapLimit ? HeapLimit - m_heapCursor : 0u;
++        // Patch 0062: the largest free block (freed blocks below the high-water mark count too).
++        std::vector<std::pair<uint32_t, uint32_t>> used;
++        used.reserve(m_allocations.size());
++        for (const auto &block : m_allocations)
++            used.emplace_back(block.address, block.address + block.size);
++        std::sort(used.begin(), used.end());
++        uint32_t best = 0u, at = HeapBase;
++        for (const auto &[begin, end] : used)
++        {
++            if (end <= at)
++                continue;
++            if (begin > at)
++                best = std::max(best, std::min(begin, HeapLimit) - at);
++            at = std::max(at, end);
++            if (at >= HeapLimit)
++                break;
++        }
++        if (at < HeapLimit)
++            best = std::max(best, HeapLimit - at);
++        return best;
+     }
+ 
+     std::optional<IopMemory::Allocation> IopMemory::allocationContaining(uint32_t address) const
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index 31c5c27..badb3f3 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -18,6 +18,8 @@
+ #include "iop_emulator_const.h"
+ 
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
+ #include <cctype>
+ #include <cstdlib>
+ #include <fstream>
+@@ -571,12 +573,46 @@ namespace ps2x::iop::detail
+                 cpu.gpr[29] = kCallStackBase - 32u;
+             }
+             cpu.gpr[31] = kCallReturnSentinel;
+-            runCpu(cpu, budget);
++            const uint32_t used = runCpu(cpu, budget);
++            // Patch 0062 (ours, diagnostics): PS2TK_IOP_CALL_LOG=1 logs each small-budget host call (DoC: the module
++            // loader, sid 0x800) with its a0 (the RPC function) and the instructions it used.
++            static const bool callLog = [] { const char *v = std::getenv("PS2TK_IOP_CALL_LOG"); return v && *v && *v != '0'; }();
++            if (callLog && budget >= kMaxCallInstructions)
++            {
++                std::ostringstream line;
++                line << "[IOP] call 0x" << std::hex << address << " a0=0x" << a0 << std::dec << " used " << used << " of "
++                     << budget << (cpu.stopped || cpu.yielded ? "" : " (cut short)");
++                log(LogLevel::Warning, line.str());
++            }
+             if (!cpu.stopped && !cpu.yielded && budget >= kMaxCallInstructions)
+             {
+                 std::ostringstream out;
+                 out << "[IOP] host call to 0x" << std::hex << address << " cut short at pc=0x" << cpu.pc;
+                 log(LogLevel::Warning, out.str());
++                // Patch 0062 (ours, diagnostics): PS2TK_IOP_CUT_DUMP=<folder> writes the IOP's RAM and the stopped
++                // call's registers at the first 8 cut-short calls (iop_cut_<n>_<pc>.bin / .txt).
++                if (const char *dir = std::getenv("PS2TK_IOP_CUT_DUMP"); dir && *dir)
++                {
++                    static int dumps = 0;
++                    if (dumps < 8)
++                    {
++                        char name[64];
++                        std::snprintf(name, sizeof(name), "iop_cut_%d_%x", dumps++, cpu.pc);
++                        const std::string base = std::string(dir) + "/" + name;
++                        if (FILE *f = std::fopen((base + ".bin").c_str(), "wb"))
++                        {
++                            std::fwrite(memory.ram().data(), 1, memory.ram().size(), f);
++                            std::fclose(f);
++                        }
++                        if (FILE *f = std::fopen((base + ".txt").c_str(), "w"))
++                        {
++                            std::fprintf(f, "call 0x%x a0 0x%x a1 0x%x a2 0x%x a3 0x%x pc 0x%x\n", address, a0, a1, a2, a3, cpu.pc);
++                            for (int r = 0; r < 32; ++r)
++                                std::fprintf(f, "r%d 0x%08x\n", r, cpu.gpr[r]);
++                            std::fclose(f);
++                        }
++                    }
++                }
+             }
+             return cpu.gpr[2];
+         }
