@@ -75,14 +75,14 @@ namespace
         static const auto start = std::chrono::steady_clock::now();
         const int sec = static_cast<int>(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
         // Ours (stop 40): one sampler a second feeds both the [gs-stats] log line (every 5 s, as before) and the
-        // on-screen stats box (PS2TK_OSD=1, F9 shows / hides it while the game window has the focus).
+        // on-screen stats box (PS2TK_OSD=1, F7 shows / hides it while the game window has the focus).
         static const bool stats = std::getenv("PS2TK_GS_STATS") != nullptr;
         static bool osd = [] { const char *v = std::getenv("PS2TK_OSD"); return v && *v && *v != '0'; }();
         static int lastStat = 0;
-        static bool f9Was = false;
+        static bool f7Was = false;
         {
-            const bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
-            if (f9 && !f9Was)
+            const bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
+            if (f7 && !f7Was)
             {
                 DWORD pid = 0;
                 GetWindowThreadProcessId(GetForegroundWindow(), &pid);
@@ -93,7 +93,7 @@ namespace
                         dodpcsx2::setOsd(nullptr, 0u, 0.0f, nullptr);
                 }
             }
-            f9Was = f9;
+            f7Was = f7;
         }
         static const auto sampleStart = std::chrono::steady_clock::now();
         static auto lastSample = sampleStart;
@@ -128,11 +128,11 @@ namespace
                 const int t = static_cast<int>(std::chrono::duration<double>(nowSample - sampleStart).count());
                 char text[512];
                 std::snprintf(text, sizeof(text),
-                              "%d:%02d  fields %.0f/s  game frames %.0f/s (longest %.0f ms)\n"
+                              "%d:%02d  fields %.0f/s\n"
                               "GS wait %.0f ms/s  VBlank late %.1f ms  readbacks %.0f/s\n"
                               "EE pacing %.0f  idle %.0f ms/s  sound gaps %u  syncV %.0f/s",
-                              t / 60, t % 60, (presents - lastPresents) / sampleSpan, (swaps - lastSwaps) / sampleSpan,
-                              gapMs, waitMs / sampleSpan, vblanks ? lateMs / double(vblanks) : 0.0,
+                              t / 60, t % 60, (presents - lastPresents) / sampleSpan,
+                              waitMs / sampleSpan, vblanks ? lateMs / double(vblanks) : 0.0,
                               (calls - lastCalls) / sampleSpan, pacingMs / sampleSpan, idleMs / sampleSpan,
                               g_ps2tkAudioGaps.load(std::memory_order_relaxed), (syncVs - lastSyncVs) / sampleSpan);
                 dodpcsx2::setOsd(text, 0x000000FFu, 0.55f, nullptr);

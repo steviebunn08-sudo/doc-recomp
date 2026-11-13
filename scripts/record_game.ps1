@@ -15,7 +15,8 @@ param(
     [int]$Seconds = 0,
     [int]$WaitSeconds = 120,
     [int]$Quality = 28,
-    [string]$ProcessName = 'doc_recomp'
+    [string]$ProcessName = 'doc_recomp',
+    [switch]$NoTopmost
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -36,6 +37,8 @@ public static class RecWin {
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
     [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO i);
 }
 '@
@@ -83,8 +86,19 @@ $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.CreateNo
 $psi.RedirectStandardError = $true
 $ff = [Diagnostics.Process]::Start($psi)
 $errTask = $ff.StandardError.ReadToEndAsync()
+# The capture is a screen region: whatever is in front of the game there is what gets recorded. So the game window is
+# made always-on-top while recording (it stays visible over other windows, e.g. a chat being typed in; -NoTopmost
+# leaves it as it is). <name>.cover.txt lists the video seconds when the game window was not the foreground window
+# (with always-on-top those are still the game's pictures, without it they may show other windows).
+if (-not $NoTopmost) { [void][RecWin]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x0013) } # HWND_TOPMOST, no move/size/activate
+$coverFile = [IO.Path]::ChangeExtension($Out, '.cover.txt')
+"video seconds when the game window was not in front" | Set-Content $coverFile
+$covered = $false
 while (-not $proc.HasExited -and -not $ff.HasExited) {
-    if ($Seconds -gt 0 -and ((Get-Date) - $start).TotalSeconds -ge $Seconds) { break }
+    $t = ((Get-Date) - $start).TotalSeconds
+    if ($Seconds -gt 0 -and $t -ge $Seconds) { break }
+    $nowCovered = [RecWin]::GetForegroundWindow() -ne $h
+    if ($nowCovered -ne $covered) { "{0,8:F1} {1}" -f $t, ($(if ($nowCovered) { 'not in front' } else { 'in front' })) | Add-Content $coverFile; $covered = $nowCovered }
     Start-Sleep -Milliseconds 500
 }
 if (-not $ff.HasExited) { $ff.StandardInput.Write('q'); $ff.StandardInput.Flush(); [void]$ff.WaitForExit(15000) }
