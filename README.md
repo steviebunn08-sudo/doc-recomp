@@ -28,16 +28,15 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-13 (stop 41: subtitles and the pause screen show in movies; the playtester confirmed it on the prologue movie).*
+*Updated at each milestone. Last update: 2026-11-16 (stop 42: no more repeated words in movie sound; the playtester confirmed it on the opening and prologue movies).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
 the IOP's memory now reuses freed space (patch 0062). Movies show their subtitles and the pause screen since
-2026-11-13 (patch 0063). Open: repeated words in movie sound, a thin strip at the bottom edge of movies, cutscene
-shake and vehicle jitter. Nothing past
-chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts
-ecord_game.ps1` records
-the game window and `toolsideo_tools.py` reads the recording. The build has
+2026-11-13 (patch 0063), and their sound no longer repeats words since 2026-11-16 (patch 0064). Open: a thin strip at
+the bottom edge of movies, cutscene shake and vehicle jitter. Nothing past
+chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts\record_game.ps1` records
+the game window (do not use it for now: it made the game crawl in stop 40) and `tools\video_tools.py` reads the recording. The build has
 only ever been set up on that one PC (see "Getting started").
 
 | Area | State |
@@ -45,7 +44,7 @@ only ever been set up on that one PC (see "Getting started").
 | Boot | Boots from the ISO through the disc, the game's own I/O-processor modules (sound driver, memory card) and into the game's main loop. The USB keyboard and mouse modules do **not** run: the game's module loader is cut short on purpose before it finishes unpacking a USB driver stack the port can't run yet (stop 34; the log shows `unhandled import usbd:4` twice at each boot) |
 | Graphics | Drawn by **PCSX2's own hardware GS** (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), the default renderer since 2026-11-04, through the bridge from PS2Recomp-Fixer by She39. Title sequence, main menu (right position and backdrop), font text, 3D scenes, cutscenes with subtitles and gameplay with HUD all draw. The old software GS (`PS2TK_GS=soft`) is kept for comparisons; with it the menu is offset and its backdrop is missing |
 | Speed | **A steady 60 fields/s through menus, movies, cutscenes and ordinary gameplay.** Heavy fights too since stop 39: with the IOP and SPU2 on their own thread (now the default) the chapter 1 final boss runs at a median of 60.0 fields/s (lowest about 59; about 56 without it, `PS2TK_IOP_THREAD=off`). Below 60 the game and its sound slow down together instead of stuttering. VU1 and VU0 run on PCSX2's microVU (kzvu), the IOP skips its idle scans (0041), EE timers / IOP get time in batches (0044), VIF1 UNPACK has a verified fast path (0046), and every EE wait is paced on one timeline so overruns are made up (0047). PCSX2's shader cache survives rebuilds (fewer first-time hitches at scene changes) |
-| Audio | **Menu music, movies, cutscenes, dialogue and gameplay sound all sound right** (playtester, 2026-11-06, stop 35). **Sound is on by default** (`PS2TK_AUDIO=off` silences it). The SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040). Music is ATRAC3, decoded by the game's own code on the EE, which needed correct MMI instructions (patch 0057). When the game runs below full speed the sound slows with it at the same pitch instead of breaking up (patch 0058) |
+| Audio | **Menu music, movies, cutscenes, dialogue and gameplay sound all sound right** (playtester, 2026-11-06, stop 35). **Sound is on by default** (`PS2TK_AUDIO=off` silences it). The SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040). Music is ATRAC3, decoded by the game's own code on the EE, which needed correct MMI instructions (patch 0057). When the game runs below full speed the sound slows with it at the same pitch instead of breaking up (patch 0058). The SPU2 keeps time with the EE, so sound stays in step with the picture: before patch 0064 it ran 1.4 % fast in movies and repeated short stretches of speech (playtester confirmed the fix 2026-11-16) |
 | Input | A controller drives the menus and **gameplay**: Vincent runs with the left stick, the right stick turns the camera and aim, R1 fires and R2 reloads. The playtester has played the whole of chapter 1 with it (only an Xbox controller tried so far). The broken controls were a recompiler bug: `sqrt.s` read register $f0 instead of its operand, so all 357 square roots in the game (vector lengths, normalisation) were wrong; fixed with PS2Recomp-Fixer's FPU/VU0/MMI fixes (patch 0048). LT/RT reach the game as L2/R2 (patch 0045). No keyboard or mouse yet |
 | Movies | **The opening movie plays with its sound** (2026-11-06, playtester confirmed): the game's own player runs as recompiled code on PCSX2's IPU (kzipu, from KillzoneRecomp). Start skips it, it returns to the logo and menu, and the menu's idle replay works. `PS2TK_MOVIES=off` skips it entirely. The prologue movie (Game Start, Midgar) plays with its subtitles, and Start pauses it with the pause screen and its skip option (patch 0063, playtester confirmed 2026-11-13). Other movies later in the game are not all checked yet. The SQUARE ENIX logo before it shows too (`runtime/game_fixes.cpp`; playtester confirmed 2026-11-07) |
 | Saves | **The first-run flow works** (2026-11-05): a new game on an empty card asks to create save data, shows the autosave notice and the Config window, then starts the game; later launches show the Load screen and skip Config. Save files have the same names and sizes as on PCSX2's card. **Autosaves work** (stop 31): the first in-level autosave writes `scene000` and the level carries on. Loading works too: the playtester loaded the autosave and a temporary save made later |
@@ -171,6 +170,8 @@ say what the default is where there is one.
 | `PS2TK_AUDIO=off` | No sound through the speakers (for scripted tests); sound is on otherwise. The SPU2 still runs, so timing is unchanged |
 | `PS2TK_AUDIO_DUMP=<file>` | Also write the SPU2's output as raw 48 kHz 16-bit stereo PCM (for tests) |
 | `PS2TK_AUDIO_MUTE=1`, `PS2TK_AUDIO_SPK_DUMP=<file>`, `PS2TK_AUDIO_LOG=1` | Test the speaker path silently: volume 0, write what the speakers get as raw PCM, report gaps and stretching every 5 s. The dumps cost about 5 fields/s in a heavy scene |
+| `PS2TK_IOP_CLOCK=delta` | The SPU2 follows the IOP's own time again, as before patch 0064 (comparisons; movie sound then repeats words). `PS2TK_IOP_CLOCK_LOG=1` reports every 10 s how far the IOP's time is ahead of the EE's |
+| `PS2TK_MOVIE_AUDIO_LOG=1` | Log each time the movie player hands sound to the IOP (`runtime/movie_audio_diag.cpp`); `tools/audio_repeats.cpp` finds repeated sound in a `PS2TK_AUDIO_DUMP` file |
 | `PS2TK_VU1=builtin` / `PS2TK_VU0=builtin` | Use PS2Recomp's VU interpreter instead of PCSX2's microVU (slow; for comparisons) |
 | `PS2TK_VU1_TRACE=<file>:<s>:<n>` | From that second, record the next n VU1 runs (code once, VU1 memory before each run, XGKICK packets) |
 | `PS2TK_VIF1_LOG=<file>:<s>:<n>` | From that second, write the next n VIF1 codes as text, with the registers an UNPACK reads and its first source bytes |
@@ -429,6 +430,8 @@ which CMake applies to the submodule at configure time:
 - `0063-gs-resetgraph-resets-gs.patch` (ours): `sceGsResetGraph(0, ...)` resets the GS as on a PS2, so the movie
   player's subtitles and pause screen are drawn on screen; it also stops writing the display registers to the wrong
   GS registers.
+- `0064-spu2-follows-ee-clock.patch` (ours): the SPU2 plays at the EE's clock instead of the IOP's own time, which
+  gains on the EE's during movies; movie sound no longer runs dry and repeats words.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

@@ -19,6 +19,7 @@
 #include <vector>
 
 void ps2tkSetGuestEntryHook(uint32_t pc, void (*hook)(uint8_t *)); // patch 0054
+void ps2tkMovieAudioDiagInstall(PS2Runtime::RecompiledFunction *slots, uint32_t slotBase); // movie_audio_diag.cpp
 
 extern PS2Runtime::RecompiledFunction g_ps2RecompiledFunctionTable[];
 extern const uint32_t g_ps2RecompiledFunctionTableBase;
@@ -135,6 +136,8 @@ namespace
             for (unsigned i = 0; i < *found->slotCount; ++i)
                 slots[(found->slots[i].address - kOverlayBase) / 4u] = found->slots[i].fn;
             installTitleEntryThunks(slots, std::make_index_sequence<kTitleEntryCount>{});
+            if (std::strcmp(found->name, "f68b7a81") == 0)
+                ps2tkMovieAudioDiagInstall(slots, kOverlayBase);
         }
         active = found;
         std::cerr << "[overlay] " << (found != nullptr ? found->name : "title") << " active" << std::endl;

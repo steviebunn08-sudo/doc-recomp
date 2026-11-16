@@ -1,0 +1,109 @@
+Ours (stop 42, 2026-11-16; code written by Claude, an AI). The SPU2 plays at the EE's clock, not the IOP's own time.
+
+The SPU2 was driven by the IOP's own time. A DelayThread inside a host call the EE makes (Dirge's movie stream
+module str000 polls its read thread inside its RPC handler; the game's module loader retries) lets the IOP's threads
+run for that long, while the EE's time does not move (on a PS2 the EE would be waiting for that RPC). The IOP's time
+gained about 1.4 % on the EE's during movies and kept the gain, so the SPU2 made 811 samples per field instead of 800.
+Movie sound outran the movie's stream: the player's 1 s ring of decoded sound (Sony's movie sample audio decoder,
+0xAA5588) ran dry and the SPU2 replayed its 48 KB AutoDMA loop, a 256 ms repeat ("a word said twice"; measured in
+PS2TK_AUDIO_DUMP as exact copies 0.256 s back). All other sound was squeezed about 1 % by the speaker path's time
+stretch (mean tempo 1.009-1.013).
+
+Now advanceSpu runs the SPU2 up to EE cycles / 8 (kept in runEeCycles), never past the IOP's time. A single gain of
+more than 0.5 s between two EE batches (the module loader's retries add about 4 s at each sound-driver load) is
+skipped by the SPU2 as before. The IOP's threads keep their own time: holding them back to the EE's clock instead
+starved stop 38's RPC catch-up and hung the boot (sid 0x800 called before it was registered).
+PS2TK_IOP_CLOCK=delta: the SPU2 follows the IOP's time again (comparisons). PS2TK_IOP_CLOCK_LOG=1: every 10 s of EE
+time, how far the IOP is ahead and how much the SPU2 has skipped.
+
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index badb3f3..60a5958 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -21,6 +21,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cctype>
++#include <cstring>
+ #include <cstdlib>
+ #include <fstream>
+ #include <iomanip>
+@@ -138,6 +139,9 @@ namespace ps2x::iop::detail
+             spuCycle = 0;
+             totalInstructions = 0;
+             eeCycleCarry = 0;
++            eeClockIopCycles = 0;
++            spuSkipped = 0;
++            lastLead = 0;
+             activeCpu = nullptr;
+             lastError.clear();
+             servicingDmaInterrupts = false;
+@@ -722,10 +726,25 @@ namespace ps2x::iop::detail
+             constexpr int kDmaSpuIrq[2] = {0x24, 0x28};
+             IopSpu2 &spu = memory.spu2();
+             bool raised = false;
+-            while (spuCycle + kCyclesPerSample <= totalCycles)
++            // Patch 0064 (ours, Dirge of Cerberus stop 42): the SPU2 plays at the EE's clock (EE cycles / 8), not at the
++            // IOP's own time. A DelayThread inside a host call the EE makes (str000 polls its read thread inside its RPC
++            // handler; the module loader retries) lets the IOP's threads run for that long, but on a PS2 the EE would be
++            // waiting for that RPC and its time would pass too; here it does not, so the IOP's time gains on the EE's
++            // and the gain stays. Driven by IOP time, the SPU2 made 811 samples per field instead of 800 (1.4 % fast):
++            // movie sound outran the movie's stream, the player's 1 s ring of decoded sound ran dry, and the SPU2 played
++            // its 48 KB loop again, a 256 ms repeat ("a word said twice"); all other sound was squeezed by the speaker
++            // path's time stretch. Holding the IOP's threads back instead starves stop 38's RPC catch-up (the boot hung).
++            // A single jump of more than 0.5 s (the module loader's retries add about 4 s at each sound-driver load) is
++            // skipped by the SPU2, as before (runEeCycles). PS2TK_IOP_CLOCK=delta: the SPU2 follows IOP time again.
++            static const bool spuOnIopTime = [] {
++                const char *v = std::getenv("PS2TK_IOP_CLOCK");
++                return v != nullptr && std::strcmp(v, "delta") == 0;
++            }();
++            const uint64_t spuLimit = spuOnIopTime ? totalCycles : std::min(totalCycles, eeClockIopCycles);
++            while (spuCycle + kCyclesPerSample <= spuLimit)
+             {
+                 const uint32_t frames = static_cast<uint32_t>(
+-                    std::min<uint64_t>((totalCycles - spuCycle) / kCyclesPerSample, kChunkFrames));
++                    std::min<uint64_t>((spuLimit - spuCycle) / kCyclesPerSample, kChunkFrames));
+                 spuBuffer.resize(static_cast<size_t>(frames) * 2u);
+                 const uint32_t produced = spu.generate(spuBuffer.data(), frames);
+                 spuCycle += produced * kCyclesPerSample;
+@@ -1134,6 +1153,9 @@ namespace ps2x::iop::detail
+         std::vector<int16_t> spuBuffer;
+         uint64_t totalInstructions = 0;
+         uint64_t eeCycleCarry = 0;
++        uint64_t eeClockIopCycles = 0; // patch 0064: the IOP time the EE clock has reached (EE cycles / 8)
++        uint64_t spuSkipped = 0;       // patch 0064: IOP cycles the SPU2 skipped (single long host calls)
++        uint64_t lastLead = 0;         // patch 0064: how far the IOP was ahead of the EE clock after the last EE batch
+         CpuState *activeCpu = nullptr;
+         std::string lastError;
+         bool servicingDmaInterrupts = false;
+@@ -1181,8 +1203,29 @@ namespace ps2x::iop::detail
+         const uint64_t total = m_impl->eeCycleCarry + eeCycles;
+         const uint64_t iopCycles = total / 8u;
+         m_impl->eeCycleCarry = total % 8u;
++        // Patch 0064: the SPU2 follows the EE clock (see advanceSpu). A gain of IOP time of more than 0.5 s since the
++        // last call came from one long host call; the SPU2 skips it, as it did before.
++        Impl &impl = *m_impl;
++        const uint64_t lead = impl.totalCycles - std::min(impl.totalCycles, impl.eeClockIopCycles);
++        if (lead > impl.lastLead + kIopClockHz / 2u)
++        {
++            impl.spuSkipped += lead - impl.lastLead;
++            impl.eeClockIopCycles += lead - impl.lastLead;
++        }
++        impl.eeClockIopCycles += iopCycles;
+         if (iopCycles)
+-            m_impl->runCycles(iopCycles);
++            impl.runCycles(iopCycles);
++        impl.lastLead = impl.totalCycles - std::min(impl.totalCycles, impl.eeClockIopCycles);
++        // PS2TK_IOP_CLOCK_LOG=1 (patch 0064): every 10 s of EE time, how far the IOP is ahead of the EE clock and how
++        // much time the SPU2 has skipped in all.
++        static const bool clockLog = std::getenv("PS2TK_IOP_CLOCK_LOG") != nullptr;
++        if (clockLog && m_impl->eeClockIopCycles / (10u * kIopClockHz) != (m_impl->eeClockIopCycles - iopCycles) / (10u * kIopClockHz))
++        {
++            std::fprintf(stderr, "[iop] clock: EE %.1f s, IOP %.3f s ahead, SPU2 %.3f s behind the IOP, skipped %.3f s in all\n",
++                         m_impl->eeClockIopCycles / static_cast<double>(kIopClockHz), impl.lastLead / static_cast<double>(kIopClockHz),
++                         (m_impl->totalCycles - m_impl->spuCycle) / static_cast<double>(kIopClockHz),
++                         m_impl->spuSkipped / static_cast<double>(kIopClockHz));
++        }
+     }
+ 
+     RpcResult IopEmulator::handleRpc(const RpcRequest &request)
