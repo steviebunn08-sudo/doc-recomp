@@ -43,6 +43,9 @@
 
 #if DOD_HAS_PCSX2_GS
 #include "dod_cg_cadence.h"
+
+extern std::atomic<uint64_t> g_ps2tkClockDiag[8]; // patch 0065 (ps2xIOP iop_emulator.cpp)
+extern std::atomic<int> g_ps2tkRpcLogFields;
 #endif
 
 extern "C" void ps2_ipu_report(void); // ipu/ps2_ipu.c
@@ -82,6 +85,16 @@ namespace
     std::atomic<uint32_t> g_clientHeight{0u};
     std::atomic<uint64_t> g_presents{0u};
     std::atomic<uint64_t> g_queuedVsyncs{0u};
+    // Ours (stop 45): XYOFFSET writes with OFY x.5 seen by the field-offset walker (DOD_GS_FIELD_OFFSET=fix or count),
+    // logged every 300 fields as "[gs-field] ... half-line offsets".
+    std::atomic<uint64_t> g_halfLineOffsets{0u};
+    // Ours (stop 45): requestFieldShots (F8 with PS2TK_FIELD_KEY); guarded by g_snapshotMutex.
+    std::string g_keyShotsDir;
+    uint64_t g_keyShotsCount = 0u, g_keyShotsFirst = 0u;
+    // Ours (stop 45): the clock counters (patch 0065) as they were when each field's vsync was queued (game thread),
+    // printed with the field in the F8 window; indexed by field number.
+    constexpr size_t kClockRing = 64u;
+    uint64_t g_clockRing[kClockRing][8] = {};
 
     std::string g_renderer = "pcsx2";
     int g_scale = 1;
@@ -363,6 +376,9 @@ namespace dodpcsx2
         g_gifBytes[std::clamp(path, 0, 3)] += sizeBytes & ~15u;
     }
 
+    bool fieldOffsetFixOn();
+    bool fieldOffsetStrip();
+
     void vsyncDirect(Pcsx2GsPrivRegs priv)
     {
         const uint32_t width = g_clientWidth.load(std::memory_order_relaxed);
@@ -415,6 +431,11 @@ namespace dodpcsx2
                 windowStart = now;
             }
         }
+        if (fieldOffsetFixOn() && fields % 300u == 0u)
+            std::fprintf(stderr, "[gs-field] fields %llu-%llu: %llu half-line offsets (%s)\n",
+                         static_cast<unsigned long long>(fields - 299u), static_cast<unsigned long long>(fields),
+                         static_cast<unsigned long long>(g_halfLineOffsets.exchange(0u, std::memory_order_relaxed)),
+                         fieldOffsetStrip() ? "removed" : "kept");
         static const bool regLog = std::getenv("DOD_PCSX2_REGLOG") != nullptr;
         if (regLog && (fields % 120u) == 1u)
             std::fprintf(stderr, "[pcsx2-gs] field %llu pmode %llX smode1 %llX smode2 %llX dispfb1 %llX display1 %llX dispfb2 %llX display2 %llX bg %llX csr %llX\n",
@@ -479,15 +500,35 @@ namespace dodpcsx2
             }();
             if (every.second != 0u && snapshot.empty() && fields % every.second == 0u)
                 snapshot = every.first + "/f_" + std::to_string(fields) + ".bmp";
-            if (!shots.dir.empty() && fields >= shots.first && fields < shots.last)
+            bool keyShot = false;
+            std::string keyDir;
             {
+                std::lock_guard<std::mutex> lock(g_snapshotMutex);
+                if (!g_keyShotsDir.empty())
+                {
+                    if (g_keyShotsFirst == 0u)
+                        g_keyShotsFirst = fields;
+                    if (fields < g_keyShotsFirst + g_keyShotsCount)
+                        keyShot = true, keyDir = g_keyShotsDir;
+                    else
+                        g_keyShotsDir.clear();
+                }
+            }
+            if ((!shots.dir.empty() && fields >= shots.first && fields < shots.last) || keyShot)
+            {
+                static const auto fieldClock0 = std::chrono::steady_clock::now();
+                const uint64_t *c = g_clockRing[fields % kClockRing];
+                std::fprintf(stderr, "[pcsx2-field] t %.2f ms clocks spu %llu irq %llu adma %llu nested %llu t1 %llu iop %llu eeclk %llu rpc %llu\n",
+                             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fieldClock0).count(),
+                             (unsigned long long)c[0], (unsigned long long)c[1], (unsigned long long)c[2], (unsigned long long)c[3],
+                             (unsigned long long)c[4], (unsigned long long)c[5], (unsigned long long)c[6], (unsigned long long)c[7]);
                 std::fprintf(stderr, "[pcsx2-field] %llu pmode %llX smode2 %llX dispfb1 %llX display1 %llX dispfb2 %llX display2 %llX csr %llX\n",
                              static_cast<unsigned long long>(fields), static_cast<unsigned long long>(priv.regset1[0]),
                              static_cast<unsigned long long>(priv.regset1[2]), static_cast<unsigned long long>(priv.regset1[7]),
                              static_cast<unsigned long long>(priv.regset1[8]), static_cast<unsigned long long>(priv.regset1[9]),
                              static_cast<unsigned long long>(priv.regset1[10]), static_cast<unsigned long long>(priv.csr));
                 if (snapshot.empty())
-                    snapshot = shots.dir + "/field_" + std::to_string(fields) + ".bmp";
+                    snapshot = (keyShot ? keyDir : shots.dir) + "/field_" + std::to_string(fields) + ".bmp";
             }
         }
         if (!snapshot.empty() && !g_api->snapshot(snapshot.c_str()))
@@ -543,8 +584,15 @@ namespace dodpcsx2
     // 1.5-2 fields/s in that fight. Fixer's walker below is left as it was, so the file still compares with Fixer's.
     bool fieldOffsetFixOn()
     {
-        static const bool on = []() { const char *v = std::getenv("DOD_GS_FIELD_OFFSET"); return v && std::strcmp(v, "fix") == 0; }();
+        static const bool on = []() { const char *v = std::getenv("DOD_GS_FIELD_OFFSET"); return v && (std::strcmp(v, "fix") == 0 || std::strcmp(v, "count") == 0); }();
         return on;
+    }
+
+    // Ours (stop 45): DOD_GS_FIELD_OFFSET=count walks and counts like fix but leaves the stream as it is.
+    bool fieldOffsetStrip()
+    {
+        static const bool strip = []() { const char *v = std::getenv("DOD_GS_FIELD_OFFSET"); return v && std::strcmp(v, "fix") == 0; }();
+        return strip;
     }
 
     void fixFieldOffsets(uint32_t path, uint8_t *data, uint32_t bytes)
@@ -586,8 +634,12 @@ namespace dodpcsx2
                                          st.nreg, st.idx, st.left, static_cast<unsigned long long>(lo),
                                          static_cast<unsigned long long>(hi));
                         }
-                        lo &= ~(0xFull << 32u);
-                        std::memcpy(data + pos, &lo, 8u);
+                        g_halfLineOffsets.fetch_add(1u, std::memory_order_relaxed);
+                        if (fieldOffsetStrip())
+                        {
+                            lo &= ~(0xFull << 32u);
+                            std::memcpy(data + pos, &lo, 8u);
+                        }
                     }
                 }
                 ++st.idx;
@@ -926,7 +978,14 @@ namespace dodpcsx2
     {
         if (!active() || !onGsThread())
             return;
-        g_queuedVsyncs.fetch_add(1u, std::memory_order_relaxed);
+        const uint64_t queued = g_queuedVsyncs.fetch_add(1u, std::memory_order_relaxed) + 1u;
+        for (int i = 0; i < 8; ++i)
+            g_clockRing[queued % kClockRing][i] = g_ps2tkClockDiag[i].load(std::memory_order_relaxed);
+        if (g_ps2tkRpcLogFields.load(std::memory_order_relaxed) > 0)
+        {
+            g_ps2tkRpcLogFields.fetch_sub(1, std::memory_order_relaxed);
+            std::fprintf(stderr, "[rpc-field] vsync %llu\n", static_cast<unsigned long long>(queued));
+        }
         Pcsx2GsPrivRegs priv{};
         const uint64_t regset1[15] = {regs.pmode, regs.smode1, regs.smode2, regs.srfsh, regs.synch1,
                                       regs.synch2, regs.syncv, regs.dispfb1, regs.display1, regs.dispfb2,
@@ -981,6 +1040,17 @@ namespace dodpcsx2
     uint64_t presents()
     {
         return g_presents.load(std::memory_order_relaxed);
+    }
+
+    void requestFieldShots(const char *dir, uint64_t count)
+    {
+        if (!dir || !*dir || count == 0u)
+            return;
+        std::lock_guard<std::mutex> lock(g_snapshotMutex);
+        g_keyShotsDir = dir;
+        g_keyShotsCount = count;
+        g_keyShotsFirst = 0u;
+        g_ps2tkRpcLogFields.store(static_cast<int>(count) + 4, std::memory_order_relaxed);
     }
 
     void requestLineCapture(const char *dir, bool light, bool ab, const char *gameInfo)

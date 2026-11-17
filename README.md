@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-17 (stop 44: story movies no longer shake and show their full vertical detail; the playtester saw no shake in the first seconds of the opening movie).*
+*Updated at each milestone. Last update: 2026-11-17 (stop 45, in progress: the chapter 2 vehicle jitter is tied to the game waiting for its sound driver at each streamed-sound block end; not fixed yet).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -36,7 +36,8 @@ the IOP's memory now reuses freed space (patch 0062). Movies show their subtitle
 2026-11-13 (patch 0063), and their sound no longer repeats words since 2026-11-16 (patch 0064). The thin strip at the bottom of story movies is
 gone since 2026-11-17 (a fix to PCSX2's GS, `patches/pcsx2gs/`), and since stop 44 the same day movies no longer
 shake: each picture's two half-pictures are woven back into one whole picture (`patches/pcsx2gs/0002`). Open: the
-chapter 1 cutscene shake and the chapter 2 vehicle jitter (next), then HD movies. Nothing past
+chapter 1 cutscene shake and the chapter 2 vehicle jitter (stop 45: narrowed to the game waiting for its sound
+driver every ~10 frames; the fix is next), then HD movies. Nothing past
 chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts\record_game.ps1` records
 the game window (do not use it for now: it made the game crawl in stop 40) and `tools\video_tools.py` reads the recording. The build has
 only ever been set up on that one PC (see "Getting started").
@@ -436,6 +437,9 @@ which CMake applies to the submodule at configure time:
   GS registers.
 - `0064-spu2-follows-ee-clock.patch` (ours): the SPU2 plays at the EE's clock instead of the IOP's own time, which
   gains on the EE's during movies; movie sound no longer runs dry and repeats words.
+- `0065-clock-diagnostics.patch` (ours, stop 45): diagnostics only, nothing changes by default. Per-field clock counters
+  and an EE RPC log for the F8 capture (`PS2TK_FIELD_KEY`), and the test switch `PS2TK_IOP_VBLANK_SYNC=on` (the IOP
+  catches up with the EE at each VBlank).
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

@@ -1,0 +1,213 @@
+Ours (stop 45, 2026-11-17; code written by Claude, an AI). Diagnostics for the chapter 2 vehicle jitter, plus a test
+switch. Nothing changes by default.
+
+Clock counters g_ps2tkClockDiag[8] (defined in iop_emulator.cpp): SPU2 samples, SPU2 IRQs, SPU2 AutoDMA ends, IOP
+cycles run inside host calls (runOtherThreads), EE timer 1 interrupts, IOP time, the IOP time the EE clock has
+reached, EE sceSifCallRpc calls. DoC's runtime prints them per field in its F8 capture (PS2TK_FIELD_KEY, game repo).
+g_ps2tkRpcLogFields: while > 0 (the F8 window), each EE RPC call is logged as "[rpc-field] sid .. rpc .. mode ..".
+
+PS2TK_IOP_VBLANK_SYNC=on (test switch, off by default): with the threaded IOP, the EE scheduler runs the IOP up to the
+EE's time at every VBlank start (IopSubsystem::catchUpToEe, inside a host call scope). It makes the SPU2 an even 800
+samples per field (the thread otherwise gives 650-1220), but the jitter stayed. Careful: also flushing the EE cycle
+debt (syncCycleDebt) at that point made the boot's first module-loader RPC (sid 0x800) arrive before the IOP had
+registered it, so libsd never loaded and the game hung after the logo.
+
+diff --git a/ps2xIOP/include/ps2x/iop/iop_subsystem.h b/ps2xIOP/include/ps2x/iop/iop_subsystem.h
+index 722ff58..dfdd9d8 100644
+--- a/ps2xIOP/include/ps2x/iop/iop_subsystem.h
++++ b/ps2xIOP/include/ps2x/iop/iop_subsystem.h
+@@ -56,6 +56,8 @@ namespace ps2x::iop
+         void enableThread(bool enable);
+         [[nodiscard]] bool threadEnabled() const noexcept;
+         void publishEeCycles(uint64_t totalEeCycles) noexcept;
++        // Patch 0065: runs the IOP up to the published EE time on the calling thread (no-op unthreaded).
++        void catchUpToEe() noexcept;
+ 
+     private:
+         class Impl;
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index 60a5958..582ff00 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -15,6 +15,14 @@
+ #include "imports/iop_sysmem.h"
+ #include "imports/iop_timrman.h"
+ #include "imports/iop_vblank.h"
++#include <atomic>
++
++// Patch 0065 (ours, Dirge of Cerberus stop 45): clock counters for the field log of the F8 capture (PS2TK_FIELD_KEY):
++// 0 SPU2 samples, 1 SPU2 IRQs, 2 SPU2 AutoDMA ends, 3 IOP cycles run inside host calls (runOtherThreads), 4 EE timer 1
++// interrupts, 5 IOP time (cycles), 6 the IOP time the EE clock has reached (cycles), 7 EE sceSifCallRpc calls.
++std::atomic<uint64_t> g_ps2tkClockDiag[8];
++// While > 0 (the F8 window), each EE RPC call is logged as "[rpc-field]"; counted down at each vsync.
++std::atomic<int> g_ps2tkRpcLogFields{0};
+ #include "iop_emulator_const.h"
+ 
+ #include <algorithm>
+@@ -748,10 +756,12 @@ namespace ps2x::iop::detail
+                 spuBuffer.resize(static_cast<size_t>(frames) * 2u);
+                 const uint32_t produced = spu.generate(spuBuffer.data(), frames);
+                 spuCycle += produced * kCyclesPerSample;
++                g_ps2tkClockDiag[0].fetch_add(produced, std::memory_order_relaxed);
+                 host.audioOutput(spuBuffer.data(), produced);
+                 if (spu.takeIrq())
+                 {
+                     pendingDmaInterrupts[kSpu2Irq] = spuCycle;
++                    g_ps2tkClockDiag[1].fetch_add(1u, std::memory_order_relaxed);
+                     raised = true;
+                 }
+                 bool autoDmaEnded = false;
+@@ -760,6 +770,7 @@ namespace ps2x::iop::detail
+                     if (spu.takeAutoDmaDone(core))
+                     {
+                         pendingDmaInterrupts[kDmaSpuIrq[core]] = spuCycle;
++                        g_ps2tkClockDiag[2].fetch_add(1u, std::memory_order_relaxed);
+                         autoDmaEnded = true;
+                     }
+                 }
+@@ -777,7 +788,9 @@ namespace ps2x::iop::detail
+             IopThread *const caller = kernel.currentThread();
+             const uint64_t before = totalInstructions;
+             idleUntil = 0;
++            const uint64_t cyclesBefore = totalCycles;
+             runCycles(cycles);
++            g_ps2tkClockDiag[3].fetch_add(totalCycles - cyclesBefore, std::memory_order_relaxed); // patch 0065
+             nestedInstructions += totalInstructions - before;
+             kernel.setCurrentThread(caller);
+         }
+@@ -1215,6 +1228,8 @@ namespace ps2x::iop::detail
+         impl.eeClockIopCycles += iopCycles;
+         if (iopCycles)
+             impl.runCycles(iopCycles);
++        g_ps2tkClockDiag[5].store(impl.totalCycles, std::memory_order_relaxed); // patch 0065
++        g_ps2tkClockDiag[6].store(impl.eeClockIopCycles, std::memory_order_relaxed);
+         impl.lastLead = impl.totalCycles - std::min(impl.totalCycles, impl.eeClockIopCycles);
+         // PS2TK_IOP_CLOCK_LOG=1 (patch 0064): every 10 s of EE time, how far the IOP is ahead of the EE clock and how
+         // much time the SPU2 has skipped in all.
+diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
+index 40084bc..b9024ab 100644
+--- a/ps2xIOP/src/iop_subsystem.cpp
++++ b/ps2xIOP/src/iop_subsystem.cpp
+@@ -603,6 +603,18 @@ namespace ps2x::iop
+         m_impl->threaded.store(false, std::memory_order_release);
+     }
+ 
++    // Patch 0065 (ours, Dirge of Cerberus stop 45): the EE scheduler calls this at every VBlank start, so each field
++    // begins with the IOP (and the SPU2) exactly at the EE's time, as unthreaded. Between catch-ups the IOP thread
++    // trails the EE by a varying few ms (it sleeps ~100 us between runs, an EE idle wait hands it a whole field), and
++    // DoC's in-engine cutscenes are timed by the sound position: the SPU2 made 1217, 440, 740 samples in the fields
++    // around each AutoDMA block end instead of 800 each, and vehicles jumped a step ahead of the camera every ~10
++    // fields (chapter 2 truck cutscene). Only with PS2TK_IOP_VBLANK_SYNC=on: it does make the SPU2 an even 800 samples
++    // a field, but the jitter stayed (stop 45), so it is a test switch, off by default.
++    void IopSubsystem::catchUpToEe() noexcept
++    {
++        const Impl::ExecGuard guard(*m_impl, Impl::CatchUp::Yes);
++    }
++
+     bool IopSubsystem::threadEnabled() const noexcept
+     {
+         return m_impl->threaded.load(std::memory_order_acquire);
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index eb5df60..f80aab7 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -468,13 +468,19 @@ namespace
+     }
+ }
+ 
++extern std::atomic<uint64_t> g_ps2tkClockDiag[8]; // patch 0065, defined in ps2xIOP iop_emulator.cpp
++extern void (*g_ps2tkIopVblankSync)(); // patch 0065, ps2_runtime.cpp
++
+ void EeScheduler::syncCycleDebt() noexcept
+ {
+     if (m_cycleDebt != 0u)
+     {
+         const uint64_t debt = m_cycleDebt;
+         m_cycleDebt = 0u;
+-        m_pendingEeTimerInterrupts |= m_runtime.memory().advanceEeTimers(debt);
++        const uint32_t timerIrqs = m_runtime.memory().advanceEeTimers(debt);
++        m_pendingEeTimerInterrupts |= timerIrqs;
++        if (timerIrqs & 2u) // patch 0065: clock counters for the F8 field log (timer 1)
++            g_ps2tkClockDiag[4].fetch_add(1u, std::memory_order_relaxed);
+         m_runtime.advanceIopEeCycles(debt);
+     }
+     const uint64_t timerCycles = m_runtime.memory().cyclesUntilNextEeTimerInterrupt();
+@@ -2007,6 +2013,8 @@ void EeScheduler::processEvent(const EeEvent &event)
+         // thread). Without this the queue grew to seconds of work in DoC's boot
+         // animation, and the next GS register read waited for all of it.
+         gsSyncPending();
++        if (g_ps2tkIopVblankSync) // patch 0065: each field starts with the IOP and SPU2 at the EE's time
++            g_ps2tkIopVblankSync();
+         ++m_vsyncTick;
+         m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
+         if ((m_vsyncTick & 1u) != 0u)
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+index 07fcd29..c6ca808 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+@@ -1,6 +1,10 @@
+ #include "Common.h"
+ #include "RPC.h"
+ #include "../../ps2_iop_transport.h"
++#include <atomic>
++
++extern std::atomic<uint64_t> g_ps2tkClockDiag[8]; // patch 0065, defined in ps2xIOP iop_emulator.cpp
++extern std::atomic<int> g_ps2tkRpcLogFields;
+ 
+ namespace ps2_syscalls
+ {
+@@ -341,6 +345,7 @@ namespace ps2_syscalls
+ 
+     void SifCallRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        g_ps2tkClockDiag[7].fetch_add(1u, std::memory_order_relaxed); // patch 0065
+         std::lock_guard<std::recursive_mutex> rpcCallLock(g_sif_call_rpc_mutex);
+ 
+         const uint32_t clientPtr = getRegU32(ctx, 4);
+@@ -490,6 +495,9 @@ namespace ps2_syscalls
+             state.busy = true;
+             state.last_rpc = rpcNum;
+             sid = state.sid;
++            if (g_ps2tkRpcLogFields.load(std::memory_order_relaxed) > 0) // patch 0065: F8 window
++                std::fprintf(stderr, "[rpc-field] sid 0x%x rpc %u mode %u send %u recv %u\n", sid, rpcNum, mode,
++                             getRegU32(ctx, 8), getRegU32(ctx, 10));
+             if (sid != 0u)
+             {
+                 const auto serverIt = g_rpc_servers.find(sid);
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index 83c652d..e483b76 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -485,6 +485,12 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+     s_hasUploadedFrame = true;
+ }
+ 
++// Patch 0065: the IOP catches up with the EE at each VBlank start (threaded IOP; see IopSubsystem::catchUpToEe).
++// Set by the constructor when the thread is on and PS2TK_IOP_VBLANK_SYNC=on (a test switch: it evens out the SPU2 per
++// field but did not cure the stop 45 vehicle jitter); called by the EE scheduler.
++void (*g_ps2tkIopVblankSync)() = nullptr;
++static PS2Runtime *g_ps2tkIopSyncRuntime = nullptr;
++
+ PS2Runtime::PS2Runtime()
+ {
+     m_iopHost = std::make_unique<PS2IopHostAdapter>(*this);
+@@ -499,6 +505,19 @@ PS2Runtime::PS2Runtime()
+             m_iopHost->setPostSifCommands(true);
+             m_iopSubsystem->enableThread(true);
+             std::fprintf(stderr, "[iop] threaded IOP on (PS2TK_IOP_THREAD)\n");
++            const char *s = std::getenv("PS2TK_IOP_VBLANK_SYNC"); // patch 0065, off by default (test switch)
++            if (s && std::strcmp(s, "on") == 0)
++            {
++                // Like every other EE-side call into the IOP, inside a host call scope (RDRAM for SIF transfers and
++                // module loads); without it the boot's first module load failed and the game hung (stop 45).
++                g_ps2tkIopSyncRuntime = this;
++                g_ps2tkIopVblankSync = [] {
++                    PS2Runtime *rt = g_ps2tkIopSyncRuntime;
++                    auto scope = rt->m_iopHost->enterCall(nullptr, rt->m_memory.getRDRAM());
++                    rt->m_iopSubsystem->catchUpToEe();
++                };
++                std::fprintf(stderr, "[iop] IOP catches up at each VBlank (PS2TK_IOP_VBLANK_SYNC)\n");
++            }
+         }
+         else
+         {

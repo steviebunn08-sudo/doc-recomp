@@ -229,6 +229,10 @@ Each stage is "done" when it has a checkable result, not just code.
   opening movie). Not yet looked at by the playtester: a whole movie, the prologue's subtitles and pause screen.
   Possible follow-up: set SMODE1/SYNCV like the BIOS (would change how PCSX2 treats every interlaced picture; check
   gameplay and the chapter 1 cutscene shake with it).
+- **Open (stop 45, 2026-11-17, patch 0065 = diagnostics):** vehicles jitter in chapter 2 cutscenes (truck before the
+  jump, "swarming beasts" save). Every ~10 frames, at each streamed-sound block end, the game asks its sound driver 7
+  times instead of once; 3 frames later the truck is drawn a step too far, then a step too short. Ruled out: picture
+  offsets, an uneven sound clock, IOP clock jumps. Next: what the driver reports on those calls and why it needs 7.
 - **Next (playtester's order, 2026-11-17):** chapter 2 vehicle jitter (stop 45), then **HD movies**: the port saves
   each movie's decoded pictures and sound from the player's own disc, the player upscales them offline, and the port
   plays the upscaled file in place of movie N (the game's subtitles and pause screen still to be drawn over it).

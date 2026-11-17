@@ -57,6 +57,9 @@ namespace dodpcsx2
     // the frame output only) and info.txt (gameInfo's lines, fields, scale, GS options, GPU).
     // ab: two frames, the second without the particle fix (DOD_LINE_CAPTURE_MODE=ab, tests).
     void requestLineCapture(const char *dir, bool light, bool ab, const char *gameInfo);
+    // Ours (stop 45), any thread: every one of the next `count` fields as dir/field_<n>.bmp, with its display registers
+    // on stderr (the F8 key with PS2TK_FIELD_KEY=<dir>).
+    void requestFieldShots(const char *dir, uint64_t count);
     // Fields presented so far (any thread).
     uint64_t presents();
     // Game thread only: consume measured producer waits, once per pacing update.

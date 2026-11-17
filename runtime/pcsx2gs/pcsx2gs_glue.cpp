@@ -94,6 +94,28 @@ namespace
                 }
             }
             f7Was = f7;
+            // Ours (stop 45): PS2TK_FIELD_KEY=<dir>: F8 saves every one of the next 300 fields there (see the jitter
+            // frame by frame), each in its own numbered sub-folder.
+            static const char *fieldKeyDir = std::getenv("PS2TK_FIELD_KEY");
+            static bool f8Was = false;
+            static int f8Shots = 0;
+            const bool f8 = fieldKeyDir && (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+            if (f8 && !f8Was)
+            {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+                if (pid == GetCurrentProcessId())
+                {
+                    const std::string dir = std::string(fieldKeyDir) + "/k" + std::to_string(++f8Shots);
+                    CreateDirectoryA(fieldKeyDir, nullptr);
+                    CreateDirectoryA(dir.c_str(), nullptr);
+                    // PS2TK_FIELD_KEY_COUNT=<fields> (default 300, 5 s)
+                    static const uint64_t count = [] { const char *v = std::getenv("PS2TK_FIELD_KEY_COUNT"); const uint64_t n = v ? std::strtoull(v, nullptr, 10) : 0u; return n ? n : 300u; }();
+                    std::fprintf(stderr, "[field-key] F8: next %llu fields into %s\n", static_cast<unsigned long long>(count), dir.c_str());
+                    dodpcsx2::requestFieldShots(dir.c_str(), count);
+                }
+            }
+            f8Was = f8;
         }
         static const auto sampleStart = std::chrono::steady_clock::now();
         static auto lastSample = sampleStart;
