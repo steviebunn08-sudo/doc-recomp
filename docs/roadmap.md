@@ -211,12 +211,17 @@ Each stage is "done" when it has a checkable result, not just code.
 - **Fixed 2026-11-13 (stop 41, patch 0063):** ~~no subtitles in movies, and pausing a movie froze the picture without
   the pause screen~~. The movie player draws both in the GS's second drawing context and relies on
   `sceGsResetGraph` having reset the GS (it never sets that context's screen offset); the port's stub did not reset
-  it, so they were drawn off screen. Playtester confirmed on the prologue movie. Still open in movies: a thin strip at the bottom edge (stop 42: not in
-  the GS's picture at 1x or 4x, so it comes from somewhere else; still seen by the playtester on 2026-11-16).
+  it, so they were drawn off screen. Playtester confirmed on the prologue movie. The thin strip at the bottom edge was fixed in stop 43.
 - **Fixed 2026-11-16 (stop 42, patch 0064):** ~~repeated words in movie sound~~. The SPU2 ran on the IOP's own time,
   which gains about 1.4 % on the EE's during movies (the stream module waits inside its RPC handler). Sound outran the
   movie's stream, the player's 1 s sound ring ran dry and the SPU2 replayed a 256 ms stretch. The SPU2 now follows the
   EE's clock. Playtester confirmed on the opening and prologue movies.
+- **Fixed 2026-11-17 (stop 43, `patches/pcsx2gs/0001`):** ~~a thin strip at the bottom of story movies, showing the
+  colours of the picture's top~~. The movie player draws each picture as single dots. Above 1x, PCSX2's DirectX 11
+  shader grew each dot upward, so the whole movie sat one line too high and each field's last line showed the other
+  field's first line. The opening movie hid it behind its black bars. One sign changed in PCSX2's shader (upstream
+  PCSX2 has the same code). Playtester confirmed on the prologue movie. Next (stop 44): movies still shake slightly
+  because they are shown interlaced; upscaling movies.
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
   and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
 - **Fixed (stop 23, then PCSX2's GS):** ~~Picture shifted and cropped, ghosting on both edges.~~ The wrap/ghosting was

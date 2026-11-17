@@ -7,7 +7,9 @@ comment marked "Ours" and one marked line (a thread name for the profiler). The 
 ([thiagordsfx/urban-reign-recomp](https://github.com/thiagordsfx/urban-reign-recomp), GPL-3.0). It loads `pcsx2gs.dll`
 (PCSX2's GS, built from Fixer's vendored PCSX2 subset, commit 2954ebe, GPL-3.0) from the exe's folder and falls back
 to the software GS without it. `pcsx2gs_glue.cpp` (ours) installs it and stubs what belongs to Fixer's other
-subsystems. Plan, build steps and hook points: the toolkit's docs/pcsx2gs-plan.md.
+subsystems. Plan, build steps and hook points: the toolkit's docs/pcsx2gs-plan.md. Our fixes to PCSX2's GS itself are patch files in
+`patches/pcsx2gs/` (applied by `scripts/fetch_pcsx2gs.ps1`): 0001 makes upscaled points grow down the screen in DX11
+(stop 43, the strip at the bottom of movies).
 
 **About the names.** `dod_*` files and functions, `DOD_*` switches and `[DoD]` comments are Fixer's names for *its*
 reference game, *Shin Onimusha: Dawn of Dreams*, not Dirge of Cerberus. They are kept so these files stay easy to

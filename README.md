@@ -28,13 +28,14 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-16 (stop 42: no more repeated words in movie sound; the playtester confirmed it on the opening and prologue movies).*
+*Updated at each milestone. Last update: 2026-11-17 (stop 43: no more strip at the bottom of story movies; the playtester confirmed it on the prologue movie).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
 the IOP's memory now reuses freed space (patch 0062). Movies show their subtitles and the pause screen since
-2026-11-13 (patch 0063), and their sound no longer repeats words since 2026-11-16 (patch 0064). Open: a thin strip at
-the bottom edge of movies, cutscene shake and vehicle jitter. Nothing past
+2026-11-13 (patch 0063), and their sound no longer repeats words since 2026-11-16 (patch 0064). The thin strip at the bottom of story movies is
+gone since 2026-11-17 (a fix to PCSX2's GS, `patches/pcsx2gs/`). Open: movies shake slightly (interlaced), cutscene
+shake and vehicle jitter. Nothing past
 chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts\record_game.ps1` records
 the game window (do not use it for now: it made the game crawl in stop 40) and `tools\video_tools.py` reads the recording. The build has
 only ever been set up on that one PC (see "Getting started").
@@ -85,6 +86,7 @@ You need your own copy of the game. The tools here read the executable from your
 | `runtime/` | Our C++ glue between PS2Recomp's runtime and the PCSX2 parts (VU, GS, IPU), plus the ISO reader, code-overlay swapping, game fixes, profiler and stall watchdog. Most runtime changes are patches to PS2Recomp instead (`patches/ps2recomp/`) |
 | `external/kzvu/`, `external/kzipu/` | PCSX2's VU and IPU code packaged as libraries (from KillzoneRecomp), built by `scripts/fetch_pcsx2.ps1` |
 | `patches/ps2recomp/` | Our changes to PS2Recomp, applied in order at configure time |
+| `patches/pcsx2gs/` | Our fixes to PCSX2's GS (from PS2Recomp-Fixer), applied by `scripts/fetch_pcsx2gs.ps1` |
 | `docs/` | Notes and roadmap |
 | `game/` | Your extracted disc files (ignored by git) |
 | `generated/` | Recompiler output (ignored by git) |
@@ -108,7 +110,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 -Iso "C:\path
    - `scripts/fetch_pcsx2.ps1`: PCSX2's source at commit `646df006a4`, built into kzvu (VU0/VU1 on PCSX2's
      microVU, checked by its own test) and kzipu (the movie decoder);
    - `scripts/fetch_pcsx2gs.ps1`: [PS2Recomp-Fixer](https://github.com/w1284603830/PS2Recomp-Fixer) at commit
-     `cc3b5e1`, whose subset of PCSX2 is built into `pcsx2gs.dll` (PCSX2's hardware GS, the renderer);
+     `cc3b5e1`, whose subset of PCSX2 is built into `pcsx2gs.dll` (PCSX2's hardware GS, the renderer) with our fixes from `patches/pcsx2gs/` applied;
 4. builds the recompiler;
 5. copies the executable out of your ISO into `game/`;
 6. recompiles it into `generated/` and the code overlays on the disc into `generated_overlays/`;
@@ -162,6 +164,7 @@ say what the default is where there is one.
 | `PS2TK_GS_TEXTURES=<folder>` | PCSX2 GS: load an HD texture pack in PCSX2's layout (e.g. `...\SLUS-21419`) |
 | `PS2TK_GS_BUILTIN=1` | Keep the software GS drawing alongside PCSX2's (slow; for comparisons) |
 | `PS2TK_GS_SNAPSHOT=30,60` | Save PCSX2's picture as `gs_<s>.bmp` at those seconds after start (taken from the game's main loop, so none are taken while a movie plays) |
+| `PS2TK_GS_OPTIONS=<key=value;...>` | Extra settings for PCSX2's GS, added after the port's own (tests), e.g. its draw dumps: `dump_dir=<folder>;dump_field=<n>;dump_info=1` |
 | `PS2TK_GS_SNAPSHOT_EVERY=<folder>:<n>` | Save PCSX2's picture as `<folder>/f_<field>.bmp` every n fields, movies included (tests; use with `PS2TK_GS_SCALE=1` to keep the files small) |
 | `PS2TK_GS_LINECAP=<s>:<folder>` | Once, at that second: the bridge's line capture into the folder (30 fields of snapshots, the draw table and PCSX2's dump of the draws) |
 | `PS2TK_MOVIES=off` | Skip the movies (the game's movie call runs the title's code instead). Scripted runs use it for the old timing, title at about 28 s. Only tried at the opening movie |

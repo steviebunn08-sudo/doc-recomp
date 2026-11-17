@@ -241,6 +241,10 @@ void ps2tkGsInstall()
     std::string options = "autoflush=1;half_pixel_offset=5;native_scaling=2;blending=4;anisotropy=16";
     if (const char *tex = std::getenv("PS2TK_GS_TEXTURES"); tex && *tex)
         options += std::string(";texture_dir=") + tex + ";texture_precache=1";
+    // Ours (stop 43, tests): PS2TK_GS_OPTIONS=<key=value;...> is added after these (later keys win), e.g. PCSX2's
+    // draw dumps: dump_dir=<folder>;dump_field=<n>;dump_output=1.
+    if (const char *extra = std::getenv("PS2TK_GS_OPTIONS"); extra && *extra)
+        options += std::string(";") + extra;
     dodpcsx2::configure("pcsx2", envInt("PS2TK_GS_SCALE", 4, 1, 8), envInt("PS2TK_GS_VSYNC", 1, 0, 2), options.c_str());
     ps2tk_gs::Hooks &h = ps2tk_gs::hooks();
     h.attach = &attachGs;

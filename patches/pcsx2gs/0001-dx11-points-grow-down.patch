@@ -1,0 +1,21 @@
+Stop 43 (2026-11-17), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+DX11: upscaled POINT primitives grew one native line upward. vs_main negates VertexScale.y (DX clip space has y
+up), so adding PointSize.y in vs_main_expand moved the bottom of each point quad up the screen. Dirge of Cerberus'
+movie player draws its pictures as points, so above 1x every movie sat one line high and each field's last line
+showed the other field's first line (a strip at the bottom of story movies). Upstream PCSX2 master has the same line.
+
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/resources/shaders/dx11/tfx.fx b/third_party/src/pcsx2gs/pcsx2-gs/resources/shaders/dx11/tfx.fx
+index 532e118..71ca795 100644
+--- a/third_party/src/pcsx2gs/pcsx2-gs/resources/shaders/dx11/tfx.fx
++++ b/third_party/src/pcsx2gs/pcsx2-gs/resources/shaders/dx11/tfx.fx
+@@ -1870,7 +1870,9 @@ VS_OUTPUT vs_main_expand(uint vid : SV_VertexID)
+ 	VS_OUTPUT vtx = vs_main(load_vertex(vid >> 2));
+ 
+ 	vtx.p.x += ((vid & 1u) != 0u) ? PointSize.x : 0.0f;
+-	vtx.p.y += ((vid & 2u) != 0u) ? PointSize.y : 0.0f;
++	// doc-recomp (stop 43): DX11 clip space has y up (vs_main negates VertexScale.y), so a point grows down the
++	// screen by subtracting PointSize.y. Adding it put every upscaled point one native line too high.
++	vtx.p.y -= ((vid & 2u) != 0u) ? PointSize.y : 0.0f;
+ 
+ 	return vtx;
+ 

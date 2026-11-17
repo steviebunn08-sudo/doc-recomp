@@ -28,6 +28,15 @@ $head = (git -C $dir rev-parse HEAD).Trim()
 if ($head -ne $commit) { throw "PS2Recomp-Fixer checkout is $head, expected $commit" }
 Write-Host "PS2Recomp-Fixer $commit ok"
 
+# Ours: fixes to the fetched PCSX2 GS, kept in patches\pcsx2gs (applied once; skipped when already in).
+foreach ($patch in Get-ChildItem (Join-Path $repo 'patches\pcsx2gs') -Filter '*.patch' | Sort-Object Name) {
+    git -C $dir apply --reverse --check $patch.FullName 2>$null
+    if ($LASTEXITCODE -eq 0) { Write-Host "already applied: $($patch.Name)"; continue }
+    git -C $dir apply $patch.FullName
+    Check "applying $($patch.Name)"
+    Write-Host "applied: $($patch.Name)"
+}
+
 cmake -S $src -B $build -A x64
 Check "configuring pcsx2gs"
 cmake --build $build --config Release --target pcsx2gs --parallel
