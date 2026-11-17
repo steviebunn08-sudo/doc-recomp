@@ -28,14 +28,15 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-17 (stop 43: no more strip at the bottom of story movies; the playtester confirmed it on the prologue movie).*
+*Updated at each milestone. Last update: 2026-11-17 (stop 44: story movies no longer shake and show their full vertical detail; the playtester saw no shake in the first seconds of the opening movie).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
 the IOP's memory now reuses freed space (patch 0062). Movies show their subtitles and the pause screen since
 2026-11-13 (patch 0063), and their sound no longer repeats words since 2026-11-16 (patch 0064). The thin strip at the bottom of story movies is
-gone since 2026-11-17 (a fix to PCSX2's GS, `patches/pcsx2gs/`). Open: movies shake slightly (interlaced), cutscene
-shake and vehicle jitter. Nothing past
+gone since 2026-11-17 (a fix to PCSX2's GS, `patches/pcsx2gs/`), and since stop 44 the same day movies no longer
+shake: each picture's two half-pictures are woven back into one whole picture (`patches/pcsx2gs/0002`). Open: the
+chapter 1 cutscene shake and the chapter 2 vehicle jitter (next), then HD movies. Nothing past
 chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts\record_game.ps1` records
 the game window (do not use it for now: it made the game crawl in stop 40) and `tools\video_tools.py` reads the recording. The build has
 only ever been set up on that one PC (see "Getting started").

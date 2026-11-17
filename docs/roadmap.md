@@ -220,8 +220,20 @@ Each stage is "done" when it has a checkable result, not just code.
   colours of the picture's top~~. The movie player draws each picture as single dots. Above 1x, PCSX2's DirectX 11
   shader grew each dot upward, so the whole movie sat one line too high and each field's last line showed the other
   field's first line. The opening movie hid it behind its black bars. One sign changed in PCSX2's shader (upstream
-  PCSX2 has the same code). Playtester confirmed on the prologue movie. Next (stop 44): movies still shake slightly
-  because they are shown interlaced; upscaling movies.
+  PCSX2 has the same code). Playtester confirmed on the prologue movie.
+- **Fixed 2026-11-17 (stop 44, `patches/pcsx2gs/0002`):** ~~story movies vibrate up and down~~. The movie player keeps
+  each (progressive) picture as its two fields one above the other in one buffer and shows them in turn. The port
+  never sets SMODE1/SYNCV as the BIOS's SetGsCrt does, so PCSX2's GS took the signal as not interlaced and stretched
+  each half over the same lines: the picture hopped half a line every field. PCSX2's GS now weaves both halves into
+  one whole picture each field (twice the vertical detail too). Playtester: "No shake now" (first seconds of the
+  opening movie). Not yet looked at by the playtester: a whole movie, the prologue's subtitles and pause screen.
+  Possible follow-up: set SMODE1/SYNCV like the BIOS (would change how PCSX2 treats every interlaced picture; check
+  gameplay and the chapter 1 cutscene shake with it).
+- **Next (playtester's order, 2026-11-17):** chapter 2 vehicle jitter (stop 45), then **HD movies**: the port saves
+  each movie's decoded pictures and sound from the player's own disc, the player upscales them offline, and the port
+  plays the upscaled file in place of movie N (the game's subtitles and pause screen still to be drawn over it).
+  Putting upscaled movies back into the disc files cannot work: the game's player shows at most 640x448 and the
+  streams are encrypted and checksummed. Nothing derived from the game is shipped.
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
   and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
 - **Fixed (stop 23, then PCSX2's GS):** ~~Picture shifted and cropped, ghosting on both edges.~~ The wrap/ghosting was
