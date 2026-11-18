@@ -257,7 +257,8 @@ Each stage is "done" when it has a checkable result, not just code.
   3840x2688 for 4K), shown 4:3 at full height.
 - **Pinned (playtester, 2026-11-18): a seam that flickers at the right edge of movie pictures** at 1080p (GS scale 3,
   widescreen on): in the F8 captures (`out\s47\keys`) a step in brightness on 16-pixel block edges at native columns
-  576-624, on some frames and not others. Not yet known whether scale 3, widescreen or neither causes it: the A/B
+  576-624, on some frames and not others. Neither causes it: the 4x capture without widescreen (mD) has the same steps at the same native columns (592,
+  624), so it was there before stop 47; compare with the PCSX2 recording next (it may be in the original decode). The A/B
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
 - **Next (playtester's order, 2026-11-18): the rest of the PC upgrades.** Try borderless / exclusive fullscreen and
   1440p / 4K, choose the defaults, then the start of a settings GUI (with the blur option).
