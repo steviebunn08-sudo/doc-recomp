@@ -63,7 +63,8 @@ Each stage is "done" when it has a checkable result, not just code.
      charm (SVG → multi-size `.ico`), not traced from the game. At runtime the
      launcher can use the real charm texture read from the user's ISO for the
      window/taskbar icon and the Steam shortcut icon.
-   - **Fullscreen**: borderless and exclusive exist as `PS2TK_DISPLAY` (stop 47); not yet tried by the playtester.
+   - **Fullscreen**: borderless works (`PS2TK_DISPLAY`, stop 47; black-with-focus fixed in stop 48, seen by the
+     playtester). Exclusive cannot be had with the GS in a child window (DXGI refuses it) and falls back to borderless.
      Still to do: a hotkey toggle (Alt+Enter / F11) and the setting in the GUI.
    - **Widescreen / aspect ratio**: done in stop 47 (`PS2TK_WIDESCREEN=on`, Gabominated's PCSX2 patch values, credited).
      HUD un-stretching is the harder follow-up: the playtester found the widened HUD sized right (2026-11-18) and
@@ -255,7 +256,10 @@ Each stage is "done" when it has a checkable result, not just code.
   `PS2TK_DISPLAY=borderless|exclusive` (not yet tried by the playtester). All off by default until the playtester
   chooses the defaults. HD movies land at 640x448 x the GS scale (1920x1344 for 1080p, 2560x1792 for 1440p,
   3840x2688 for 4K), shown 4:3 at full height.
-- **Pinned (playtester, 2026-11-18): a seam that flickers at the right edge of movie pictures** at 1080p (GS scale 3,
+- **Fixed in stop 48 (playtester: "Gone"; `patches/pcsx2gs/0004`):** the seam below was the last batch of a half's
+  points (16,384 to a draw) still pending at vsync; PCSX2 skips a pending draw that misses the buffer on DISPFB, but
+  the weave (0002) shows the other half too. With the weave on it now always flushes.
+- **Was pinned (playtester, 2026-11-18): a seam that flickers at the right edge of movie pictures** at 1080p (GS scale 3,
   widescreen on): in the F8 captures (`out\s47\keys`) a step in brightness on 16-pixel block edges at native columns
   576-624, on some frames and not others. Neither causes it: the 4x capture without widescreen (mD) has the same steps at the same native columns (592,
   624), so it was there before stop 47; compare with the PCSX2 recording next (it may be in the original decode). The A/B

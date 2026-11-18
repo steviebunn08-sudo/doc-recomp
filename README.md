@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-18 (stop 47: true 16:9 widescreen, window sizes 1080p/1440p/4K and fullscreen switches; before that, stop 46: HD movies and an HD texture pack).*
+*Updated at each milestone. Last update: 2026-11-18 (stop 48: movie edge seam fixed, fullscreen fixed; before that, stop 47: true 16:9 widescreen, window sizes 1080p/1440p/4K and fullscreen switches).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -48,8 +48,9 @@ show fine stripes at 4x (their own stop). **Since stop 47 (2026-11-18): true 16:
 the 3D world shows more at the sides instead of being stretched, the HUD is widened like with PCSX2's widescreen patch
 (right places, a third wider), movies stay 4:3 between black bars; the playtester: "pretty much right". Window sizes
 1080p / 1440p / 4K and borderless or exclusive fullscreen are switches too (see "Widescreen and display" below). Off by
-default until the playtester chooses. Open: a faint seam that flickers at the right edge of movie pictures at 1080p
-(pinned for later). Nothing past
+default until the playtester chooses. **Since stop 48 (2026-11-18):** the seam that flickered at the right edge of
+movie pictures is gone (playtester: "Gone"), and borderless / exclusive fullscreen now show the picture while the game
+has focus (it was black with debug text); 4K runs at 60 fields/s. Nothing past
 chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts\record_game.ps1` records
 the game window (do not use it for now: it made the game crawl in stop 40) and `tools\video_tools.py` reads the recording. The build has
 only ever been set up on that one PC (see "Getting started").
@@ -106,8 +107,11 @@ Switches, until the settings GUI exists (stop 47):
   3840x2160 with widescreen; 1440x1080, 1920x1440, 2880x2160 without) and, unless `PS2TK_GS_SCALE` is set, the GS
   scale that draws that much detail: 3 for 1080p, 4 for 1440p, 6 for 4K at 16:9 (5 at 4:3). A window larger than the
   screen is shrunk to fit; use fullscreen for it (4K on a 1440p screen = drawn at 4K detail, shown at 1440p).
-- `PS2TK_DISPLAY=window` (default) / `borderless` / `exclusive`: fullscreen on the window's monitor; exclusive is
-  DXGI exclusive fullscreen in the desktop's own mode (PS2Recomp-Fixer's option), so the screen mode never changes.
+- `PS2TK_DISPLAY=window` (default) / `borderless` / `exclusive`: fullscreen on the window's monitor (one line taller
+  than the screen, so the driver does not flip the game's own OpenGL window over the picture: stop 48). `exclusive`
+  asks for DXGI exclusive fullscreen (PS2Recomp-Fixer's option), but Windows refuses it for the GS's child window, so
+  it ends up the same as borderless. Tried in stop 48: borderless 1440p and 4K (GS scale 6, 60 fields/s), switching
+  away and back.
 
 **HD movies and widescreen:** a movie is drawn into the game's 640x448 picture at the GS scale and shown 4:3 inside
 the 16:9 screen, so it fills the screen's height. Upscale movies to the GS scale's size: 1920x1344 for 1080p (scale 3),
