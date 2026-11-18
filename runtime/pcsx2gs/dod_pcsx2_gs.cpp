@@ -239,7 +239,14 @@ namespace dodpcsx2
             LONG_PTR style = GetWindowLongPtrW(g_parent, GWL_STYLE);
             style = (style & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW)) | WS_POPUP;
             SetWindowLongPtrW(g_parent, GWL_STYLE, style);
-            SetWindowPos(g_parent, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            // Stop 48: one line taller than the monitor. The game window is an OpenGL window that still presents
+            // (black, plus the debug UI) under the GS child window; covering the monitor exactly, with focus, the
+            // driver flips it straight to the screen and the child is no longer composited (black screen). Exclusive
+            // too: DXGI refuses exclusive fullscreen for the GS's child-window swap chain (0x887A0001), so Fixer's
+            // exclusive_fullscreen falls back to this borderless window.
+            const LONG extra = 1;
+            SetWindowPos(g_parent, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top + extra,
+                         SWP_FRAMECHANGED | SWP_SHOWWINDOW);
             std::fprintf(stderr, "[display] %s fullscreen %ldx%ld\n", g_displayMode == 2 ? "exclusive" : "borderless",
                          m.right - m.left, m.bottom - m.top);
             return;
