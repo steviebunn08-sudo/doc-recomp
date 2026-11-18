@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-18 (stop 46: HD movies work (save each movie from your disc, upscale it, the port plays it in place of the original); an HD texture pack loads; original movies show each picture whole).*
+*Updated at each milestone. Last update: 2026-11-18 (stop 47: true 16:9 widescreen, window sizes 1080p/1440p/4K and fullscreen switches; before that, stop 46: HD movies and an HD texture pack).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -44,7 +44,12 @@ upscaler, and the port plays it in place of the original, frame for frame, with 
 screen and skip (see "HD movies" below). **An HD texture pack in PCSX2's format loads** (`PS2TK_GS_TEXTURES`; tested
 with 1vierock's 4K pack, which you buy from its creator; the port ships none). Original movies now show each picture
 whole instead of mixing two on every other field. Open: subtitles in movies are drawn at the PS2's resolution and
-show fine stripes at 4x (their own stop). Nothing past
+show fine stripes at 4x (their own stop). **Since stop 47 (2026-11-18): true 16:9 widescreen** (`PS2TK_WIDESCREEN=on`):
+the 3D world shows more at the sides instead of being stretched, the HUD is widened like with PCSX2's widescreen patch
+(right places, a third wider), movies stay 4:3 between black bars; the playtester: "pretty much right". Window sizes
+1080p / 1440p / 4K and borderless or exclusive fullscreen are switches too (see "Widescreen and display" below). Off by
+default until the playtester chooses. Open: a faint seam that flickers at the right edge of movie pictures at 1080p
+(pinned for later). Nothing past
 chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts\record_game.ps1` records
 the game window (do not use it for now: it made the game crawl in stop 40) and `tools\video_tools.py` reads the recording. The build has
 only ever been set up on that one PC (see "Getting started").
@@ -88,6 +93,29 @@ The game still plays its own movie underneath (its sound, timing, subtitles, pau
 the port draws the HD picture over each of its pictures at the upscale, before the subtitles. Pictures larger than
 the upscale (640x448 x `PS2TK_GS_SCALE`) are scaled down to it. How it works: `runtime/pcsx2gs/hd_movies.cpp` and
 `patches/pcsx2gs/0003`.
+
+## Widescreen and display
+
+Switches, until the settings GUI exists (stop 47):
+
+- `PS2TK_WIDESCREEN=on`: true 16:9. The 3D view is widened (more at the left and right, nothing stretched) with the
+  values of Gabominated's PCSX2 widescreen patch for this game, and the picture is shown at 16:9. The HUD and menus are
+  drawn by the game for 4:3, so they come out a third wider, in the right places (as with PCSX2's patch). Movies stay
+  4:3 with black bars at the sides: they are 4:3 pictures, so filling 16:9 would mean stretching or cropping.
+- `PS2TK_RESOLUTION=1080p` / `1440p` / `4k` / `<width>x<height>`: the size of the picture (1920x1080, 2560x1440,
+  3840x2160 with widescreen; 1440x1080, 1920x1440, 2880x2160 without) and, unless `PS2TK_GS_SCALE` is set, the GS
+  scale that draws that much detail: 3 for 1080p, 4 for 1440p, 6 for 4K at 16:9 (5 at 4:3). A window larger than the
+  screen is shrunk to fit; use fullscreen for it (4K on a 1440p screen = drawn at 4K detail, shown at 1440p).
+- `PS2TK_DISPLAY=window` (default) / `borderless` / `exclusive`: fullscreen on the window's monitor; exclusive is
+  DXGI exclusive fullscreen in the desktop's own mode (PS2Recomp-Fixer's option), so the screen mode never changes.
+
+**HD movies and widescreen:** a movie is drawn into the game's 640x448 picture at the GS scale and shown 4:3 inside
+the 16:9 screen, so it fills the screen's height. Upscale movies to the GS scale's size: 1920x1344 for 1080p (scale 3),
+2560x1792 for 1440p (scale 4), 3840x2688 for 4K (scale 6). Larger files are scaled down to that size.
+
+How it works: `runtime/widescreen.cpp` (writes the two field-of-view values at every vertical blank, as PCSX2's patch
+engine does, and puts a copy of the game function at 0x40C570 with its two changed instructions in the function
+table), `runtime/pcsx2gs/` (`PS2TK_RESOLUTION`, `PS2TK_DISPLAY`, the picture's 4:3/16:9 shape in step with the frames).
 
 ## How this is made
 
@@ -185,7 +213,10 @@ say what the default is where there is one.
 | `PS2TK_GS=soft` | Draw with the runtime's software GS instead of PCSX2's hardware GS (which is the default whenever `pcsx2gs.dll` sits next to the exe) |
 | `PS2TK_GS_THREADS=8` | Software GS only: worker threads for large sprite and triangle draws (0 = draw serially) |
 | `PS2TK_GS_THREAD=0` | Software GS only: draw on the game thread instead of its own thread (for comparison) |
-| `PS2TK_GS_SCALE=4` | PCSX2 GS internal resolution, 1-8 (default 4) |
+| `PS2TK_GS_SCALE=4` | PCSX2 GS internal resolution, 1-8 (default 4, or what `PS2TK_RESOLUTION` asks for) |
+| `PS2TK_WIDESCREEN=on` | True 16:9 (stop 47, see "Widescreen and display"); off by default |
+| `PS2TK_RESOLUTION=1080p` | Picture size `1080p` / `1440p` / `4k` / `<w>x<h>`, and the GS scale to match (stop 47) |
+| `PS2TK_DISPLAY=borderless` | `window` (default), `borderless` or `exclusive` fullscreen (stop 47) |
 | `PS2TK_GS_VSYNC=1` | PCSX2 GS vsync: 0 off, 1 on (default), 2 mailbox |
 | `PS2TK_GS_TEXTURES=<folder>` | PCSX2 GS: load an HD texture pack in PCSX2's layout (the pack's `SLUS-21419` folder, e.g. PCSX2's `Documents\PCSX2\textures\SLUS-21419`). Tested in stop 46 with 1vierock's 4K pack: loads, 60 fields/s. The whole pack is read into memory at start (about 4.5 GB for that pack) |
 | `PS2TK_HD_MOVIE_DUMP=<folder>` | Save every movie that plays (picture and sound) as `<folder>\movie_NN_original.mkv` (lossless FFV1, 640x448 shown 4:3, 29.97 pictures/s, 48 kHz PCM; about 400 MB a minute). A movie cut short by closing the game stays `.part`. Subtitles are not in the file |
@@ -494,6 +525,9 @@ SoundTouch's time-stretch method (no code). PCSX2 is by the PCSX2 team. HD movie
 She39's HD CG replacement in PS2Recomp-Fixer (replace the picture before the subtitles are drawn) and save and play
 movies with FFmpeg's libraries (FFV1, Matroska). The HD texture pack tested is 1vierock's "Dirge of Cerberus HD"
 ([creator's page](https://sites.google.com/view/vierockretrohd/ps2/ff7-dirge)); it is not part of this port.
+Widescreen (stop 47) uses the values of Gabominated's PCSX2 widescreen patch for SLUS-21419, shipped in PCSX2's patch
+collection ([PCSX2/pcsx2_patches](https://github.com/PCSX2/pcsx2_patches), `patches/SLUS-21419_44A5FA15.pnach`);
+exclusive fullscreen is PS2Recomp-Fixer's option in `pcsx2gs.dll`.
 
 The exe is built with libraries from other projects: raylib 5.5 (Ramon Santamaria and contributors, zlib licence),
 Dear ImGui (Omar Cornut and contributors, MIT) and rlImGui (zlib), linked in by PS2Recomp. The DLLs next to the exe

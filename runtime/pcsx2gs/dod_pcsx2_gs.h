@@ -24,6 +24,9 @@ namespace dodpcsx2
     // scale = internal resolution multiplier (1..8); vsync 0 off / 1 FIFO / 2 mailbox; options as in
     // pcsx2gs_api.h ("key=value;..."; may be empty).
     void configure(const char *renderer, int scale, int vsync, const char *options);
+    // Ours (stop 47), before attach: the game window's client size (0 = leave it) and display mode (0 window,
+    // 1 borderless fullscreen, 2 exclusive fullscreen; both fullscreen modes cover the window's whole monitor).
+    void requestDisplay(uint32_t width, uint32_t height, int mode);
 
     // Main thread, after the window exists and before the game thread starts: loads pcsx2gs.dll and creates the
     // child window. False when the CPU raster stays in use.
@@ -58,6 +61,8 @@ namespace dodpcsx2
     // Ours (stop 46). Game thread, in stream order: half `which` (1 even lines, 2 odd lines) of a movie picture was just
     // drawn. After an even half the GS shows the last whole picture once instead of weaving two pictures together.
     void movieHalf(uint32_t which);
+    // Ours (stop 47, widescreen). Game thread, in stream order: the picture's shape from here on (0 = 4:3, 1 = 16:9).
+    void setAspect(uint32_t mode);
     void hdMovieFrame(const HdMovieFrame &frame);
 
     // Game thread. path 1 = VU1 XGKICK, 2 = VIF1 DIRECT, 3 = GIF DMA / FIFO; whole qwords in stream order.

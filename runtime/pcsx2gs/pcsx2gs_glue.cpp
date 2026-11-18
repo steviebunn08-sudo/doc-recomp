@@ -13,8 +13,15 @@ extern "C" void ps2_ipu_report(void) {}         // Fixer's IPU report (DOD_IPU_R
 //   PS2TK_GS_SCALE   internal resolution 1..8 (default 4)
 //   PS2TK_GS_VSYNC   0 off / 1 on (default) / 2 mailbox
 //   PS2TK_GS_TEXTURES  folder holding replacements/ (an HD texture pack in PCSX2's layout, e.g. ...\SLUS-21419)
+//   PS2TK_RESOLUTION 1080p / 1440p / 4k (or 2160p) / <width>x<height>: the window's picture size (16:9 sizes with
+//                    PS2TK_WIDESCREEN=on, 4:3 ones without) and, unless PS2TK_GS_SCALE is set, the GS scale that
+//                    draws at least that much detail (1080p 3, 1440p 4, 4k 6 at 16:9 or 5 at 4:3)
+//   PS2TK_DISPLAY    window (default) / borderless / exclusive: fullscreen covers the window's monitor; exclusive is
+//                    DXGI exclusive fullscreen in the desktop's own mode
 // PCSX2's GameIndex GS fixes for SLUS-21419 are always applied.
 #include "dod_pcsx2_gs.h"
+void ps2tkWidescreenField(); // widescreen.cpp (stop 47)
+bool ps2tkWidescreenOn();     // widescreen.cpp (stop 47)
 #include "runtime/ps2tk_gs_hooks.h"
 
 #include <cstdio>
@@ -24,6 +31,7 @@ extern "C" void ps2_ipu_report(void) {}         // Fixer's IPU report (DOD_IPU_R
 #include <windows.h>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <string>
 #include <chrono>
 #include <vector>
@@ -235,6 +243,7 @@ namespace
     void countedVsync(const GSRegisters &regs)
     {
         ps2tkHdMovieField();
+        ps2tkWidescreenField();
         dodpcsx2::vsync(regs);
     }
 
@@ -280,7 +289,48 @@ void ps2tkGsInstall()
     // draw dumps: dump_dir=<folder>;dump_field=<n>;dump_output=1.
     if (const char *extra = std::getenv("PS2TK_GS_OPTIONS"); extra && *extra)
         options += std::string(";") + extra;
-    dodpcsx2::configure("pcsx2", envInt("PS2TK_GS_SCALE", 4, 1, 8), envInt("PS2TK_GS_VSYNC", 1, 0, 2), options.c_str());
+    // Stop 47: output size and display mode.
+    const bool wide = ps2tkWidescreenOn();
+    uint32_t width = 0u, height = 0u;
+    if (const char *res = std::getenv("PS2TK_RESOLUTION"); res && *res)
+    {
+        std::string r(res);
+        std::transform(r.begin(), r.end(), r.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (r == "1080p" || r == "1080")
+            height = 1080u;
+        else if (r == "1440p" || r == "1440")
+            height = 1440u;
+        else if (r == "4k" || r == "2160p" || r == "2160")
+            height = 2160u;
+        else if (unsigned w = 0, h = 0; std::sscanf(r.c_str(), "%ux%u", &w, &h) == 2 && w >= 320u && h >= 224u)
+            width = w, height = h;
+        else
+            std::fprintf(stderr, "[display] PS2TK_RESOLUTION=%s not understood (1080p, 1440p, 4k or <w>x<h>)\n", res);
+        if (height != 0u && width == 0u)
+            width = wide ? (height * 16u + 8u) / 9u : height * 4u / 3u;
+    }
+    int display = 0;
+    if (const char *d = std::getenv("PS2TK_DISPLAY"); d && *d)
+    {
+        if (std::strcmp(d, "borderless") == 0 || std::strcmp(d, "fullscreen") == 0)
+            display = 1;
+        else if (std::strcmp(d, "exclusive") == 0)
+            display = 2;
+    }
+    if (display == 2)
+        options += ";exclusive_fullscreen=1";
+    int scale = 4;
+    if (height != 0u)
+    {
+        // Enough GS detail for the picture: the game draws 640x448; at 16:9 those 640 columns fill the full width.
+        const double content = wide ? height * 16.0 / 9.0 : height * 4.0 / 3.0;
+        scale = static_cast<int>(std::ceil(std::max(height / 448.0, std::min<double>(width, content) / 640.0) - 0.01));
+    }
+    scale = envInt("PS2TK_GS_SCALE", scale, 1, 8);
+    dodpcsx2::requestDisplay(width, height, display);
+    std::fprintf(stderr, "[display] %s, %s, picture %ux%u, GS scale %d\n", display == 2 ? "exclusive fullscreen" :
+                 display == 1 ? "borderless fullscreen" : "window", wide ? "16:9" : "4:3", width, height, scale);
+    dodpcsx2::configure("pcsx2", scale, envInt("PS2TK_GS_VSYNC", 1, 0, 2), options.c_str());
     ps2tk_gs::Hooks &h = ps2tk_gs::hooks();
     h.attach = &attachGs;
     h.hostTick = &hostTickWithSnapshots;

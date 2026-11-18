@@ -139,6 +139,9 @@ endif()
 # Small fixes to the game's own code, by replacing guest functions.
 target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/game_fixes.cpp")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/game_fixes.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
+# Stop 47: 16:9 widescreen (PS2TK_WIDESCREEN=on); compiles generated/sub_0040C570_0x40c570.cpp a second time.
+target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/widescreen.cpp")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/widescreen.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
 set_property(SOURCE "${PS2X_ROOT}/ps2xRuntime/src/main.cpp" APPEND PROPERTY COMPILE_DEFINITIONS PS2TK_GAME_FIXES_INSTALL_HOOK=1)
 
 # PCSX2's IPU through kzipu (KillzoneRecomp, GPL-3.0+): the MPEG-2 decoder for the game's movies. Build it first:

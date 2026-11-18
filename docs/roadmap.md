@@ -63,10 +63,11 @@ Each stage is "done" when it has a checkable result, not just code.
      charm (SVG → multi-size `.ico`), not traced from the game. At runtime the
      launcher can use the real charm texture read from the user's ISO for the
      window/taskbar icon and the Steam shortcut icon.
-   - **Fullscreen** toggle (raylib window; trivial once playable).
-   - **Widescreen / aspect ratio.** Port the community PCSX2 widescreen patch
-     (EE memory edits to FOV/aspect) as a startup patch or `[patches]` config;
-     check its licence and credit it. HUD un-stretching is the harder follow-up.
+   - **Fullscreen**: borderless and exclusive exist as `PS2TK_DISPLAY` (stop 47); not yet tried by the playtester.
+     Still to do: a hotkey toggle (Alt+Enter / F11) and the setting in the GUI.
+   - **Widescreen / aspect ratio**: done in stop 47 (`PS2TK_WIDESCREEN=on`, Gabominated's PCSX2 patch values, credited).
+     HUD un-stretching is the harder follow-up: the playtester found the widened HUD sized right (2026-11-18) and
+     would rather have its text and icons sharper (try the HD texture pack's HUD textures first).
    - **Modern gamepad controls (requested 2026-11-05).** Make the default pad layout feel like a current third-person
      shooter, if possible: triggers to aim and fire, sticks for move and camera, with today's PS2 layout (fire R1,
      reload R2) kept as an option. Decide with the playtester; first check what the game's own Config screen can
@@ -94,7 +95,10 @@ Each stage is "done" when it has a checkable result, not just code.
      game's own menus. Style points: theme the overlay and launcher to match
      the game's menus (colours/layout from screenshots; the game's font and UI
      art loaded at runtime from the user's ISO, never shipped).
-     **Options to include: "Movies off"** (Armored Wheels, 2026-11-06; for speedruns and anyone else who wants it), in
+     **Options to include: "Remove the game's blur"** (Armored Wheels, 2026-11-18; may suit the HD texture pack
+     better): find whether it is the game's own blur pass (a game patch) or PCSX2's GameIndex post-processing setting
+     (`native_scaling=2`), and offer it as an on/off. **Widescreen, resolution (1080p / 1440p / 4K) and window /
+     borderless / exclusive** (stop 47 switches). **Options to include: "Movies off"** (Armored Wheels, 2026-11-06; for speedruns and anyone else who wants it), in
      both the launcher and the overlay (restart-only). It sets the existing `PS2TK_MOVIES=off`, which works today from
      the environment; neither front end exists yet. Before offering it, check it against the movies later in the game:
      so far it has only been run past the opening, and the game's movie call runs the title's function when it is off.
@@ -243,9 +247,20 @@ Each stage is "done" when it has a checkable result, not just code.
   at most 640x448; the streams are encrypted and checksummed). Nothing derived from the game is shipped.
   **Release:** the launcher should offer "save movies" (on while playing, or a pass through the Extra Features movie
   list if the game has one) and a `movies_hd` drop-in, with a pointer to free upscalers.
-- **Next (playtester's order, 2026-11-18): the easier PC upgrades.** Proper widescreen with a true 16:9 picture,
-  borderless full screen and exclusive full screen, and the start of a settings GUI; output resolution targets
-  native 1080p, 1440p and 4K (see the Fullscreen / Widescreen items above).
+- **Done 2026-11-18 (stop 47): true 16:9 widescreen and the resolution targets.** `PS2TK_WIDESCREEN=on` widens the 3D
+  view with Gabominated's PCSX2 patch values (two RAM values rewritten at every vertical blank, two instructions in
+  0x40C570 through a second copy of that function in the function table) and shows the picture at 16:9; movies stay
+  4:3 between black bars (GS-thread ordered aspect switch). Playtester: "pretty much right", HUD sized correctly.
+  `PS2TK_RESOLUTION=1080p|1440p|4k|WxH` sizes the window and picks the GS scale (3 / 4 / 6 at 16:9);
+  `PS2TK_DISPLAY=borderless|exclusive` (not yet tried by the playtester). All off by default until the playtester
+  chooses the defaults. HD movies land at 640x448 x the GS scale (1920x1344 for 1080p, 2560x1792 for 1440p,
+  3840x2688 for 4K), shown 4:3 at full height.
+- **Pinned (playtester, 2026-11-18): a seam that flickers at the right edge of movie pictures** at 1080p (GS scale 3,
+  widescreen on): in the F8 captures (`out\s47\keys`) a step in brightness on 16-pixel block edges at native columns
+  576-624, on some frames and not others. Not yet known whether scale 3, widescreen or neither causes it: the A/B
+  captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
+- **Next (playtester's order, 2026-11-18): the rest of the PC upgrades.** Try borderless / exclusive fullscreen and
+  1440p / 4K, choose the defaults, then the start of a settings GUI (with the blur option).
 - **Later: subtitles in movies are banded at 4x** (playtester, 2026-11-18): the game draws each subtitle twice at half
   height, once into each half of the split-field picture buffer; on a PS2 the TV shows one half per field, but woven at
   4x the letters show fine stripes, and they stay at the PS2's resolution over an HD movie. Fix: draw the movie

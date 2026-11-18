@@ -10,6 +10,7 @@
 #include "runtime/ps2_memory.h"
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <chrono>
 #include <cctype>
@@ -79,6 +80,9 @@ namespace
     std::atomic<HdMovieFn> g_hdMovie{nullptr};
     using MovieHalfFn = void(__cdecl *)(uint32_t which);
     std::atomic<MovieHalfFn> g_movieHalf{nullptr};
+    // Ours (stop 47, widescreen): pcsx2gs_set_aspect (Fixer's Bridge): 0 = 4:3, 1 = 16:9, read at every present.
+    using SetAspectFn = void(__cdecl *)(uint32_t mode);
+    std::atomic<SetAspectFn> g_setAspect{nullptr};
     using PrefetchSceneFn = void(__cdecl *)(uint32_t scene);
 
     const Pcsx2GsApi *g_api = nullptr;
@@ -216,6 +220,53 @@ namespace
 
 namespace dodpcsx2
 {
+    // Ours (stop 47): the window the game asks for (requestDisplay), applied once in attach().
+    uint32_t g_wantWidth = 0u, g_wantHeight = 0u;
+    int g_displayMode = 0; // 0 window, 1 borderless fullscreen, 2 exclusive fullscreen
+
+    // Main thread, before the child window: a client area of g_wantWidth x g_wantHeight centred on the window's monitor
+    // (shrunk to fit its work area, keeping the shape), or the whole monitor without borders for fullscreen.
+    void placeWindow()
+    {
+        const HMONITOR monitor = MonitorFromWindow(g_parent, MONITOR_DEFAULTTOPRIMARY);
+        MONITORINFO info{};
+        info.cbSize = sizeof(info);
+        if (!GetMonitorInfoW(monitor, &info))
+            return;
+        if (g_displayMode != 0)
+        {
+            const RECT &m = info.rcMonitor;
+            LONG_PTR style = GetWindowLongPtrW(g_parent, GWL_STYLE);
+            style = (style & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW)) | WS_POPUP;
+            SetWindowLongPtrW(g_parent, GWL_STYLE, style);
+            SetWindowPos(g_parent, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            std::fprintf(stderr, "[display] %s fullscreen %ldx%ld\n", g_displayMode == 2 ? "exclusive" : "borderless",
+                         m.right - m.left, m.bottom - m.top);
+            return;
+        }
+        if (g_wantWidth == 0u || g_wantHeight == 0u)
+            return;
+        const LONG_PTR style = GetWindowLongPtrW(g_parent, GWL_STYLE);
+        const LONG_PTR exStyle = GetWindowLongPtrW(g_parent, GWL_EXSTYLE);
+        const RECT &work = info.rcWork;
+        double w = g_wantWidth, h = g_wantHeight;
+        RECT frame{0, 0, 0, 0};
+        AdjustWindowRectEx(&frame, static_cast<DWORD>(style), FALSE, static_cast<DWORD>(exStyle));
+        const double maxW = (work.right - work.left) - (frame.right - frame.left);
+        const double maxH = (work.bottom - work.top) - (frame.bottom - frame.top);
+        const double fit = std::min({1.0, maxW / w, maxH / h});
+        w = std::floor(w * fit);
+        h = std::floor(h * fit);
+        RECT r{0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
+        AdjustWindowRectEx(&r, static_cast<DWORD>(style), FALSE, static_cast<DWORD>(exStyle));
+        const LONG outerW = r.right - r.left, outerH = r.bottom - r.top;
+        const LONG x = work.left + ((work.right - work.left) - outerW) / 2;
+        const LONG y = work.top + ((work.bottom - work.top) - outerH) / 2;
+        SetWindowPos(g_parent, nullptr, x, y, outerW, outerH, SWP_NOZORDER | SWP_NOACTIVATE);
+        std::fprintf(stderr, "[display] window %ux%u asked, %.0fx%.0f given%s\n", g_wantWidth, g_wantHeight, w, h,
+                     fit < 1.0 ? " (shrunk to fit the screen; use fullscreen for this size)" : "");
+    }
+
     void configure(const char *renderer, int scale, int vsync, const char *options)
     {
         if (renderer && *renderer)
@@ -227,6 +278,13 @@ namespace dodpcsx2
         g_scale = scale;
         g_vsync = vsync;
         g_options = options ? options : "";
+    }
+
+    void requestDisplay(uint32_t width, uint32_t height, int mode)
+    {
+        g_wantWidth = width;
+        g_wantHeight = height;
+        g_displayMode = mode;
     }
 
     bool attach(void *parentHwnd)
@@ -252,6 +310,7 @@ namespace dodpcsx2
         g_hdCg.store(reinterpret_cast<HdCgFn>(GetProcAddress(module, "pcsx2gs_dod_hd_cg_v1")), std::memory_order_release);
         g_hdMovie.store(reinterpret_cast<HdMovieFn>(GetProcAddress(module, "pcsx2gs_doc_hd_movie_v1")), std::memory_order_release);
         g_movieHalf.store(reinterpret_cast<MovieHalfFn>(GetProcAddress(module, "pcsx2gs_doc_movie_half")), std::memory_order_release);
+        g_setAspect.store(reinterpret_cast<SetAspectFn>(GetProcAddress(module, "pcsx2gs_set_aspect")), std::memory_order_release);
         g_prefetchScene.store(reinterpret_cast<PrefetchSceneFn>(GetProcAddress(module, "pcsx2gs_dod_prefetch_scene")),
                               std::memory_order_release);
         g_dumpNow.store(reinterpret_cast<DumpNowFn>(GetProcAddress(module, "pcsx2gs_dod_dump_now")),
@@ -268,6 +327,7 @@ namespace dodpcsx2
         g_parent = static_cast<HWND>(parentHwnd);
         // The game window must not paint over its child (GLFW sets WS_CLIPCHILDREN; made sure here).
         SetWindowLongPtrW(g_parent, GWL_STYLE, GetWindowLongPtrW(g_parent, GWL_STYLE) | WS_CLIPCHILDREN);
+        placeWindow();
         WNDCLASSW wc{};
         wc.lpfnWndProc = ChildProc;
         wc.hInstance = GetModuleHandleW(nullptr);
@@ -689,6 +749,7 @@ namespace dodpcsx2
             kHdCg = 6,
             kHdMovie = 7, // ours (stop 46): payload HdMovieFrame
             kMovieHalf = 8, // ours (stop 46): arg = which half of a movie picture was drawn
+            kAspect = 9, // ours (stop 47): arg = 0 4:3, 1 16:9
         };
 
         GsThread()
@@ -878,6 +939,10 @@ namespace dodpcsx2
                     if (auto fn = g_movieHalf.load(std::memory_order_acquire))
                         fn(header[1]);
                     break;
+                case kAspect:
+                    if (auto fn = g_setAspect.load(std::memory_order_acquire))
+                        fn(header[1]);
+                    break;
                 case kHdMovie:
                 {
                     HdMovieFrame f;
@@ -980,6 +1045,18 @@ namespace dodpcsx2
     bool hdCgSupported() { return active() && g_hdCg.load(std::memory_order_acquire)!=nullptr; }
     const wchar_t* hdCgDefaultRoot() { static const std::wstring path=(exeDirectory()/"movies_hd").wstring(); return path.c_str(); }
     bool hdMovieSupported() { return active() && g_hdMovie.load(std::memory_order_acquire) != nullptr; }
+    // Ours (stop 47). Game thread, in stream order: the picture's shape from here on (0 = 4:3, 1 = 16:9).
+    void setAspect(uint32_t mode)
+    {
+        auto fn = g_setAspect.load(std::memory_order_acquire);
+        if (!active() || !fn || !onGsThread())
+            return;
+        if (GsThread *thread = gsThread())
+            thread->push(GsThread::kAspect, mode, nullptr, 0);
+        else if (ensureOpen())
+            fn(mode);
+    }
+
     void movieHalf(uint32_t which)
     {
         auto fn = g_movieHalf.load(std::memory_order_acquire);
@@ -1227,6 +1304,7 @@ namespace dodpcsx2
 namespace dodpcsx2
 {
     void configure(const char *, int, int, const char *) {}
+    void requestDisplay(uint32_t, uint32_t, int) {}
     bool attach(void *) { return false; }
     void hostTick() {}
     void shutdown() {}
@@ -1239,6 +1317,7 @@ namespace dodpcsx2
     void hdCgFrame(const void*, uint32_t) {}
     bool hdMovieSupported() { return false; }
     void movieHalf(uint32_t) {}
+    void setAspect(uint32_t) {}
     void hdMovieFrame(const HdMovieFrame &frame) { if (frame.done) frame.done(frame.user); }
     void gif(int, const uint8_t *, uint32_t) {}
     void vsync(const GSRegisters &) {}

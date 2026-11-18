@@ -27,8 +27,11 @@ namespace
     }
 }
 
+void ps2tkWidescreenInstall(PS2Runtime &runtime); // widescreen.cpp (stop 47)
+
 void ps2tkGameFixesInstall(PS2Runtime &runtime)
 {
+    ps2tkWidescreenInstall(runtime);
     const char *v = std::getenv("PS2TK_LOGO_FIX");
     if (v != nullptr && std::strcmp(v, "off") == 0)
         return;
