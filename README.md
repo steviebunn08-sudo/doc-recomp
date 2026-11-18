@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-17 (stop 45 closed: the chapter 2 vehicle jitter is in the original game too; a sound-streaming fault found on the way is fixed, patch 0066).*
+*Updated at each milestone. Last update: 2026-11-18 (stop 46: HD movies work (save each movie from your disc, upscale it, the port plays it in place of the original); an HD texture pack loads; original movies show each picture whole).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -38,7 +38,13 @@ gone since 2026-11-17 (a fix to PCSX2's GS, `patches/pcsx2gs/`), and since stop 
 shake: each picture's two half-pictures are woven back into one whole picture (`patches/pcsx2gs/0002`). The chapter 2
 vehicle jitter (stop 45) turned out to be in the original game as well (the playtester's PCSX2 recording: "about the
 same"); on the way, the sound chip's read position now moves smoothly as on a PS2 (patch 0066). Open: the chapter 1
-cutscene shake (not checked against the original yet), then HD movies. Nothing past
+cutscene shake (not checked against the original yet). **Since stop 46 (2026-11-18): HD movies.** The port saves
+each movie it plays from your disc (picture and sound, `PS2TK_HD_MOVIE_DUMP`), you upscale the file with any video
+upscaler, and the port plays it in place of the original, frame for frame, with the game's own sound, subtitles, pause
+screen and skip (see "HD movies" below). **An HD texture pack in PCSX2's format loads** (`PS2TK_GS_TEXTURES`; tested
+with 1vierock's 4K pack, which you buy from its creator; the port ships none). Original movies now show each picture
+whole instead of mixing two on every other field. Open: subtitles in movies are drawn at the PS2's resolution and
+show fine stripes at 4x (their own stop). Nothing past
 chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts\record_game.ps1` records
 the game window (do not use it for now: it made the game crawl in stop 40) and `tools\video_tools.py` reads the recording. The build has
 only ever been set up on that one PC (see "Getting started").
@@ -50,7 +56,7 @@ only ever been set up on that one PC (see "Getting started").
 | Speed | **A steady 60 fields/s through menus, movies, cutscenes and ordinary gameplay.** Heavy fights too since stop 39: with the IOP and SPU2 on their own thread (now the default) the chapter 1 final boss runs at a median of 60.0 fields/s (lowest about 59; about 56 without it, `PS2TK_IOP_THREAD=off`). Below 60 the game and its sound slow down together instead of stuttering. VU1 and VU0 run on PCSX2's microVU (kzvu), the IOP skips its idle scans (0041), EE timers / IOP get time in batches (0044), VIF1 UNPACK has a verified fast path (0046), and every EE wait is paced on one timeline so overruns are made up (0047). PCSX2's shader cache survives rebuilds (fewer first-time hitches at scene changes) |
 | Audio | **Menu music, movies, cutscenes, dialogue and gameplay sound all sound right** (playtester, 2026-11-06, stop 35). **Sound is on by default** (`PS2TK_AUDIO=off` silences it). The SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040). Music is ATRAC3, decoded by the game's own code on the EE, which needed correct MMI instructions (patch 0057). When the game runs below full speed the sound slows with it at the same pitch instead of breaking up (patch 0058). The SPU2 keeps time with the EE, so sound stays in step with the picture: before patch 0064 it ran 1.4 % fast in movies and repeated short stretches of speech (playtester confirmed the fix 2026-11-16) |
 | Input | A controller drives the menus and **gameplay**: Vincent runs with the left stick, the right stick turns the camera and aim, R1 fires and R2 reloads. The playtester has played the whole of chapter 1 with it (only an Xbox controller tried so far). The broken controls were a recompiler bug: `sqrt.s` read register $f0 instead of its operand, so all 357 square roots in the game (vector lengths, normalisation) were wrong; fixed with PS2Recomp-Fixer's FPU/VU0/MMI fixes (patch 0048). LT/RT reach the game as L2/R2 (patch 0045). No keyboard or mouse yet |
-| Movies | **The opening movie plays with its sound** (2026-11-06, playtester confirmed): the game's own player runs as recompiled code on PCSX2's IPU (kzipu, from KillzoneRecomp). Start skips it, it returns to the logo and menu, and the menu's idle replay works. `PS2TK_MOVIES=off` skips it entirely. The prologue movie (Game Start, Midgar) plays with its subtitles, and Start pauses it with the pause screen and its skip option (patch 0063, playtester confirmed 2026-11-13). Other movies later in the game are not all checked yet. The SQUARE ENIX logo before it shows too (`runtime/game_fixes.cpp`; playtester confirmed 2026-11-07) |
+| Movies | **HD movies (stop 46):** each movie can be saved from your disc and replaced by your own upscaled file, shown frame for frame at the upscale with the game's own sound, subtitles, pause screen and skip (tested with a 4x test file of the opening and the prologue: every frame on time, playtester confirmed). Original movies show each picture whole (no combing on motion). **The opening movie plays with its sound** (2026-11-06, playtester confirmed): the game's own player runs as recompiled code on PCSX2's IPU (kzipu, from KillzoneRecomp). Start skips it, it returns to the logo and menu, and the menu's idle replay works. `PS2TK_MOVIES=off` skips it entirely. The prologue movie (Game Start, Midgar) plays with its subtitles, and Start pauses it with the pause screen and its skip option (patch 0063, playtester confirmed 2026-11-13). Other movies later in the game are not all checked yet. The SQUARE ENIX logo before it shows too (`runtime/game_fixes.cpp`; playtester confirmed 2026-11-07) |
 | Saves | **The first-run flow works** (2026-11-05): a new game on an empty card asks to create save data, shows the autosave notice and the Config window, then starts the game; later launches show the Load screen and skip Config. Save files have the same names and sizes as on PCSX2's card. **Autosaves work** (stop 31): the first in-level autosave writes `scene000` and the level carries on. Loading works too: the playtester loaded the autosave and a temporary save made later |
 | Bosses | The chapter 1 mid-boss (Dragonfly) and final boss (Dragonfly GL) both fight and can be beaten. The final boss's AI is a code overlay the game loads from the disc; 18 such overlays are recompiled and swapped in (stop 33), and two of them have run so far (the movie player and that boss) |
 | Open | The cause of one hang seen once with the IOP thread (stop 39); chapters 2 onward, later movies, Training Mode and the Tutorial not rechecked; USB keyboard and mouse; a setup on another PC (only ever tried on the playtester's). The full list is in [docs/roadmap.md](docs/roadmap.md) |
@@ -65,6 +71,23 @@ the first-run Config window (stop 32), the chapter 1 final boss fights and can b
 with sound (stop 34), and sound right in menus and gameplay (stop 35). Every
 stop and its fix is recorded in
 [ps2-recomp-toolkit's game note](https://github.com/steviebunn08-sudo/ps2-recomp-toolkit/blob/main/games/SLUS-21419.md).
+
+## HD movies
+
+The game's movies are 640x448. The port can show your own upscaled versions instead; it never ships any.
+
+1. **Save the movies from your disc.** Run with `PS2TK_HD_MOVIE_DUMP=<folder>` and watch the movies (each one is
+   saved the first time it plays to its end or is skipped): `movie_02_original.mkv` is the opening, `movie_11` the
+   prologue. The files are lossless and large (the 7-minute prologue is 2.7 GB).
+2. **Upscale them** with any video upscaler (free: Video2X with Real-ESRGAN; paid: Topaz Video AI), for example 4x to
+   2560x1792. Keep every frame: no frame interpolation or frame-rate change.
+3. **Put the result in `movies_hd`** next to the exe as `movie_NN.mkv` (or `.mp4`, ...), the number without
+   `_original`.
+
+The game still plays its own movie underneath (its sound, timing, subtitles, pause screen and skip are unchanged);
+the port draws the HD picture over each of its pictures at the upscale, before the subtitles. Pictures larger than
+the upscale (640x448 x `PS2TK_GS_SCALE`) are scaled down to it. How it works: `runtime/pcsx2gs/hd_movies.cpp` and
+`patches/pcsx2gs/0003`.
 
 ## How this is made
 
@@ -164,7 +187,11 @@ say what the default is where there is one.
 | `PS2TK_GS_THREAD=0` | Software GS only: draw on the game thread instead of its own thread (for comparison) |
 | `PS2TK_GS_SCALE=4` | PCSX2 GS internal resolution, 1-8 (default 4) |
 | `PS2TK_GS_VSYNC=1` | PCSX2 GS vsync: 0 off, 1 on (default), 2 mailbox |
-| `PS2TK_GS_TEXTURES=<folder>` | PCSX2 GS: load an HD texture pack in PCSX2's layout (e.g. `...\SLUS-21419`) |
+| `PS2TK_GS_TEXTURES=<folder>` | PCSX2 GS: load an HD texture pack in PCSX2's layout (the pack's `SLUS-21419` folder, e.g. PCSX2's `Documents\PCSX2\textures\SLUS-21419`). Tested in stop 46 with 1vierock's 4K pack: loads, 60 fields/s. The whole pack is read into memory at start (about 4.5 GB for that pack) |
+| `PS2TK_HD_MOVIE_DUMP=<folder>` | Save every movie that plays (picture and sound) as `<folder>\movie_NN_original.mkv` (lossless FFV1, 640x448 shown 4:3, 29.97 pictures/s, 48 kHz PCM; about 400 MB a minute). A movie cut short by closing the game stays `.part`. Subtitles are not in the file |
+| `PS2TK_HD_MOVIES=<folder>` | Where HD movies are looked for (default `movies_hd` next to the exe): `movie_NN.mkv/.mp4/.mov/.webm/.avi` replaces movie NN. `off` = never. Without a file nothing changes |
+| `PS2TK_MOVIE_WHOLE=off` | Original movies: weave two pictures together on every other field again, as before stop 46 (comparisons) |
+| `PS2TK_HD_MOVIE_LOG=1` | One line per field while a movie plays: what the movie player draws (tests) |
 | `PS2TK_GS_BUILTIN=1` | Keep the software GS drawing alongside PCSX2's (slow; for comparisons) |
 | `PS2TK_GS_SNAPSHOT=30,60` | Save PCSX2's picture as `gs_<s>.bmp` at those seconds after start (taken from the game's main loop, so none are taken while a movie plays) |
 | `PS2TK_GS_OPTIONS=<key=value;...>` | Extra settings for PCSX2's GS, added after the port's own (tests), e.g. its draw dumps: `dump_dir=<folder>;dump_field=<n>;dump_info=1` |
@@ -444,6 +471,8 @@ which CMake applies to the submodule at configure time:
 - `0066-adma-madr-moves.patch` (ours, stop 45): the IOP's sound DMA address moves while the SPU2 reads a streamed-sound
   block, as on hardware, so the game feeds its sound stream evenly (it fed eight 4 KB chunks at once every ~10 frames).
   `PS2TK_ADMA_MADR=off` = old behaviour. Also logs RPC replies in the F8 capture.
+- `0067-spu2-output-tap.patch` (ours, stop 46): a hook on the SPU2's output (`g_ps2tkPcmTap`), null by default; HD
+  movies use it to save each movie's sound with its pictures.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -461,7 +490,10 @@ adapted there from thiagordsfx's urban-reign-recomp, and `pcsx2gs.dll` is built 
 fixes and patch 0052's card fix are She39's from PS2Recomp-Fixer (0048 carries abilliontokens' PRs #318 and #321,
 kswilliames' PR #357 and two KillzoneRecomp fixes); movies run on PCSX2's IPU through kzipu by drakolordx7
 (KillzoneRecomp), and patch 0055 carries 0xLeathery's PR #411; patch 0057 follows PCSX2's `MMI.cpp`; patch 0058 uses
-SoundTouch's time-stretch method (no code). PCSX2 is by the PCSX2 team.
+SoundTouch's time-stretch method (no code). PCSX2 is by the PCSX2 team. HD movies (stop 46) follow the idea of
+She39's HD CG replacement in PS2Recomp-Fixer (replace the picture before the subtitles are drawn) and save and play
+movies with FFmpeg's libraries (FFV1, Matroska). The HD texture pack tested is 1vierock's "Dirge of Cerberus HD"
+([creator's page](https://sites.google.com/view/vierockretrohd/ps2/ff7-dirge)); it is not part of this port.
 
 The exe is built with libraries from other projects: raylib 5.5 (Ramon Santamaria and contributors, zlib licence),
 Dear ImGui (Omar Cornut and contributors, MIT) and rlImGui (zlib), linked in by PS2Recomp. The DLLs next to the exe

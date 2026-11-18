@@ -1,0 +1,28 @@
+ps2-recomp-toolkit patch 0067 (Dirge of Cerberus stop 46, 2026-11-18; ours, written by Claude, an AI). GPL-3.0.
+A tap on the SPU2 output: g_ps2tkPcmTap(samples, frames), set by a port, is called from PS2AudioBackend::pushPcm
+with every block of 48 kHz 16-bit stereo sound before the speakers (also with PS2TK_AUDIO=off). Null by default:
+nothing changes. Dirge of Cerberus uses it to save each movie's sound with its pictures for HD movies.
+
+diff --git a/ps2xRuntime/src/lib/ps2_audio.cpp b/ps2xRuntime/src/lib/ps2_audio.cpp
+index f6d6362..b7de032 100644
+--- a/ps2xRuntime/src/lib/ps2_audio.cpp
++++ b/ps2xRuntime/src/lib/ps2_audio.cpp
+@@ -294,12 +294,18 @@ PS2AudioBackend::PS2AudioBackend() : m_impl(std::make_unique<Impl>()), m_pcm(std
+ {
+ }
+ 
++// ps2-recomp-toolkit patch 0067: a port may watch the SPU2 output (Dirge of Cerberus: the movie sound saved with each
++// movie for HD movies). Called on the thread that produces the sound, before the speakers; null = nothing.
++void (*g_ps2tkPcmTap)(const int16_t *samples, size_t frames) = nullptr;
++
+ void PS2AudioBackend::pushPcm(const int16_t *samples, size_t frames)
+ {
+ #if defined(PLATFORM_VITA)
+     (void)samples;
+     (void)frames;
+ #else
++    if (g_ps2tkPcmTap && samples && frames != 0)
++        g_ps2tkPcmTap(samples, frames);
+     // ps2-recomp-toolkit patch 0039 (tests): PS2TK_AUDIO_DUMP=<file> also appends the SPU2 output as raw 48 kHz
+     // 16-bit stereo PCM, so sound can be checked without listening.
+     static FILE *dump = []() -> FILE * {

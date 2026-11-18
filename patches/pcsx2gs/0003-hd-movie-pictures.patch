@@ -1,0 +1,175 @@
+Stop 46 (2026-11-18), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+HD movies, and movies shown whole. Two exports for the port, both called on the GS thread in stream order:
+- pcsx2gs_doc_hd_movie_v1(pixels, w, h, fbp, fbw, lines, which): right after the points of a movie picture's half and
+  before the game draws its subtitles or pause screen over it, flushes the pending draw, finds the picture's render
+  target (FBP/FBW) in the texture cache and draws the HD picture (w x h RGBA) over it at the upscale. The target holds
+  the picture as its two fields one above the other, so each native line's band of the HD picture goes to its row in
+  its half (which: 1 even half, 2 odd half, 3 both); patch 0002's weave puts it back together at full height.
+  pixels == nullptr frees the texture.
+- pcsx2gs_doc_movie_half(which): the original movie's half `which` was drawn. After an even half (the new picture's
+  first half, the other half still the previous picture) GSRenderer::Merge shows the last woven picture once
+  (GSDevice::ReuseWeave) instead of weaving two pictures together, which combed anything that moved.
+
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+index f8052bb..b5c94ae 100644
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+@@ -580,6 +580,84 @@ extern "C" __declspec(dllexport) void pcsx2gs_dod_hd_cg_v1(const void* data,uint
+     DoDHdCg::Receive(data,bytes);
+ }
+ 
++// [doc-recomp] Stop 46, HD movies (written by Claude, an AI; GPL-3.0 like PCSX2). Called on the GS thread in stream
++// order, right after the packet that drew the last pixel of a movie picture and before the game draws its subtitles
++// or pause screen over it. Draws `pixels` (w x h RGBA, a whole progressive picture) over the picture's render target
++// at the upscale. The target holds the picture as two fields one above the other (even lines in rows 0..lines/2-1,
++// odd lines below), so each native line's band of the HD picture goes to its own row of its half; weaving the halves
++// at display (patch 0002) puts the HD picture back together at full height. The game draws one half per field (the
++// even lines, then the odd ones in the next field), so `which` picks the half to draw (1 even, 2 odd, 3 both) and the
++// HD picture follows the same timing. pixels == nullptr frees the texture.
++namespace
++{
++    GSTexture* s_docHdMovieTex = nullptr;
++    int s_docHdMovieLogged = 0;
++}
++
++extern "C" __declspec(dllexport) int pcsx2gs_doc_hd_movie_v1(const void* pixels, uint32_t w, uint32_t h, uint32_t fbp,
++    uint32_t fbw, uint32_t lines, uint32_t which)
++{
++    if (!pixels || !g_gs_renderer || !g_texture_cache || !g_gs_device)
++    {
++        if (s_docHdMovieTex && g_gs_device)
++            g_gs_device->Recycle(s_docHdMovieTex);
++        s_docHdMovieTex = nullptr;
++        s_docHdMovieLogged = 0;
++        return 0;
++    }
++    if (w == 0 || h == 0 || lines < 2 || (lines & 1u) != 0 || (which & 3u) == 0)
++        return 0;
++    g_gs_renderer->Flush(GSState::GSFlushReason::UNKNOWN); // the picture's last points
++    GSTextureCache::Target* tgt = g_texture_cache->GetExactTarget(fbp, fbw, GSTextureCache::RenderTarget, fbp + 1);
++    if (!tgt || !tgt->m_texture)
++    {
++        if (s_docHdMovieLogged++ < 3)
++            std::fprintf(stderr, "[pcsx2-gs] hd movie: no render target at FBP %x FBW %u\n", fbp, fbw);
++        return 0;
++    }
++    if (!s_docHdMovieTex || s_docHdMovieTex->GetWidth() != static_cast<int>(w) || s_docHdMovieTex->GetHeight() != static_cast<int>(h))
++    {
++        if (s_docHdMovieTex)
++            g_gs_device->Recycle(s_docHdMovieTex);
++        s_docHdMovieTex = g_gs_device->CreateTexture(static_cast<int>(w), static_cast<int>(h), 1, GSTexture::Format::Color, true);
++        if (!s_docHdMovieTex)
++            return 0;
++    }
++    if (!s_docHdMovieTex->Update(GSVector4i(0, 0, static_cast<int>(w), static_cast<int>(h)), pixels, static_cast<int>(w) * 4))
++        return 0;
++    const float scale = tgt->m_scale;
++    const u32 half = lines / 2u;
++    const float width = static_cast<float>(fbw) * 64.0f * scale;
++    std::vector<GSDevice::MultiStretchRect> rects;
++    rects.reserve(lines);
++    for (u32 line = 0; line < lines; ++line)
++    {
++        if (!(which & (1u << (line & 1u))))
++            continue;
++        GSDevice::MultiStretchRect& r = rects.emplace_back();
++        const float row = static_cast<float>((line & 1u) * half + (line >> 1));
++        r.src = s_docHdMovieTex;
++        r.src_rect = GSVector4(0.0f, static_cast<float>(line) / lines, 1.0f, static_cast<float>(line + 1u) / lines);
++        r.dst_rect = GSVector4(0.0f, row * scale, width, (row + 1.0f) * scale);
++        r.filter = Filter::Biln;
++        r.wmask.wrgba = 0xf;
++    }
++    g_gs_device->DrawMultiStretchRects(rects.data(), static_cast<u32>(rects.size()), tgt->m_texture, ShaderConvert::COPY);
++    if (s_docHdMovieLogged++ < 1)
++        std::fprintf(stderr, "[pcsx2-gs] hd movie: %ux%u over FBP %x (target %dx%d, scale %.1f)\n", w, h, fbp,
++            tgt->m_texture->GetWidth(), tgt->m_texture->GetHeight(), scale);
++    return 1;
++}
++
++// [doc-recomp] Stop 46: a movie picture half is in the stream (GS thread, in order). which 1: the even lines' half of a
++// new picture (the other half is still the previous one: GSRenderer::Merge shows the last whole picture once);
++// 2: the odd half, the picture is whole.
++extern bool g_docMovieHalfMixed;
++extern "C" __declspec(dllexport) void pcsx2gs_doc_movie_half(uint32_t which)
++{
++    g_docMovieHalfMixed = (which == 1u);
++}
++
+ extern "C" __declspec(dllexport) void pcsx2gs_dod_prefetch_scene(uint32_t scene)
+ {
+     GSTextureReplacements::DodRequestScenePrefetch(scene);
+diff --git a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSDevice.h b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSDevice.h
+index e586524..097596c 100644
+--- a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSDevice.h
++++ b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSDevice.h
+@@ -1718,6 +1718,14 @@ public:
+ 	void Merge(GSTexture* sTex[3], GSVector4* sRect, GSVector4* dRect, const GSVector2i& fs, const GSRegPMODE& PMODE, const GSRegEXTBUF& EXTBUF, u32 c);
+ 	void Interlace(const GSVector2i& ds, int field, int mode, float yoffset);
+ 	void WeaveLines(const GSVector2i& ds, int field, float line_height); // [doc-recomp] split-field pictures
++	// [doc-recomp] Shows the last woven picture again (WeaveLines' target is kept between fields). False if none.
++	bool ReuseWeave()
++	{
++		if (!m_weavebob)
++			return false;
++		m_current = m_weavebob;
++		return true;
++	}
+ 	void FXAA();
+ 	void ShadeBoost();
+ 	void Resize(int width, int height);
+diff --git a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.cpp b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+index c6d6d2d..7fec22e 100644
+--- a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.cpp
++++ b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+@@ -17,6 +17,10 @@
+ 
+ // [doc-recomp] split-field pictures woven whole (GSRenderer::Merge); bridge option split_fields=0 turns it off.
+ bool g_dodWeaveSplitFields = true;
++// [doc-recomp] Stop 46: the port says (pcsx2gs_doc_movie_half) when a movie picture's first half (its even lines) is
++// drawn and the other half still holds the previous picture. The weave would mix the two (combing on motion), so that
++// field shows the last whole woven picture again, once: a picture shows a field later, always whole.
++bool g_docMovieHalfMixed = false;
+ #include "PerformanceMetrics.h"
+ #include "pcsx2/Config.h"
+ #include "VMManager.h"
+@@ -233,9 +237,11 @@ bool GSRenderer::Merge(int field)
+ 	// [doc-recomp] Split-field pictures. Some games keep a whole progressive picture as its two fields one above the
+ 	// other in one buffer (Dirge of Cerberus's movie player: even lines in rows 0-223 at FBP 0, odd lines in rows
+ 	// 224-447 at FBP 0x46) and flip DISPFB between the halves every field (SMODE2 INT=1 FFMD=1). Shown as fields,
+-	// FastMAD has to guess the missing lines and fine detail bobs up and down by a line. Here both halves are still
+-	// in the buffer, so each field shows the whole picture: the half on screen and the other one, woven line by line
+-	// at the upscale. Detected from DISPFB: one circuit, and FBP moved by exactly one field's height of pages since
++	// FastMAD has to guess the missing lines and fine detail bobs up and down by a line. In this port it was worse:
++	// the port never sets SMODE1/SYNCV as the BIOS's SetGsCrt does, so isReallyInterlaced() is false, PCSX2 neither
++	// offsets nor deinterlaces, and each half is stretched over the same lines: the picture hopped half a line a field.
++	// Here both halves are still in the buffer, so each field shows the whole picture: the half on screen and the
++	// other one, woven line by line at the upscale. Detected from DISPFB: one circuit, and FBP moved by exactly one field's height of pages since
+ 	// the last field. Automatic deinterlacing and D3D11 only; g_dodWeaveSplitFields = false (bridge option
+ 	// split_fields=0) turns it off.
+ 	bool woven = false;
+@@ -250,7 +256,7 @@ bool GSRenderer::Merge(int field)
+ 			const int prev = s_prev_fbp[i];
+ 			s_prev_fbp[i] = c.enabled ? c.FBP : -1;
+ 			if (!g_dodWeaveSplitFields || !c.enabled || !tex[i] || PCRTCDisplays.PCRTCDisplays[1 - i].enabled || prev < 0 ||
+-				!isReallyInterlaced() || !m_regs->SMODE2.FFMD || GSConfig.InterlaceMode != GSInterlaceMode::Automatic ||
++				!m_regs->SMODE2.INT || !m_regs->SMODE2.FFMD || GSConfig.InterlaceMode != GSInterlaceMode::Automatic ||
+ 				g_gs_device->GetRenderAPI() != RenderAPI::D3D11 || m_scanmask_used || feedback_merge)
+ 				continue;
+ 			const int h = c.framebufferRect.height();
+@@ -263,6 +269,15 @@ bool GSRenderer::Merge(int field)
+ 				continue; // the other half is not in this target
+ 			split = i;
+ 		}
++		if (split >= 0 && g_docMovieHalfMixed)
++		{
++			g_docMovieHalfMixed = false; // once: a pause after the first half must not freeze the old picture
++			if (g_gs_device->ReuseWeave())
++			{
++				split = -1;
++				woven = true;
++			}
++		}
+ 		if (split >= 0)
+ 		{
+ 			const int i = split;

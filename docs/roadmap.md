@@ -234,11 +234,22 @@ Each stage is "done" when it has a checkable result, not just code.
   playtester: "about the same"). Found on the way and fixed (0066): the sound DMA address stood still inside each
   streamed-sound block, so the game fed its stream in bursts every ~10 frames. Possible later polish (not the original
   look): smoothing cutscene vehicle motion would need the 60 fps / decomp work.
-- **Next (playtester's order, 2026-11-17):** **HD movies**: the port saves
-  each movie's decoded pictures and sound from the player's own disc, the player upscales them offline, and the port
-  plays the upscaled file in place of movie N (the game's subtitles and pause screen still to be drawn over it).
-  Putting upscaled movies back into the disc files cannot work: the game's player shows at most 640x448 and the
-  streams are encrypted and checksummed. Nothing derived from the game is shipped.
+- **Done 2026-11-18 (stop 46): HD movies.** `PS2TK_HD_MOVIE_DUMP=<folder>` saves each movie that plays from the
+  player's own disc (lossless FFV1 + PCM, `movie_NN_original.mkv`); the player upscales it offline; `movies_hd\movie_NN.*`
+  next to the exe then replaces movie NN, frame for frame, drawn over the game's own picture at the upscale before its
+  subtitles and pause screen (`runtime/pcsx2gs/hd_movies.cpp`, `patches/pcsx2gs/0003`, patch 0067). Verified with 4x
+  test files of the opening and the prologue (every frame on time; subtitles, pause and skip in step). Original movies
+  now show each picture whole. Putting upscaled movies back into the disc files cannot work (the game's player shows
+  at most 640x448; the streams are encrypted and checksummed). Nothing derived from the game is shipped.
+  **Release:** the launcher should offer "save movies" (on while playing, or a pass through the Extra Features movie
+  list if the game has one) and a `movies_hd` drop-in, with a pointer to free upscalers.
+- **Next (playtester's order, 2026-11-18): the easier PC upgrades.** Proper widescreen with a true 16:9 picture,
+  borderless full screen and exclusive full screen, and the start of a settings GUI; output resolution targets
+  native 1080p, 1440p and 4K (see the Fullscreen / Widescreen items above).
+- **Later: subtitles in movies are banded at 4x** (playtester, 2026-11-18): the game draws each subtitle twice at half
+  height, once into each half of the split-field picture buffer; on a PS2 the TV shows one half per field, but woven at
+  4x the letters show fine stripes, and they stay at the PS2's resolution over an HD movie. Fix: draw the movie
+  overlay (context 2 sprites) into a separate full-height layer and lay it over the woven picture. Own stop.
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
   and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
 - **Fixed (stop 23, then PCSX2's GS):** ~~Picture shifted and cropped, ghosting on both edges.~~ The wrap/ghosting was
@@ -275,8 +286,14 @@ Each stage is "done" when it has a checkable result, not just code.
   this disc (folder `SLUS-21419`) by 1vierock, now offered through
   [the creator's page](https://sites.google.com/view/vierockretrohd/ps2/ff7-dirge)
   (Ko-fi). PCSX2's GS, now the renderer, brings PCSX2's texture hashing and rendering above native resolution, and
-  `PS2TK_GS_TEXTURES=<folder>` loads a pack; **not tested yet** (parked until the game is playable, the playtester's
-  choice). Players supply the pack themselves, never bundled.
+  `PS2TK_GS_TEXTURES=<folder>` loads a pack. **Tested 2026-11-18 (stop 46)** with 1vierock's pack from the
+  playtester's PCSX2 folder (`Documents\PCSX2\textures\SLUS-21419`, 3,812 DDS files, 4.1 GB): loads, 60 fields/s in
+  play, sharper title backdrop and menu text; the playtester: "seems to work fine". The whole pack is read into memory
+  at start (`texture_precache=1`, about 4.5 GB for the process): a release setting should offer PCSX2's on-demand
+  loading for PCs with less memory. Playtester: textures in focus are upscaled, background less so. Likely the game's
+  own depth-of-field blur, or the mipmaps PCSX2's GS builds for replaced textures (`PS2X_PCSX2_HD_MIPMAPS=0` turns
+  them off: try it), or textures the pack does not cover (then: make HD textures locally, below). Players supply
+  the pack themselves, never bundled.
   **Release plan:** the launcher (or installer) offers an optional "add HD
   texture pack" drop-in step, and links to the creator's page as the place to
   get it, with credit. The port works the same without a pack.

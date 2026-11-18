@@ -73,6 +73,12 @@ namespace
     using GifPathFn = void(__cdecl *)(uint32_t path, const uint8_t *data, uint32_t qwc);
     using HdCgFn = void(__cdecl *)(const void*, uint32_t);
     std::atomic<HdCgFn> g_hdCg{nullptr};
+    // Ours (stop 46, HD movies): pcsx2gs_doc_hd_movie_v1 (patches/pcsx2gs/0003).
+    using HdMovieFn = int(__cdecl *)(const void *pixels, uint32_t w, uint32_t h, uint32_t fbp, uint32_t fbw, uint32_t lines,
+                                     uint32_t which);
+    std::atomic<HdMovieFn> g_hdMovie{nullptr};
+    using MovieHalfFn = void(__cdecl *)(uint32_t which);
+    std::atomic<MovieHalfFn> g_movieHalf{nullptr};
     using PrefetchSceneFn = void(__cdecl *)(uint32_t scene);
 
     const Pcsx2GsApi *g_api = nullptr;
@@ -244,6 +250,8 @@ namespace dodpcsx2
         g_api = getApi ? getApi(PCSX2GS_API_VERSION) : nullptr;
         g_gifPath = reinterpret_cast<GifPathFn>(GetProcAddress(module, "pcsx2gs_gif_path"));
         g_hdCg.store(reinterpret_cast<HdCgFn>(GetProcAddress(module, "pcsx2gs_dod_hd_cg_v1")), std::memory_order_release);
+        g_hdMovie.store(reinterpret_cast<HdMovieFn>(GetProcAddress(module, "pcsx2gs_doc_hd_movie_v1")), std::memory_order_release);
+        g_movieHalf.store(reinterpret_cast<MovieHalfFn>(GetProcAddress(module, "pcsx2gs_doc_movie_half")), std::memory_order_release);
         g_prefetchScene.store(reinterpret_cast<PrefetchSceneFn>(GetProcAddress(module, "pcsx2gs_dod_prefetch_scene")),
                               std::memory_order_release);
         g_dumpNow.store(reinterpret_cast<DumpNowFn>(GetProcAddress(module, "pcsx2gs_dod_dump_now")),
@@ -679,6 +687,8 @@ namespace dodpcsx2
             kReadFifo = 4,
             kCgSubmit = 5,
             kHdCg = 6,
+            kHdMovie = 7, // ours (stop 46): payload HdMovieFrame
+            kMovieHalf = 8, // ours (stop 46): arg = which half of a movie picture was drawn
         };
 
         GsThread()
@@ -864,6 +874,20 @@ namespace dodpcsx2
                 case kHdCg:
                     if(auto fn=g_hdCg.load(std::memory_order_acquire)) fn(header[2]?payload:nullptr,header[2]);
                     break;
+                case kMovieHalf:
+                    if (auto fn = g_movieHalf.load(std::memory_order_acquire))
+                        fn(header[1]);
+                    break;
+                case kHdMovie:
+                {
+                    HdMovieFrame f;
+                    std::memcpy(&f, payload, sizeof(f));
+                    if (auto fn = g_hdMovie.load(std::memory_order_acquire))
+                        fn(f.pixels, f.width, f.height, f.fbp, f.fbw, f.lines, f.which);
+                    if (f.done)
+                        f.done(f.user);
+                    break;
+                }
                 case kCgSubmit:
                 {
                     uint64_t queued = 0;
@@ -955,6 +979,36 @@ namespace dodpcsx2
 
     bool hdCgSupported() { return active() && g_hdCg.load(std::memory_order_acquire)!=nullptr; }
     const wchar_t* hdCgDefaultRoot() { static const std::wstring path=(exeDirectory()/"movies_hd").wstring(); return path.c_str(); }
+    bool hdMovieSupported() { return active() && g_hdMovie.load(std::memory_order_acquire) != nullptr; }
+    void movieHalf(uint32_t which)
+    {
+        auto fn = g_movieHalf.load(std::memory_order_acquire);
+        if (!active() || !fn || !onGsThread())
+            return;
+        if (GsThread *thread = gsThread())
+            thread->push(GsThread::kMovieHalf, which, nullptr, 0);
+        else if (ensureOpen())
+            fn(which);
+    }
+    void hdMovieFrame(const HdMovieFrame &frame)
+    {
+        if (!hdMovieSupported() || !onGsThread())
+        {
+            if (frame.done)
+                frame.done(frame.user);
+            return;
+        }
+        if (GsThread *thread = gsThread())
+            thread->push(GsThread::kHdMovie, 0, &frame, sizeof(frame));
+        else
+        {
+            if (ensureOpen())
+                g_hdMovie.load(std::memory_order_acquire)(frame.pixels, frame.width, frame.height, frame.fbp, frame.fbw, frame.lines,
+                                                          frame.which);
+            if (frame.done)
+                frame.done(frame.user);
+        }
+    }
     void hdCgFrame(const void* data, uint32_t bytes)
     {
         if (!hdCgSupported() || !onGsThread()) return;
@@ -1183,6 +1237,9 @@ namespace dodpcsx2
     bool hdCgSupported() { return false; }
     const wchar_t* hdCgDefaultRoot() { return L""; }
     void hdCgFrame(const void*, uint32_t) {}
+    bool hdMovieSupported() { return false; }
+    void movieHalf(uint32_t) {}
+    void hdMovieFrame(const HdMovieFrame &frame) { if (frame.done) frame.done(frame.user); }
     void gif(int, const uint8_t *, uint32_t) {}
     void vsync(const GSRegisters &) {}
     void reset() {}

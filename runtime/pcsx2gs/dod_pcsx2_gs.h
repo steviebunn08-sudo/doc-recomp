@@ -42,6 +42,24 @@ namespace dodpcsx2
     const wchar_t* hdCgDefaultRoot();
     void hdCgFrame(const void* data, uint32_t bytes);
 
+    // Ours (stop 46, HD movies). Game thread, in stream order: at this point of the GIF stream the GS thread draws
+    // pixels (width x height RGBA, a whole progressive picture) over the movie picture's render target (FBP/FBW, `lines`
+    // native lines kept as two fields one above the other; which: 1 = the even lines' half, 2 = the odd, 3 = both),
+    // then calls done(user) (also when nothing could be drawn).
+    // pixels == nullptr frees the GS's texture.
+    struct HdMovieFrame
+    {
+        const void *pixels;
+        uint32_t width, height, fbp, fbw, lines, which;
+        void (*done)(void *user);
+        void *user;
+    };
+    bool hdMovieSupported();
+    // Ours (stop 46). Game thread, in stream order: half `which` (1 even lines, 2 odd lines) of a movie picture was just
+    // drawn. After an even half the GS shows the last whole picture once instead of weaving two pictures together.
+    void movieHalf(uint32_t which);
+    void hdMovieFrame(const HdMovieFrame &frame);
+
     // Game thread. path 1 = VU1 XGKICK, 2 = VIF1 DIRECT, 3 = GIF DMA / FIFO; whole qwords in stream order.
     void gif(int path, const uint8_t *data, uint32_t sizeBytes);
     // Game thread, at vblank start: the privileged registers as the GS has them now.

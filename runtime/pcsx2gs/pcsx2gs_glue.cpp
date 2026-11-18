@@ -51,6 +51,11 @@ extern std::atomic<uint64_t> g_ps2tkGsSyncWaitNs;
 // Patch 0061: game frame counters (Kernel/Stubs/GS.cpp) and sound gaps (ps2_audio.cpp).
 extern std::atomic<uint64_t> g_ps2tkGsSwaps, g_ps2tkGsSyncVs, g_ps2tkGsSwapMaxGapNs;
 extern std::atomic<uint32_t> g_ps2tkAudioGaps;
+// Ours (stop 46): HD movies (hd_movies.cpp).
+void ps2tkHdMovieGif(int path, const uint8_t *data, uint32_t sizeBytes);
+void ps2tkHdMovieField();
+void ps2tkHdMovieReset();
+void ps2tkHdMovieShutdown();
 
 namespace
 {
@@ -224,6 +229,13 @@ namespace
         if (path >= 1 && path <= 3)
             g_pathBytes[path].fetch_add(sizeBytes, std::memory_order_relaxed);
         dodpcsx2::gif(path, data, sizeBytes);
+        ps2tkHdMovieGif(path, data, sizeBytes); // after: an HD picture queued there follows the points it replaces
+    }
+
+    void countedVsync(const GSRegisters &regs)
+    {
+        ps2tkHdMovieField();
+        dodpcsx2::vsync(regs);
     }
 
     std::atomic<uint64_t> g_resets{0};
@@ -232,6 +244,7 @@ namespace
         const uint64_t n = g_resets.fetch_add(1) + 1;
         if (n <= 5 || (n % 100) == 0)
             std::fprintf(stderr, "[gs] CSR.RESET #%llu\n", static_cast<unsigned long long>(n));
+        ps2tkHdMovieReset();
         dodpcsx2::reset();
     }
 
@@ -241,7 +254,7 @@ namespace
             return false;
         ps2tk_gs::Hooks &h = ps2tk_gs::hooks();
         h.gif = &countedGif;
-        h.vsync = &dodpcsx2::vsync;
+        h.vsync = &countedVsync;
         h.reset = &countedReset;
         h.readFifo = &countedReadFifo;
         // PS2TK_GS_BUILTIN=1 (tests): our software GS keeps drawing everything too (slow; for comparisons).
@@ -271,5 +284,5 @@ void ps2tkGsInstall()
     ps2tk_gs::Hooks &h = ps2tk_gs::hooks();
     h.attach = &attachGs;
     h.hostTick = &hostTickWithSnapshots;
-    h.shutdown = &dodpcsx2::shutdown;
+    h.shutdown = [] { ps2tkHdMovieShutdown(); dodpcsx2::shutdown(); };
 }

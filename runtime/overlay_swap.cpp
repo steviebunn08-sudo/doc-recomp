@@ -12,6 +12,7 @@
 #include "overlay_swap.h"
 
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -20,6 +21,8 @@
 
 void ps2tkSetGuestEntryHook(uint32_t pc, void (*hook)(uint8_t *)); // patch 0054
 void ps2tkMovieAudioDiagInstall(PS2Runtime::RecompiledFunction *slots, uint32_t slotBase); // movie_audio_diag.cpp
+
+std::atomic<int> g_ps2tkMovieId{-1}; // stop 46: the movie playing (0xAA0000's a0), -1 when none
 
 extern PS2Runtime::RecompiledFunction g_ps2RecompiledFunctionTable[];
 extern const uint32_t g_ps2RecompiledFunctionTableBase;
@@ -89,6 +92,17 @@ namespace
                       << " while an overlay without that function is in RAM" << std::endl;
     }
 
+    PS2Runtime::RecompiledFunction g_moviePlayerEntry = nullptr;
+    void moviePlayerEntry(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const int id = static_cast<int>(getRegU32(ctx, 4));
+        std::cerr << "[movie] start id " << id << std::endl;
+        g_ps2tkMovieId.store(id);
+        g_moviePlayerEntry(rdram, ctx, runtime);
+        g_ps2tkMovieId.store(-1);
+        std::cerr << "[movie] end id " << id << std::endl;
+    }
+
     void onOverlayEntry(uint8_t *rdram)
     {
         PS2Runtime::RecompiledFunction *slots =
@@ -137,7 +151,16 @@ namespace
                 slots[(found->slots[i].address - kOverlayBase) / 4u] = found->slots[i].fn;
             installTitleEntryThunks(slots, std::make_index_sequence<kTitleEntryCount>{});
             if (std::strcmp(found->name, "f68b7a81") == 0)
+            {
                 ps2tkMovieAudioDiagInstall(slots, kOverlayBase);
+                // Ours (stop 46, HD movies): the movie player's entry 0xAA0000(id, ..) runs for the whole movie;
+                // g_ps2tkMovieId holds its id meanwhile (runtime/pcsx2gs/hd_movies.cpp), -1 otherwise.
+                if (slots[0] != nullptr && slots[0] != moviePlayerEntry)
+                {
+                    g_moviePlayerEntry = slots[0];
+                    slots[0] = moviePlayerEntry;
+                }
+            }
         }
         active = found;
         std::cerr << "[overlay] " << (found != nullptr ? found->name : "title") << " active" << std::endl;
