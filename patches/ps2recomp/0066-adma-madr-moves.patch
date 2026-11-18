@@ -1,0 +1,148 @@
+Ours (stop 45, 2026-11-17; code written by Claude, an AI). The IOP DMA 4/7 address register (MADR) moves while an
+SPU2 AutoDMA runs, as on hardware. On by default; PS2TK_ADMA_MADR=off gives the old behaviour.
+
+LIBSD's sceSdBlockTransStatus returns (bank << 24) | MADR of the AutoDMA channel. Dirge of Cerberus's stream thread
+asks its sound driver for that (sid 0x1000 rpc 11) every field and sends one 4 KB chunk per call while the position
+differs from its own count. MADR stayed at the start of each 32 KB half, so the position moved in eight-chunk steps once
+per AutoDMA block (8192 samples, 10.24 fields): seven rpc 11 calls in one field, then one or two. IopMemory::read32 now
+returns IopSpu2::autoDmaAddress (the front block's IOP address plus what the SPU2 has pulled, or the end of the last
+finished block until the driver starts the next one); readHardware32 keeps the written value, so a DMA start still sees
+the address the driver wrote. Afterwards the game feeds one chunk most fields.
+
+The visible chapter 2 truck jitter this was chased for is in the original game as well (PCSX2 recording, playtester:
+"about the same"), so this is a hardware-accuracy fix, not the cure for that.
+
+Diagnostics (F8 window of patch 0065): "[rpc-field]" now also shows EE T0/T1 counts, the IOP's EE clock and the first
+send words; a new "[rpc-reply]" line shows the first 8 reply words.
+
+diff --git a/ps2xIOP/src/emulator/core/iop_memory.cpp b/ps2xIOP/src/emulator/core/iop_memory.cpp
+index 4781bd4..102d957 100644
+--- a/ps2xIOP/src/emulator/core/iop_memory.cpp
++++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <algorithm>
+ #include <vector>
++#include <cstdlib>
+ #include <cstring>
+ 
+ namespace ps2x::iop::detail
+@@ -92,7 +93,21 @@ namespace ps2x::iop::detail
+             return static_cast<uint32_t>(m_spu2.read16(phys - Spu2Base)) |
+                    (static_cast<uint32_t>(m_spu2.read16(phys - Spu2Base + 2u)) << 16u);
+         if ((phys & 3u) == 0u && isHardwareAddress(phys))
++        {
++            // Patch 0066 (ours, stop 45): DMA 4/7 MADR moves while an AutoDMA runs, as on hardware. LIBSD's
++            // sceSdBlockTransStatus returns it; Dirge of Cerberus's stream thread feeds 4 KB chunks by it. With the
++            // address frozen at the start of each 32 KB half, the game fed eight chunks at once every 10.24 fields
++            // (seven rpc 11 calls in one field). The visible truck jitter in chapter 2 turned out to be in the original
++            // game too (PCSX2 recording). PS2TK_ADMA_MADR=off gives the old frozen address.
++            static const bool movingMadr = [] { const char *v = std::getenv("PS2TK_ADMA_MADR"); return !(v && std::strcmp(v, "off") == 0); }();
++            if (movingMadr && (phys == kDmaSpu0Chcr - 8u || phys == kDmaSpu1Chcr - 8u))
++            {
++                uint32_t moving = 0u;
++                if (m_spu2.autoDmaAddress(phys == kDmaSpu1Chcr - 8u ? 1 : 0, moving))
++                    return (readHardware32(phys) & ~0x00FFFFFFu) | (moving & 0x00FFFFFFu);
++            }
+             return readHardware32(phys);
++        }
+ 
+         return static_cast<uint32_t>(read8(address)) |
+                (static_cast<uint32_t>(read8(address + 1u)) << 8u) |
+diff --git a/ps2xIOP/src/emulator/core/iop_spu2.cpp b/ps2xIOP/src/emulator/core/iop_spu2.cpp
+index 6f24adc..86eb86e 100644
+--- a/ps2xIOP/src/emulator/core/iop_spu2.cpp
++++ b/ps2xIOP/src/emulator/core/iop_spu2.cpp
+@@ -1286,6 +1286,23 @@ namespace ps2x::iop::detail
+         Core &core = m_cores[coreIndex & 1];
+         core.autoDma.clear();
+         core.autoDmaDone = false;
++        core.autoDmaEndValid = false; // patch 0066
++    }
++
++    bool IopSpu2::autoDmaAddress(int coreIndex, uint32_t &address) const noexcept
++    {
++        const Core &core = m_cores[coreIndex & 1];
++        if (!core.autoDma.empty())
++        {
++            address = core.autoDma.front().iopAddress + core.autoDma.front().offset;
++            return true;
++        }
++        if (core.autoDmaEndValid)
++        {
++            address = core.autoDmaEnd;
++            return true;
++        }
++        return false;
+     }
+ 
+     bool IopSpu2::takeAutoDmaDone(int coreIndex) noexcept
+@@ -1355,6 +1372,8 @@ namespace ps2x::iop::detail
+             block.offset += take;
+             if (block.offset >= block.bytes)
+             {
++                core.autoDmaEnd = block.iopAddress + block.bytes; // patch 0066
++                core.autoDmaEndValid = true;
+                 core.autoDma.pop_front();
+                 ended = true;
+             }
+diff --git a/ps2xIOP/src/emulator/core/iop_spu2.h b/ps2xIOP/src/emulator/core/iop_spu2.h
+index 89a7a1b..b0933ce 100644
+--- a/ps2xIOP/src/emulator/core/iop_spu2.h
++++ b/ps2xIOP/src/emulator/core/iop_spu2.h
+@@ -91,6 +91,9 @@ namespace ps2x::iop::detail
+         void autoDmaStart(int core, const uint8_t *source, uint32_t bytes, uint32_t iopAddress = 0u);
+         void autoDmaStop(int core);
+         [[nodiscard]] bool takeAutoDmaDone(int core) noexcept;
++        // [DoD] patch 0066: how far the AutoDMA has read, as the IOP DMA channel's MADR shows it on hardware (it moves
++        // while the SPU2 pulls the block). False when no AutoDMA block has run since the last start or stop.
++        [[nodiscard]] bool autoDmaAddress(int core, uint32_t &address) const noexcept;
+ 
+         // True once after a voice, DMA or data-port access hit an enabled IRQA.
+         [[nodiscard]] bool takeIrq() noexcept;
+@@ -204,6 +207,8 @@ namespace ps2x::iop::detail
+             std::deque<AutoDmaBlock> autoDma;
+             uint32_t inputPos = 0u; // 0..0x1FF in the input area
+             bool autoDmaDone = false;
++            uint32_t autoDmaEnd = 0u;       // [DoD] patch 0066: end address of the last block pulled to its end
++            bool autoDmaEndValid = false;
+         };
+ 
+         void writeVoiceParam(Core &core, Voice &voice, uint32_t reg, uint16_t value);
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+index c6ca808..5fbe45b 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/RPC.cpp
+@@ -496,8 +496,16 @@ namespace ps2_syscalls
+             state.last_rpc = rpcNum;
+             sid = state.sid;
+             if (g_ps2tkRpcLogFields.load(std::memory_order_relaxed) > 0) // patch 0065: F8 window
+-                std::fprintf(stderr, "[rpc-field] sid 0x%x rpc %u mode %u send %u recv %u\n", sid, rpcNum, mode,
+-                             getRegU32(ctx, 8), getRegU32(ctx, 10));
++            {
++                // patch 0066: EE timers and the first send words at each call
++                const uint32_t sb = getRegU32(ctx, 7);
++                const uint32_t *sw = sb ? reinterpret_cast<const uint32_t *>(getMemPtr(rdram, sb & ~3u)) : nullptr;
++                std::fprintf(stderr, "[rpc-field] sid 0x%x rpc %u mode %u send %u recv %u t0 %u t1 %u iopee %llu sw %08x %08x %08x %08x\n",
++                             sid, rpcNum, mode, getRegU32(ctx, 8), getRegU32(ctx, 10),
++                             runtime->memory().readIORegister(0x10000000u), runtime->memory().readIORegister(0x10000800u),
++                             (unsigned long long)g_ps2tkClockDiag[6].load(std::memory_order_relaxed),
++                             sw ? sw[0] : 0u, sw ? sw[1] : 0u, sw ? sw[2] : 0u, sw ? sw[3] : 0u);
++            }
+             if (sid != 0u)
+             {
+                 const auto serverIt = g_rpc_servers.find(sid);
+@@ -613,6 +621,13 @@ namespace ps2_syscalls
+                     rpcZeroRdram(rdram, receiveBuffer, receiveSize);
+                     zeroedFallback = true;
+                 }
++                if (g_ps2tkRpcLogFields.load(std::memory_order_relaxed) > 0) // patch 0066: what the reply says
++                {
++                    const uint32_t *rw = reinterpret_cast<const uint32_t *>(getMemPtr(rdram, receiveBuffer & ~3u));
++                    if (rw)
++                        std::fprintf(stderr, "[rpc-reply] sid 0x%x rpc %u h %d rw %08x %08x %08x %08x %08x %08x %08x %08x\n",
++                                     sid, rpcNum, handled ? 1 : 0, rw[0], rw[1], rw[2], rw[3], rw[4], rw[5], rw[6], rw[7]);
++                }
+             }
+ 
+             auto completeClient = [=](R5900Context &base, bool callbackCompleted)

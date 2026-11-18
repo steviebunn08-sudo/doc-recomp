@@ -981,6 +981,19 @@ namespace dodpcsx2
         const uint64_t queued = g_queuedVsyncs.fetch_add(1u, std::memory_order_relaxed) + 1u;
         for (int i = 0; i < 8; ++i)
             g_clockRing[queued % kClockRing][i] = g_ps2tkClockDiag[i].load(std::memory_order_relaxed);
+        // Ours (stop 45): PS2TK_RPC_LOG_AT=<field>:<count> logs the RPCs of <count> fields from <field>, no pictures.
+        static const std::pair<uint64_t, int> rpcLogAt = [] {
+            std::pair<uint64_t, int> r{0u, 0};
+            if (const char *v = std::getenv("PS2TK_RPC_LOG_AT"))
+            {
+                char *end = nullptr;
+                r.first = std::strtoull(v, &end, 10);
+                r.second = (end && *end == ':') ? std::atoi(end + 1) : 300;
+            }
+            return r;
+        }();
+        if (rpcLogAt.first != 0u && queued == rpcLogAt.first)
+            g_ps2tkRpcLogFields.store(rpcLogAt.second, std::memory_order_relaxed);
         if (g_ps2tkRpcLogFields.load(std::memory_order_relaxed) > 0)
         {
             g_ps2tkRpcLogFields.fetch_sub(1, std::memory_order_relaxed);

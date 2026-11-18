@@ -28,16 +28,17 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-17 (stop 45, in progress: the chapter 2 vehicle jitter is tied to the game waiting for its sound driver at each streamed-sound block end; not fixed yet).*
+*Updated at each milestone. Last update: 2026-11-17 (stop 45 closed: the chapter 2 vehicle jitter is in the original game too; a sound-streaming fault found on the way is fixed, patch 0066).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
 the IOP's memory now reuses freed space (patch 0062). Movies show their subtitles and the pause screen since
 2026-11-13 (patch 0063), and their sound no longer repeats words since 2026-11-16 (patch 0064). The thin strip at the bottom of story movies is
 gone since 2026-11-17 (a fix to PCSX2's GS, `patches/pcsx2gs/`), and since stop 44 the same day movies no longer
-shake: each picture's two half-pictures are woven back into one whole picture (`patches/pcsx2gs/0002`). Open: the
-chapter 1 cutscene shake and the chapter 2 vehicle jitter (stop 45: narrowed to the game waiting for its sound
-driver every ~10 frames; the fix is next), then HD movies. Nothing past
+shake: each picture's two half-pictures are woven back into one whole picture (`patches/pcsx2gs/0002`). The chapter 2
+vehicle jitter (stop 45) turned out to be in the original game as well (the playtester's PCSX2 recording: "about the
+same"); on the way, the sound chip's read position now moves smoothly as on a PS2 (patch 0066). Open: the chapter 1
+cutscene shake (not checked against the original yet), then HD movies. Nothing past
 chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts\record_game.ps1` records
 the game window (do not use it for now: it made the game crawl in stop 40) and `tools\video_tools.py` reads the recording. The build has
 only ever been set up on that one PC (see "Getting started").
@@ -440,6 +441,9 @@ which CMake applies to the submodule at configure time:
 - `0065-clock-diagnostics.patch` (ours, stop 45): diagnostics only, nothing changes by default. Per-field clock counters
   and an EE RPC log for the F8 capture (`PS2TK_FIELD_KEY`), and the test switch `PS2TK_IOP_VBLANK_SYNC=on` (the IOP
   catches up with the EE at each VBlank).
+- `0066-adma-madr-moves.patch` (ours, stop 45): the IOP's sound DMA address moves while the SPU2 reads a streamed-sound
+  block, as on hardware, so the game feeds its sound stream evenly (it fed eight 4 KB chunks at once every ~10 frames).
+  `PS2TK_ADMA_MADR=off` = old behaviour. Also logs RPC replies in the F8 capture.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

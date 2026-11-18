@@ -229,11 +229,12 @@ Each stage is "done" when it has a checkable result, not just code.
   opening movie). Not yet looked at by the playtester: a whole movie, the prologue's subtitles and pause screen.
   Possible follow-up: set SMODE1/SYNCV like the BIOS (would change how PCSX2 treats every interlaced picture; check
   gameplay and the chapter 1 cutscene shake with it).
-- **Open (stop 45, 2026-11-17, patch 0065 = diagnostics):** vehicles jitter in chapter 2 cutscenes (truck before the
-  jump, "swarming beasts" save). Every ~10 frames, at each streamed-sound block end, the game asks its sound driver 7
-  times instead of once; 3 frames later the truck is drawn a step too far, then a step too short. Ruled out: picture
-  offsets, an uneven sound clock, IOP clock jumps. Next: what the driver reports on those calls and why it needs 7.
-- **Next (playtester's order, 2026-11-17):** chapter 2 vehicle jitter (stop 45), then **HD movies**: the port saves
+- **Closed (stop 45, 2026-11-17, patches 0065-0066):** ~~vehicle jitter in chapter 2 cutscenes~~ (truck before the
+  jump): the original game does it too (playtester's PCSX2 recording, measured the same way: uneven truck steps;
+  playtester: "about the same"). Found on the way and fixed (0066): the sound DMA address stood still inside each
+  streamed-sound block, so the game fed its stream in bursts every ~10 frames. Possible later polish (not the original
+  look): smoothing cutscene vehicle motion would need the 60 fps / decomp work.
+- **Next (playtester's order, 2026-11-17):** **HD movies**: the port saves
   each movie's decoded pictures and sound from the player's own disc, the player upscales them offline, and the port
   plays the upscaled file in place of movie N (the game's subtitles and pause screen still to be drawn over it).
   Putting upscaled movies back into the disc files cannot work: the game's player shows at most 640x448 and the
@@ -283,7 +284,8 @@ Each stage is "done" when it has a checkable result, not just code.
   layout (a `SLUS-21419` folder of replacement images), so any PCSX2-format pack for this disc works: 1vierock's,
   another creator's, or one players make. The launcher lets players pick their pack folder. **Development and
   testing use 1vierock's "Dirge of Cerberus: Final Fantasy VII HD 4k" (bought by the playtester; never
-  committed or shared).**
+  committed or shared).** Playtester, 2026-11-17: in PCSX2 with the pack, some textures did not load properly
+  (cause unknown: the pack or PCSX2); compare with the port when the pack is first tried here.
 - **Release: game data stays in the ISO** (agreed 2026-11-04): the launcher finds the ISO (dropped into the
   portable folder, or wherever the player points it, without copying), verifies it by hash as SLUS-21419,
   extracts only what the build needs (the executable and a few system files), and the port reads everything
