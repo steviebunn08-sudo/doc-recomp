@@ -1,0 +1,35 @@
+Stop 48 (2026-11-18), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+Movies: no flickering seam at the right of the picture. At vsync PCSX2 draws the pending (batched) primitives only
+if they touch the buffer on DISPFB, to keep its look-ahead heuristics. Patch 0002 weaves split-field pictures, so
+GSRenderer::Merge also shows the other half, which is not on DISPFB. Dirge of Cerberus's movie player draws a half
+as 143,360 points, batched 16,384 to a draw, so the last ~12,000 points (the right-hand columns, native x ~576-639)
+were often still pending at vsync and that strip of the woven picture showed the previous picture: alternate lines
+from two pictures, flickering. With the weave on (split_fields, SMODE2 INT and FFMD) the pending draw is always
+flushed at vsync, as it is for any other reason.
+
+diff --git a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/GSState.cpp b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/GSState.cpp
+index 6377791..af0fa24 100644
+--- a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/GSState.cpp
++++ b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/GSState.cpp
+@@ -13,6 +13,8 @@
+ #include "common/StringUtil.h"
+ 
+ #include <algorithm>
++
++extern bool g_dodWeaveSplitFields; // [doc-recomp] GSRenderer.cpp (patch 0002)
+ #include <cfloat>
+ #include <fstream>
+ #include <sstream>
+@@ -2333,7 +2335,11 @@ void GSState::FlushDraw(GSFlushReason reason)
+ 	if (m_index->tail > 0)
+ 	{
+ 		// Unless Vsync really needs the pending draw, don't do it when VSync happens as it can really screw up our heuristics when looking ahead.
+-		if (reason == VSYNC)
++		// [doc-recomp] Stop 48: not when split-field pictures are woven (GSRenderer::Merge, patch 0002): Merge then also
++		// shows the half that is not on DISPFB, and a pending draw into that half (Dirge of Cerberus's movie player:
++		// the last ~12,000 points of a half, its right-hand columns) would show the previous picture there.
++		const bool doc_weave = g_dodWeaveSplitFields && m_regs->SMODE2.INT && m_regs->SMODE2.FFMD;
++		if (reason == VSYNC && !doc_weave)
+ 		{
+ 			GSDrawingContext* draw_ctx = &m_prev_env.CTXT[m_prev_env.PRIM.CTXT];
+ 			const u32 start_bp = GSLocalMemory::GetStartBlockAddress(draw_ctx->FRAME.Block(), draw_ctx->FRAME.FBW, draw_ctx->FRAME.PSM, temp_draw_rect);
