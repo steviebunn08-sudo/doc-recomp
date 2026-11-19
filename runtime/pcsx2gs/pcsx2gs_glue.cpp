@@ -37,6 +37,8 @@ bool ps2tkWidescreenOn();     // widescreen.cpp (stop 47)
 #include <chrono>
 #include <vector>
 
+HMONITOR ps2tkChosenMonitor(); // launcher.cpp (stop 48)
+
 namespace
 {
     int envInt(const char *name, int fallback, int lo, int hi)
@@ -320,10 +322,15 @@ void ps2tkGsInstall()
     }
     if (display != 0 && height == 0u)
     {
-        // Fullscreen with no size asked for: draw for the main screen (physical pixels, whatever Windows' scaling).
+        // Fullscreen with no size asked for: draw for the chosen screen (PS2TK_MONITOR, launcher.cpp) or the main one,
+        // in physical pixels whatever Windows' scaling.
+        MONITORINFOEXW screen{};
+        screen.cbSize = sizeof(screen);
+        const HMONITOR chosen = ps2tkChosenMonitor();
+        const wchar_t *device = (chosen && GetMonitorInfoW(chosen, &screen)) ? screen.szDevice : nullptr;
         DEVMODEW mode{};
         mode.dmSize = sizeof(mode);
-        if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsHeight >= 224u)
+        if (EnumDisplaySettingsW(device, ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsHeight >= 224u)
         {
             height = mode.dmPelsHeight;
             width = wide ? std::min<uint32_t>(mode.dmPelsWidth, (height * 16u + 8u) / 9u) : height * 4u / 3u;

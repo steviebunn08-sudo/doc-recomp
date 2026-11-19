@@ -27,6 +27,14 @@ Each stage is "done" when it has a checkable result, not just code.
      cleared; weight trimming (smaller exe and generated code, unused debug paths) only once the whole game is done.
    - **Performance stats box as a setting (Armored Wheels, 2026-11-11).** The corner stats box built for testing
      (`PS2TK_OSD=1`, F9) becomes an option in the settings GUI of the release.
+   - **Settings window: started in stop 48** (`runtime/launcher.cpp`, playtester-approved): display, screen
+     (multi-monitor, e.g. a TV), resolution (incl. native), disc and HD texture pack (found in the setup folder, or
+     Browse), widescreen, stats box, a "remove blur" placeholder, show at every start (Shift brings it back). Colours
+     after the game's menus, no game art. Still to add: the other PC settings as they come (remove blur, controls,
+     audio), checking the disc is SLUS-21419, and a gamepad-driven layout.
+   - **In-game menu on Insert (Armored Wheels, 2026-11-18):** settings that can change while playing (stats box,
+     widescreen, later more), styled like the settings window; Insert because few PC games use it and other recomp
+     projects do.
    - **Portable launcher** (can come early: small, and makes testing easier).
      No argument → use an `.iso` next to the exe (or in `game\`); none or
      several → Windows file picker. Remember the choice in a settings file next

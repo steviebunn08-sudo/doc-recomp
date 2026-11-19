@@ -51,7 +51,9 @@ the 3D world shows more at the sides instead of being stretched, the HUD is wide
 default until stop 48. **Since stop 48 (2026-11-18): widescreen and borderless fullscreen are the defaults**
 (the playtester's choice; `PS2TK_WIDESCREEN=off`, `PS2TK_DISPLAY=window` go back). Also the seam that flickered at the right edge of
 movie pictures is gone (playtester: "Gone"), and borderless / exclusive fullscreen now show the picture while the game
-has focus (it was black with debug text); 4K runs at 60 fields/s. Nothing past
+has focus (it was black with debug text); 4K runs at 60 fields/s. **A settings window ("DoC Recomp") opens before
+the game:** screen (any monitor or TV), resolution, display, disc, HD texture pack, widescreen, stats box (see "The
+settings window" below). Nothing past
 chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts\record_game.ps1` records
 the game window (do not use it for now: it made the game crawl in stop 40) and `tools\video_tools.py` reads the recording. The build has
 only ever been set up on that one PC (see "Getting started").
@@ -95,6 +97,25 @@ The game still plays its own movie underneath (its sound, timing, subtitles, pau
 the port draws the HD picture over each of its pictures at the upscale, before the subtitles. Pictures larger than
 the upscale (640x448 x `PS2TK_GS_SCALE`) are scaled down to it. How it works: `runtime/pcsx2gs/hd_movies.cpp` and
 `patches/pcsx2gs/0003`.
+
+## The settings window (launcher)
+
+Since stop 48 a small window, titled **DoC Recomp**, opens before the game: display (borderless fullscreen or a
+window), **screen** (every monitor by the name Windows gives it, so the game can go on a TV), resolution (fit the
+screen, 1080p, 1440p, 4K, or the PS2's native 640x448 scaled up), the **game disc** and an **HD texture pack**
+(each with Browse; the pack also has Clear), widescreen, the stats box, a greyed-out "remove the game's blur" (coming
+later) and "show this window at every start". Play (Enter) starts, Quit (Esc) leaves. Its colours follow the game's
+menus; it uses Windows' own fonts and no game art. `runtime/launcher.cpp`.
+
+- The choices are kept in `settings.ini` next to the exe. A `PS2TK_*` setting already in the environment always wins.
+- Turned off, the window comes back while Shift is held at start (or with `PS2TK_LAUNCHER=on`); scripted runs use
+  `PS2TK_LAUNCHER=off`.
+- **Found by itself:** the disc image given on the command line, else the last one chosen, else the only `.iso` next
+  to the exe (or in `game\` beside it); an HD texture pack in a `textures` folder next to the exe, then next to the
+  disc image (the pack's `replacements` folder directly inside, or in `SLUS-21419` inside, as PCSX2 lays it out). The
+  port ships no texture pack.
+- `PS2TK_MONITOR=<n>` (1 = the main screen, then left to right, as the window lists them) or a Windows device name
+  (`\\.\DISPLAY2`) picks the screen without the window.
 
 ## Widescreen and display
 
@@ -223,6 +244,8 @@ say what the default is where there is one.
 | `PS2TK_GS_SCALE=4` | PCSX2 GS internal resolution, 1-8 (default 4, or what `PS2TK_RESOLUTION` asks for) |
 | `PS2TK_WIDESCREEN=off` | Original 4:3 picture; true 16:9 is the default since stop 48 (see "Widescreen and display") |
 | `PS2TK_RESOLUTION=1080p` | Picture size `1080p` / `1440p` / `4k` / `<w>x<h>`, and the GS scale to match (stop 47) |
+| `PS2TK_LAUNCHER=off` | No settings window before the game (scripted runs); `on` shows it even when turned off |
+| `PS2TK_MONITOR=2` | The screen to play on (as the settings window lists them, or `\\.\DISPLAYn`) |
 | `PS2TK_DISPLAY=window` | `borderless` fullscreen (default since stop 48), `window` or `exclusive` (= borderless) |
 | `PS2TK_GS_VSYNC=1` | PCSX2 GS vsync: 0 off, 1 on (default), 2 mailbox |
 | `PS2TK_GS_TEXTURES=<folder>` | PCSX2 GS: load an HD texture pack in PCSX2's layout (the pack's `SLUS-21419` folder, e.g. PCSX2's `Documents\PCSX2\textures\SLUS-21419`). Tested in stop 46 with 1vierock's 4K pack: loads, 60 fields/s. The whole pack is read into memory at start (about 4.5 GB for that pack) |

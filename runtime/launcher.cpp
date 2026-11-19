@@ -1,0 +1,871 @@
+// Stop 48: the settings window ("launcher", titled DoC Recomp: no game title or art, on purpose) shown before the game starts, and the monitor choice.
+//
+// A small native window: display mode, monitor, resolution, widescreen, the stats box, a placeholder for removing the
+// game's blur, and "show this window at every start". Play (Enter) starts the game, Quit (Esc) leaves. The choices are
+// kept in settings.ini next to the exe and handed to the rest of the port as the usual PS2TK_* settings, so a setting
+// already in the environment (scripted runs, a shortcut) always wins and the window never overrides it.
+//
+//   PS2TK_LAUNCHER=off   never show the window (scripted runs); =on shows it even when turned off in settings.ini
+//   Shift held at start  shows the window even when "show at every start" is off
+//   PS2TK_MONITOR=<n>    the screen to play on: 1, 2, ... in the window's list order, or a Windows device name
+//                        (\\.\DISPLAY2); empty or 0 = the main screen
+//
+// It runs from a static object's constructor, before main(), like profiler.cpp: nothing in PS2Recomp changes.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <commctrl.h>
+#include <dwmapi.h>
+#include <uxtheme.h>
+#include <commdlg.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+#include <shlobj.h>
+
+// Current Windows control looks (common controls 6) for the window's buttons, boxes and lists.
+#pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "uxtheme.lib")
+#pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace
+{
+    std::string utf8(const std::wstring &w)
+    {
+        if (w.empty())
+            return {};
+        const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+        std::string s(static_cast<size_t>(n), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
+        return s;
+    }
+
+    std::wstring wide(const std::string &s)
+    {
+        if (s.empty())
+            return {};
+        const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+        std::wstring w(static_cast<size_t>(n), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), w.data(), n);
+        return w;
+    }
+
+    std::filesystem::path exeDir()
+    {
+        wchar_t path[MAX_PATH * 4];
+        const DWORD n = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+        return std::filesystem::path(std::wstring(path, n)).parent_path();
+    }
+
+    // ---- Monitors --------------------------------------------------------------------------------------------------
+
+    struct Monitor
+    {
+        HMONITOR handle = nullptr;
+        std::wstring device; // \\.\DISPLAY1
+        std::wstring name;   // the screen's own name (EDID), e.g. "LG TV"
+        RECT rect{};         // desktop coordinates, physical pixels (the process is DPI aware)
+        int width = 0, height = 0, hz = 0;
+        bool primary = false;
+    };
+
+    // Friendly names from the display configuration (the names Windows' Display settings show).
+    std::map<std::wstring, std::wstring> screenNames()
+    {
+        std::map<std::wstring, std::wstring> names;
+        UINT32 paths = 0, modes = 0;
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &paths, &modes) != ERROR_SUCCESS)
+            return names;
+        std::vector<DISPLAYCONFIG_PATH_INFO> p(paths);
+        std::vector<DISPLAYCONFIG_MODE_INFO> m(modes);
+        if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &paths, p.data(), &modes, m.data(), nullptr) != ERROR_SUCCESS)
+            return names;
+        for (UINT32 i = 0; i < paths; ++i)
+        {
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+            source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            source.header.size = sizeof(source);
+            source.header.adapterId = p[i].sourceInfo.adapterId;
+            source.header.id = p[i].sourceInfo.id;
+            DISPLAYCONFIG_TARGET_DEVICE_NAME target{};
+            target.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+            target.header.size = sizeof(target);
+            target.header.adapterId = p[i].targetInfo.adapterId;
+            target.header.id = p[i].targetInfo.id;
+            if (DisplayConfigGetDeviceInfo(&source.header) == ERROR_SUCCESS &&
+                DisplayConfigGetDeviceInfo(&target.header) == ERROR_SUCCESS && target.monitorFriendlyDeviceName[0])
+                names[source.viewGdiDeviceName] = target.monitorFriendlyDeviceName;
+        }
+        return names;
+    }
+
+    // The screens in a stable order: the main screen first, then left to right.
+    std::vector<Monitor> monitors()
+    {
+        std::vector<Monitor> list;
+        EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR h, HDC, LPRECT, LPARAM user) -> BOOL
+        {
+            MONITORINFOEXW info{};
+            info.cbSize = sizeof(info);
+            if (!GetMonitorInfoW(h, &info))
+                return TRUE;
+            Monitor m;
+            m.handle = h;
+            m.device = info.szDevice;
+            m.rect = info.rcMonitor;
+            m.primary = (info.dwFlags & MONITORINFOF_PRIMARY) != 0;
+            DEVMODEW mode{};
+            mode.dmSize = sizeof(mode);
+            if (EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode))
+                m.width = static_cast<int>(mode.dmPelsWidth), m.height = static_cast<int>(mode.dmPelsHeight),
+                m.hz = static_cast<int>(mode.dmDisplayFrequency);
+            else
+                m.width = info.rcMonitor.right - info.rcMonitor.left, m.height = info.rcMonitor.bottom - info.rcMonitor.top;
+            reinterpret_cast<std::vector<Monitor> *>(user)->push_back(m);
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&list));
+        const auto names = screenNames();
+        for (Monitor &m : list)
+            if (auto it = names.find(m.device); it != names.end())
+                m.name = it->second;
+        std::stable_sort(list.begin(), list.end(), [](const Monitor &a, const Monitor &b)
+        {
+            if (a.primary != b.primary)
+                return a.primary;
+            return a.rect.left != b.rect.left ? a.rect.left < b.rect.left : a.rect.top < b.rect.top;
+        });
+        return list;
+    }
+
+    std::wstring monitorLabel(const Monitor &m, size_t index)
+    {
+        wchar_t text[256];
+        std::swprintf(text, std::size(text), L"%zu: %ls  (%dx%d%ls%ls)", index + 1,
+                      m.name.empty() ? m.device.c_str() : m.name.c_str(), m.width, m.height,
+                      m.hz > 1 ? (L" " + std::to_wstring(m.hz) + L" Hz").c_str() : L"", m.primary ? L", main screen" : L"");
+        return text;
+    }
+
+    // ---- Settings file ---------------------------------------------------------------------------------------------
+
+    struct Settings
+    {
+        bool showAtStart = true;
+        bool widescreen = true;
+        std::string display = "borderless"; // borderless / window
+        std::string monitor;                // device name, empty = main screen
+        std::string resolution = "fit";     // fit / 1080p / 1440p / 4k
+        bool osd = false;
+        bool removeBlur = false;            // placeholder (not yet working)
+        std::string iso;                    // the disc image (UTF-8 path); one on the command line is shown first
+        std::string textures;               // an HD texture pack folder (PCSX2's layout), empty = none
+    };
+
+    std::filesystem::path settingsPath() { return exeDir() / "settings.ini"; }
+
+    Settings load()
+    {
+        Settings s;
+        std::ifstream in(settingsPath());
+        std::string line;
+        while (std::getline(in, line))
+        {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            const size_t eq = line.find('=');
+            if (line.empty() || line[0] == '#' || line[0] == ';' || eq == std::string::npos)
+                continue;
+            const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+            const bool on = v == "1" || v == "on" || v == "true" || v == "yes";
+            if (k == "show_at_start") s.showAtStart = on;
+            else if (k == "widescreen") s.widescreen = on;
+            else if (k == "display") s.display = v;
+            else if (k == "monitor") s.monitor = v;
+            else if (k == "resolution") s.resolution = v;
+            else if (k == "osd") s.osd = on;
+            else if (k == "remove_blur") s.removeBlur = on;
+            else if (k == "iso") s.iso = v;
+            else if (k == "textures") s.textures = v;
+        }
+        return s;
+    }
+
+    void save(const Settings &s)
+    {
+        std::ofstream out(settingsPath(), std::ios::trunc);
+        out << "# DoC Recomp settings (the window before the game writes this file).\n"
+               "# A PS2TK_* environment variable overrides the matching line.\n"
+            << "show_at_start=" << (s.showAtStart ? 1 : 0) << "\n"
+            << "display=" << s.display << "\n"
+            << "monitor=" << s.monitor << "\n"
+            << "resolution=" << s.resolution << "\n"
+            << "widescreen=" << (s.widescreen ? 1 : 0) << "\n"
+            << "osd=" << (s.osd ? 1 : 0) << "\n"
+            << "remove_blur=" << (s.removeBlur ? 1 : 0) << "\n"
+            << "iso=" << s.iso << "\n"
+            << "textures=" << s.textures << "\n";
+    }
+
+    std::string texturesInUse(const Settings &s); // below
+
+    // The settings as PS2TK_* variables; one already set from outside wins.
+    void apply(const Settings &s)
+    {
+        auto set = [](const char *k, const std::string &v)
+        {
+            if (const char *cur = std::getenv(k); cur && *cur)
+                return;
+            _putenv_s(k, v.c_str());
+            SetEnvironmentVariableA(k, v.c_str());
+        };
+        set("PS2TK_WIDESCREEN", s.widescreen ? "on" : "off");
+        set("PS2TK_DISPLAY", s.display == "window" ? "window" : "borderless");
+        if (s.resolution == "native")
+            set("PS2TK_GS_SCALE", "1"); // the PS2's own 640x448, scaled up to the screen as it is
+        else if (s.resolution != "fit" && !s.resolution.empty())
+            set("PS2TK_RESOLUTION", s.resolution);
+        if (!s.monitor.empty())
+            set("PS2TK_MONITOR", s.monitor);
+        if (s.osd)
+            set("PS2TK_OSD", "1");
+        if (const std::string t = texturesInUse(s); !t.empty())
+            set("PS2TK_GS_TEXTURES", t);
+    }
+
+    // The disc image for main(): the C runtime reads __argc / __argv only when it calls main(), after the static
+    // constructors (this file's) have run, so the chosen ISO goes in as argument 1.
+    void useIso(const std::string &iso)
+    {
+        if (iso.empty())
+            return;
+        static std::string narrow;
+        static std::vector<char *> args;
+        // main() takes ANSI; a path the ANSI code page cannot hold falls back to its short (8.3) name.
+        std::wstring w = wide(iso);
+        BOOL lost = FALSE;
+        WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, w.c_str(), -1, nullptr, 0, nullptr, &lost);
+        if (lost)
+        {
+            wchar_t shortPath[MAX_PATH * 4];
+            if (GetShortPathNameW(w.c_str(), shortPath, static_cast<DWORD>(std::size(shortPath))))
+                w = shortPath;
+        }
+        const int n = WideCharToMultiByte(CP_ACP, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
+        narrow.assign(static_cast<size_t>(std::max(n, 1)), ' ');
+        WideCharToMultiByte(CP_ACP, 0, w.c_str(), -1, narrow.data(), n, nullptr, nullptr);
+        narrow.resize(std::strlen(narrow.c_str()));
+        args.assign({__argv[0], narrow.data()});
+        for (int i = 2; i < __argc; ++i)
+            args.push_back(__argv[i]);
+        args.push_back(nullptr);
+        __argc = static_cast<int>(args.size()) - 1;
+        __argv = args.data();
+    }
+
+    // The ISO given on the command line (UTF-8), if any.
+    std::string commandLineIso()
+    {
+        int wargc = 0;
+        LPWSTR *wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+        std::string r = (wargv && wargc >= 2) ? utf8(wargv[1]) : std::string();
+        LocalFree(wargv);
+        return r;
+    }
+
+    // An ISO next to the exe (or in its game folder) when there is exactly one.
+    std::string findIsoNearExe()
+    {
+        std::vector<std::filesystem::path> found;
+        for (const auto &dir : {exeDir(), exeDir() / "game"})
+        {
+            std::error_code ec;
+            for (const auto &e : std::filesystem::directory_iterator(dir, ec))
+            {
+                std::wstring ext = e.path().extension().wstring();
+                std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
+                if (e.is_regular_file(ec) && ext == L".iso")
+                    found.push_back(e.path());
+            }
+        }
+        return found.size() == 1 ? utf8(found[0].wstring()) : std::string();
+    }
+
+    // A texture pack folder holds "replacements" (PCSX2's layout); picking PCSX2's textures folder itself finds this
+    // game's folder inside it.
+    std::string texturePackFolder(const std::wstring &picked)
+    {
+        const std::filesystem::path p(picked);
+        std::error_code ec;
+        if (std::filesystem::is_directory(p / L"SLUS-21419" / L"replacements", ec))
+            return utf8((p / L"SLUS-21419").wstring());
+        return utf8(p.wstring());
+    }
+
+    // The port's own place for a texture pack (no PCSX2 folders needed): "textures" next to the exe, then "textures"
+    // next to the disc image; the pack's replacements folder directly inside, or in SLUS-21419 inside.
+    std::string findTexturePack(const std::string &iso)
+    {
+        std::vector<std::filesystem::path> roots{exeDir() / L"textures"};
+        if (!iso.empty())
+            roots.push_back(std::filesystem::path(wide(iso)).parent_path() / L"textures");
+        for (const auto &root : roots)
+        {
+            std::error_code ec;
+            if (std::filesystem::is_directory(root / L"replacements", ec))
+                return utf8(root.wstring());
+            if (std::filesystem::is_directory(root / L"SLUS-21419" / L"replacements", ec))
+                return utf8((root / L"SLUS-21419").wstring());
+        }
+        return {};
+    }
+
+    // settings.textures: empty = find it (above), "none" = the game's own textures, else a folder chosen by hand.
+    std::string texturesInUse(const Settings &s)
+    {
+        if (s.textures == "none")
+            return {};
+        return s.textures.empty() ? findTexturePack(s.iso) : s.textures;
+    }
+
+    std::wstring texturesLabel(const Settings &s)
+    {
+        const std::string t = texturesInUse(s);
+        if (t.empty())
+            return s.textures == "none" ? L"None (the game's own textures)"
+                                        : L"None found (put a pack in a \"textures\" folder next to the game)";
+        return wide(t);
+    }
+
+    std::wstring pickIso(HWND owner, const std::string &current)
+    {
+        wchar_t file[MAX_PATH * 4] = L"";
+        OPENFILENAMEW o{};
+        o.lStructSize = sizeof(o);
+        o.hwndOwner = owner;
+        o.lpstrFilter = L"Disc images (*.iso)\0*.iso\0All files\0*.*\0";
+        o.lpstrFile = file;
+        o.nMaxFile = static_cast<DWORD>(std::size(file));
+        o.lpstrTitle = L"Choose your disc image (SLUS-21419)";
+        const std::wstring dir = current.empty() ? std::wstring() : std::filesystem::path(wide(current)).parent_path().wstring();
+        o.lpstrInitialDir = dir.empty() ? nullptr : dir.c_str();
+        o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+        return GetOpenFileNameW(&o) ? std::wstring(file) : std::wstring();
+    }
+
+    std::wstring pickFolder(HWND owner, const wchar_t *title)
+    {
+        std::wstring result;
+        const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        IFileOpenDialog *dlg = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
+        {
+            DWORD opts = 0;
+            dlg->GetOptions(&opts);
+            dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+            dlg->SetTitle(title);
+            // Open in the port's own textures folder next to the exe, else where PCSX2 keeps packs
+            // (Documents\PCSX2\textures).
+            std::filesystem::path start = exeDir() / L"textures";
+            std::error_code ec;
+            if (!std::filesystem::is_directory(start, ec))
+            {
+                PWSTR docs = nullptr;
+                if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)))
+                {
+                    start = std::filesystem::path(docs) / L"PCSX2" / L"textures";
+                    CoTaskMemFree(docs);
+                }
+            }
+            {
+                IShellItem *folder = nullptr;
+                if (std::filesystem::is_directory(start, ec) &&
+                    SUCCEEDED(SHCreateItemFromParsingName(start.c_str(), nullptr, IID_PPV_ARGS(&folder))))
+                {
+                    dlg->SetFolder(folder);
+                    folder->Release();
+                }
+            }
+            IShellItem *item = nullptr;
+            if (SUCCEEDED(dlg->Show(owner)) && SUCCEEDED(dlg->GetResult(&item)))
+            {
+                PWSTR path = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
+                {
+                    result = path;
+                    CoTaskMemFree(path);
+                }
+                item->Release();
+            }
+            dlg->Release();
+        }
+        if (SUCCEEDED(init))
+            CoUninitialize();
+        return result;
+    }
+
+    // ---- The window ------------------------------------------------------------------------------------------------
+    // Colours after the game's own menus (dark maroon panels, coral highlights, a gold frame on the chosen item, light
+    // text); Windows' own fonts and drawing, no game art.
+
+    constexpr COLORREF kBg = RGB(18, 8, 8), kPanel = RGB(46, 16, 15), kPanelHi = RGB(74, 24, 21),
+                       kLine = RGB(128, 42, 34), kText = RGB(234, 228, 222), kDim = RGB(132, 112, 106),
+                       kCoral = RGB(222, 108, 84), kGold = RGB(216, 178, 76);
+
+    enum : int
+    {
+        kDisplay = 101, kMonitor, kResolution, kWidescreen, kOsd, kBlur, kShowAtStart, kIsoText, kIsoBrowse, kTexText,
+        kTexBrowse, kTexClear, kPlay = IDOK, kQuit = IDCANCEL
+    };
+
+    std::wstring shownPath(const std::string &p, const wchar_t *none) { return p.empty() ? std::wstring(none) : wide(p); }
+
+    struct Ui
+    {
+        Settings settings;
+        std::vector<Monitor> screens;
+        HWND wnd = nullptr;
+        HFONT font = nullptr, bold = nullptr;
+        HBRUSH bg = nullptr, panel = nullptr;
+        std::map<int, bool> checked; // the owner-drawn check boxes
+        int dpi = 96;
+        int titleBottom = 0, buttonsTop = 0;
+        bool play = false;
+        bool done = false;
+        int px(int v) const { return MulDiv(v, dpi, 96); }
+    };
+    Ui *g_ui = nullptr;
+
+    const wchar_t *kResolutions[][2] = {{L"fit", L"Fit the screen"}, {L"1080p", L"1080p (1920x1080)"},
+                                        {L"1440p", L"1440p (2560x1440)"}, {L"4k", L"4K (3840x2160)"},
+                                        {L"native", L"Native (the PS2's own 640x448, scaled up)"}};
+    constexpr int kResolutionCount = static_cast<int>(std::size(kResolutions));
+
+    void readControls(Ui &ui)
+    {
+        Settings &s = ui.settings;
+        s.display = SendDlgItemMessageW(ui.wnd, kDisplay, CB_GETCURSEL, 0, 0) == 1 ? "window" : "borderless";
+        const LRESULT mon = SendDlgItemMessageW(ui.wnd, kMonitor, CB_GETCURSEL, 0, 0);
+        s.monitor = (mon > 0 && static_cast<size_t>(mon) < ui.screens.size()) ? utf8(ui.screens[static_cast<size_t>(mon)].device) : "";
+        const LRESULT res = SendDlgItemMessageW(ui.wnd, kResolution, CB_GETCURSEL, 0, 0);
+        s.resolution = utf8(kResolutions[(res >= 0 && res < kResolutionCount) ? res : 0][0]);
+        s.widescreen = ui.checked[kWidescreen];
+        s.osd = ui.checked[kOsd];
+        s.removeBlur = ui.checked[kBlur];
+        s.showAtStart = ui.checked[kShowAtStart];
+    }
+
+    void fill(HDC dc, RECT r, COLORREF c)
+    {
+        SetDCBrushColor(dc, c);
+        FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    }
+
+    void frame(HDC dc, RECT r, COLORREF c, int width)
+    {
+        for (int i = 0; i < width; ++i)
+        {
+            SetDCBrushColor(dc, c);
+            FrameRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            InflateRect(&r, -1, -1);
+        }
+    }
+
+    void text(HDC dc, const wchar_t *t, RECT r, COLORREF c, UINT flags)
+    {
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, c);
+        DrawTextW(dc, t, -1, &r, flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+    }
+
+    void drawItem(Ui &ui, const DRAWITEMSTRUCT &d)
+    {
+        HDC dc = d.hDC;
+        RECT r = d.rcItem;
+        SelectObject(dc, ui.font);
+        const bool focus = (d.itemState & ODS_FOCUS) != 0;
+        const bool disabled = (d.itemState & ODS_DISABLED) != 0;
+        if (d.CtlType == ODT_COMBOBOX)
+        {
+            if (static_cast<int>(d.itemID) < 0)
+            {
+                fill(dc, r, kPanel);
+                return;
+            }
+            wchar_t buf[256] = L"";
+            SendMessageW(d.hwndItem, CB_GETLBTEXT, d.itemID, reinterpret_cast<LPARAM>(buf));
+            const bool inList = (d.itemState & ODS_COMBOBOXEDIT) == 0;
+            const bool selected = (d.itemState & ODS_SELECTED) != 0;
+            fill(dc, r, inList && selected ? kPanelHi : kPanel);
+            if (inList && selected)
+            {
+                RECT bar{r.left, r.top, r.left + ui.px(3), r.bottom};
+                fill(dc, bar, kCoral);
+            }
+            RECT t = r;
+            t.left += ui.px(8);
+            text(dc, buf, t, kText, DT_LEFT);
+            return;
+        }
+        // Buttons: Play / Quit, and the check boxes.
+        const int id = static_cast<int>(d.CtlID);
+        fill(dc, r, kBg);
+        wchar_t label[256] = L"";
+        GetWindowTextW(d.hwndItem, label, static_cast<int>(std::size(label)));
+        if (id == kPlay || id == kQuit || id == kIsoBrowse || id == kTexBrowse || id == kTexClear)
+        {
+            const bool pressed = (d.itemState & ODS_SELECTED) != 0;
+            fill(dc, r, id == kPlay ? (pressed ? kPanelHi : RGB(150, 46, 36)) : (pressed ? kPanelHi : kPanel));
+            frame(dc, r, focus ? kGold : kLine, focus ? ui.px(2) : 1);
+            text(dc, label, r, kText, DT_CENTER);
+            return;
+        }
+        const int box = ui.px(16);
+        RECT b{r.left + ui.px(2), r.top + (r.bottom - r.top - box) / 2, 0, 0};
+        b.right = b.left + box;
+        b.bottom = b.top + box;
+        const bool on = ui.checked[id];
+        fill(dc, b, on && !disabled ? kCoral : kPanel);
+        frame(dc, b, disabled ? RGB(70, 40, 38) : focus ? kGold : kLine, focus ? ui.px(2) : 1);
+        if (on && !disabled)
+        {
+            HPEN pen = CreatePen(PS_SOLID, ui.px(2), kText);
+            HGDIOBJ old = SelectObject(dc, pen);
+            MoveToEx(dc, b.left + box * 22 / 100, b.top + box * 52 / 100, nullptr);
+            LineTo(dc, b.left + box * 42 / 100, b.top + box * 72 / 100);
+            LineTo(dc, b.left + box * 78 / 100, b.top + box * 30 / 100);
+            SelectObject(dc, old);
+            DeleteObject(pen);
+        }
+        RECT t = r;
+        t.left = b.right + ui.px(10);
+        text(dc, label, t, disabled ? kDim : kText, DT_LEFT);
+        if (focus)
+        {
+            RECT u{t.left, r.bottom - ui.px(2), t.left, r.bottom - 1};
+            SIZE sz{};
+            GetTextExtentPoint32W(dc, label, static_cast<int>(wcslen(label)), &sz);
+            u.right = t.left + sz.cx;
+            fill(dc, u, kGold);
+        }
+    }
+
+    LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+    {
+        Ui &ui = *g_ui;
+        switch (msg)
+        {
+        case WM_COMMAND:
+        {
+            const int id = LOWORD(wp);
+            if (id == kIsoBrowse)
+            {
+                const std::wstring f = pickIso(h, ui.settings.iso);
+                if (!f.empty())
+                {
+                    ui.settings.iso = utf8(f);
+                    SetDlgItemTextW(h, kIsoText, f.c_str());
+                    SetDlgItemTextW(h, kTexText, texturesLabel(ui.settings).c_str()); // a pack next to the new disc
+                }
+                return 0;
+            }
+            if (id == kTexBrowse || id == kTexClear)
+            {
+                if (id == kTexClear)
+                    ui.settings.textures = "none";
+                else if (const std::wstring f = pickFolder(h, L"Choose the HD texture pack folder (PCSX2 layout)"); !f.empty())
+                    ui.settings.textures = texturePackFolder(f);
+                SetDlgItemTextW(h, kTexText, texturesLabel(ui.settings).c_str());
+                InvalidateRect(GetDlgItem(h, kTexText), nullptr, TRUE);
+                return 0;
+            }
+            if (id == kPlay && ui.settings.iso.empty())
+            {
+                MessageBoxW(h, L"Choose your disc image first (Browse, next to Game disc).", L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
+                return 0;
+            }
+            if (id == kPlay || id == kQuit)
+            {
+                ui.play = id == kPlay;
+                if (ui.play)
+                    readControls(ui);
+                ui.done = true;
+                DestroyWindow(h);
+                return 0;
+            }
+            if (ui.checked.count(id) && (HIWORD(wp) == BN_CLICKED || HIWORD(wp) == BN_DOUBLECLICKED))
+            {
+                ui.checked[id] = !ui.checked[id];
+                InvalidateRect(reinterpret_cast<HWND>(lp), nullptr, FALSE);
+                return 0;
+            }
+            break;
+        }
+        case WM_CLOSE:
+            ui.done = true;
+            DestroyWindow(h);
+            return 0;
+        case WM_MEASUREITEM:
+        {
+            auto *m = reinterpret_cast<MEASUREITEMSTRUCT *>(lp);
+            if (m->CtlType == ODT_COMBOBOX)
+                m->itemHeight = static_cast<UINT>(ui.px(m->itemID == static_cast<UINT>(-1) ? 24 : 26));
+            return TRUE;
+        }
+        case WM_DRAWITEM:
+            drawItem(ui, *reinterpret_cast<DRAWITEMSTRUCT *>(lp));
+            return TRUE;
+        case WM_CTLCOLORSTATIC:
+            SetBkMode(reinterpret_cast<HDC>(wp), TRANSPARENT);
+        {
+            const int id = GetDlgCtrlID(reinterpret_cast<HWND>(lp));
+            const bool emptyPath = (id == kIsoText && ui.settings.iso.empty()) || (id == kTexText && texturesInUse(ui.settings).empty());
+            SetTextColor(reinterpret_cast<HDC>(wp), id == 1 ? kCoral : emptyPath ? kDim : kText);
+        }
+            return reinterpret_cast<LRESULT>(ui.bg);
+        case WM_CTLCOLORLISTBOX:
+            SetBkColor(reinterpret_cast<HDC>(wp), kPanel);
+            SetTextColor(reinterpret_cast<HDC>(wp), kText);
+            return reinterpret_cast<LRESULT>(ui.panel);
+        case WM_PAINT:
+        {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(h, &ps);
+            RECT c{};
+            GetClientRect(h, &c);
+            fill(dc, c, kBg);
+            // The menus' thin rules: coral under the title, darker red above the buttons.
+            fill(dc, RECT{ui.px(20), ui.titleBottom, c.right - ui.px(20), ui.titleBottom + ui.px(2)}, kCoral);
+            fill(dc, RECT{ui.px(20), ui.buttonsTop, c.right - ui.px(20), ui.buttonsTop + 1}, kLine);
+            EndPaint(h, &ps);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+        default:
+            break;
+        }
+        return DefWindowProcW(h, msg, wp, lp);
+    }
+
+    // Shows the window; true = play.
+    bool run(Ui &ui)
+    {
+        g_ui = &ui;
+        INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES};
+        InitCommonControlsEx(&icc);
+        const HINSTANCE inst = GetModuleHandleW(nullptr);
+        ui.bg = CreateSolidBrush(kBg);
+        ui.panel = CreateSolidBrush(kPanel);
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = proc;
+        wc.hInstance = inst;
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)) /* IDC_ARROW */;
+        wc.hbrBackground = ui.bg;
+        wc.lpszClassName = L"ps2tk_launcher";
+        wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+        RegisterClassW(&wc);
+
+        // Lay out on the main screen at its scaling.
+        ui.dpi = static_cast<int>(GetDpiForSystem());
+        auto px = [&ui](int v) { return ui.px(v); };
+        ui.font = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+        ui.bold = CreateFontW(-px(24), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+        const int w = px(600), labelW = px(110), field = px(450), x0 = px(20), x1 = x0 + labelW, rowH = px(36);
+        RECT frameRect{0, 0, w, px(466)};
+        const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        AdjustWindowRectExForDpi(&frameRect, style, FALSE, 0, static_cast<UINT>(ui.dpi));
+        RECT work{};
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+        const int ww = frameRect.right - frameRect.left, wh = frameRect.bottom - frameRect.top;
+        ui.wnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"DoC Recomp - settings", style,
+                                 work.left + (work.right - work.left - ww) / 2, work.top + (work.bottom - work.top - wh) / 2,
+                                 ww, wh, nullptr, nullptr, inst, nullptr);
+        if (!ui.wnd)
+            return true; // no window: just play with the saved settings
+        // A dark title bar in the menus' maroon (Windows 11; ignored elsewhere).
+        const BOOL darkMode = TRUE;
+        DwmSetWindowAttribute(ui.wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &darkMode, sizeof(darkMode));
+        const COLORREF caption = RGB(40, 12, 11), captionText = kText, border = kLine;
+        DwmSetWindowAttribute(ui.wnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof(caption));
+        DwmSetWindowAttribute(ui.wnd, 36 /* DWMWA_TEXT_COLOR */, &captionText, sizeof(captionText));
+        DwmSetWindowAttribute(ui.wnd, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof(border));
+
+        auto make = [&](const wchar_t *cls, const wchar_t *t, DWORD st, int x, int y, int cw, int ch, int id, HFONT f)
+        {
+            HWND c = CreateWindowExW(0, cls, t, WS_CHILD | WS_VISIBLE | st, x, y, cw, ch, ui.wnd,
+                                     reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), inst, nullptr);
+            SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(f ? f : ui.font), TRUE);
+            return c;
+        };
+        int y = px(14);
+        make(L"STATIC", L"DoC Recomp", 0, x0, y, w - 2 * x0, px(34), 1, ui.bold);
+        y += px(40);
+        ui.titleBottom = y;
+        y += px(14);
+        const Settings &s = ui.settings;
+        auto label = [&](const wchar_t *t) { make(L"STATIC", t, SS_LEFT, x0, y + px(5), labelW, px(22), -1, nullptr); };
+        auto combo = [&](int id)
+        {
+            HWND c = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_TABSTOP | WS_VSCROLL,
+                          x1, y, field, px(220), id, nullptr);
+            SetWindowTheme(c, L"DarkMode_CFD", nullptr); // dark frame and arrow
+            return c;
+        };
+
+        label(L"Display");
+        HWND display = combo(kDisplay);
+        SendMessageW(display, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Borderless fullscreen"));
+        SendMessageW(display, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Window"));
+        SendMessageW(display, CB_SETCURSEL, s.display == "window" ? 1 : 0, 0);
+        y += rowH;
+
+        label(L"Screen");
+        HWND screen = combo(kMonitor);
+        int chosen = 0;
+        for (size_t i = 0; i < ui.screens.size(); ++i)
+        {
+            SendMessageW(screen, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(monitorLabel(ui.screens[i], i).c_str()));
+            if (!s.monitor.empty() && wide(s.monitor) == ui.screens[i].device)
+                chosen = static_cast<int>(i);
+        }
+        SendMessageW(screen, CB_SETCURSEL, chosen, 0);
+        y += rowH;
+
+        label(L"Resolution");
+        HWND res = combo(kResolution);
+        int resSel = 0;
+        for (int i = 0; i < kResolutionCount; ++i)
+        {
+            SendMessageW(res, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(kResolutions[i][1]));
+            if (wide(s.resolution) == kResolutions[i][0])
+                resSel = i;
+        }
+        SendMessageW(res, CB_SETCURSEL, resSel, 0);
+        y += rowH;
+
+        // Files: the disc image and an HD texture pack (both chosen with Windows' own pickers).
+        const int sb = px(84), gap = px(8);
+        label(L"Game disc");
+        make(L"STATIC", shownPath(s.iso, L"Not chosen yet").c_str(), SS_LEFT | SS_PATHELLIPSIS | SS_CENTERIMAGE, x1,
+             y, field - sb - gap, px(26), kIsoText, nullptr);
+        make(L"BUTTON", L"Browse", BS_OWNERDRAW | WS_TABSTOP, x1 + field - sb, y, sb, px(28), kIsoBrowse, nullptr);
+        y += rowH;
+        label(L"HD textures");
+        make(L"STATIC", texturesLabel(s).c_str(),
+             SS_LEFT | SS_PATHELLIPSIS | SS_CENTERIMAGE, x1, y, field - 2 * sb - 2 * gap, px(26), kTexText, nullptr);
+        make(L"BUTTON", L"Browse", BS_OWNERDRAW | WS_TABSTOP, x1 + field - 2 * sb - gap, y, sb, px(28), kTexBrowse, nullptr);
+        make(L"BUTTON", L"Clear", BS_OWNERDRAW | WS_TABSTOP, x1 + field - sb, y, sb, px(28), kTexClear, nullptr);
+        y += rowH + px(8);
+
+        auto check = [&](int id, const wchar_t *t, bool on, bool enabled)
+        {
+            ui.checked[id] = on;
+            HWND c = make(L"BUTTON", t, BS_OWNERDRAW | WS_TABSTOP, x0, y, w - 2 * x0, px(26), id, nullptr);
+            EnableWindow(c, enabled);
+            y += px(30);
+        };
+        check(kWidescreen, L"Widescreen (16:9)", s.widescreen, true);
+        check(kOsd, L"Performance stats box (F7 shows / hides it)", s.osd, true);
+        check(kBlur, L"Remove the game's blur (coming later)", s.removeBlur, false);
+        y += px(4);
+        check(kShowAtStart, L"Show this window at every start (hold Shift to see it again)", s.showAtStart, true);
+
+        y += px(10);
+        ui.buttonsTop = y;
+        y += px(14);
+        const int bw = px(120), bh = px(36);
+        make(L"BUTTON", L"Play", BS_OWNERDRAW | WS_TABSTOP, w - x0 - 2 * bw - px(12), y, bw, bh, kPlay, nullptr);
+        make(L"BUTTON", L"Quit", BS_OWNERDRAW | WS_TABSTOP, w - x0 - bw, y, bw, bh, kQuit, nullptr);
+
+        ShowWindow(ui.wnd, SW_SHOW);
+        SetForegroundWindow(ui.wnd);
+        SetFocus(GetDlgItem(ui.wnd, kPlay));
+        MSG msg;
+        while (!ui.done && GetMessageW(&msg, nullptr, 0, 0) > 0)
+        {
+            if (!IsDialogMessageW(ui.wnd, &msg)) // Tab, Enter (Play), Esc (Quit), Space toggles
+            {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        DeleteObject(ui.font);
+        DeleteObject(ui.bold);
+        DeleteObject(ui.bg);
+        DeleteObject(ui.panel);
+        g_ui = nullptr;
+        return ui.play;
+    }
+
+    struct Launcher
+    {
+        Launcher()
+        {
+            // Physical pixels everywhere (GLFW asks for the same later; the first call wins).
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            Ui ui;
+            ui.settings = load();
+            const char *mode = std::getenv("PS2TK_LAUNCHER");
+            const bool off = mode && (std::strcmp(mode, "off") == 0 || std::strcmp(mode, "0") == 0);
+            const bool forced = mode && (std::strcmp(mode, "on") == 0 || std::strcmp(mode, "1") == 0);
+            const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            // The disc: the command line's (shown, and kept unless another is chosen), else the saved one, else the
+            // only ISO next to the exe.
+            const std::string given = commandLineIso();
+            if (!given.empty())
+                ui.settings.iso = given;
+            else if (ui.settings.iso.empty() || !std::filesystem::exists(std::filesystem::path(wide(ui.settings.iso))))
+                ui.settings.iso = findIsoNearExe();
+            if (!off && (ui.settings.showAtStart || forced || shift))
+            {
+                ui.screens = monitors();
+                if (!run(ui))
+                {
+                    std::fprintf(stderr, "[launcher] quit\n");
+                    std::fflush(stderr);
+                    ExitProcess(0);
+                }
+                save(ui.settings);
+            }
+            else if (!std::filesystem::exists(settingsPath()))
+                save(ui.settings);
+            apply(ui.settings);
+            if (ui.settings.iso != given)
+                useIso(ui.settings.iso);
+        }
+    };
+    Launcher g_launcher;
+}
+
+// The screen chosen with PS2TK_MONITOR (1-based in the window's order, or a device name), or nullptr for the main
+// screen. Used by the GS bridge to size and place the game window (pcsx2gs_glue.cpp, dod_pcsx2_gs.cpp).
+HMONITOR ps2tkChosenMonitor()
+{
+    const char *v = std::getenv("PS2TK_MONITOR");
+    if (!v || !*v || std::strcmp(v, "0") == 0)
+        return nullptr;
+    const std::vector<Monitor> list = monitors();
+    char *end = nullptr;
+    const long n = std::strtol(v, &end, 10);
+    if (end && *end == '\0')
+        return (n >= 1 && static_cast<size_t>(n) <= list.size()) ? list[static_cast<size_t>(n - 1)].handle : nullptr;
+    const std::wstring device = wide(v);
+    for (const Monitor &m : list)
+        if (_wcsicmp(m.device.c_str(), device.c_str()) == 0)
+            return m.handle;
+    std::fprintf(stderr, "[display] PS2TK_MONITOR=%s: no such screen, using the main screen\n", v);
+    return nullptr;
+}

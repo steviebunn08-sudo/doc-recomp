@@ -218,6 +218,8 @@ namespace
 }
 }
 
+HMONITOR ps2tkChosenMonitor(); // launcher.cpp (stop 48)
+
 namespace dodpcsx2
 {
     // Ours (stop 47): the window the game asks for (requestDisplay), applied once in attach().
@@ -228,7 +230,9 @@ namespace dodpcsx2
     // (shrunk to fit its work area, keeping the shape), or the whole monitor without borders for fullscreen.
     void placeWindow()
     {
-        const HMONITOR monitor = MonitorFromWindow(g_parent, MONITOR_DEFAULTTOPRIMARY);
+        // The screen chosen in the launcher (PS2TK_MONITOR, stop 48), else the one the window is on.
+        const HMONITOR chosen = ps2tkChosenMonitor();
+        const HMONITOR monitor = chosen ? chosen : MonitorFromWindow(g_parent, MONITOR_DEFAULTTOPRIMARY);
         MONITORINFO info{};
         info.cbSize = sizeof(info);
         if (!GetMonitorInfoW(monitor, &info))
@@ -244,11 +248,31 @@ namespace dodpcsx2
             // driver flips it straight to the screen and the child is no longer composited (black screen). Exclusive
             // too: DXGI refuses exclusive fullscreen for the GS's child-window swap chain (0x887A0001), so Fixer's
             // exclusive_fullscreen falls back to this borderless window.
-            const LONG extra = 1;
-            SetWindowPos(g_parent, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top + extra,
-                         SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-            std::fprintf(stderr, "[display] %s fullscreen %ldx%ld\n", g_displayMode == 2 ? "exclusive" : "borderless",
-                         m.right - m.left, m.bottom - m.top);
+            // The extra line goes over an edge with no other screen behind it (else it shows there: the playtester's
+            // TV sits above the main screen), bottom first, then top, right, left.
+            RECT r = m;
+            auto free = [](RECT strip) { return MonitorFromRect(&strip, MONITOR_DEFAULTTONULL) == nullptr; };
+            const char *edge = "bottom";
+            if (free(RECT{m.left, m.bottom, m.right, m.bottom + 1}))
+                r.bottom += 1;
+            else if (free(RECT{m.left, m.top - 1, m.right, m.top}))
+                r.top -= 1, edge = "top";
+            else if (free(RECT{m.right, m.top, m.right + 1, m.bottom}))
+                r.right += 1, edge = "right";
+            else if (free(RECT{m.left - 1, m.top, m.left, m.bottom}))
+                r.left -= 1, edge = "left";
+            else
+                r.bottom += 1, edge = "bottom (no free edge: one line shows on the next screen)";
+            // Twice: moving onto a screen with another scaling (the playtester's TV 250%, main screen 125%) can make
+            // Windows or GLFW resize the window on the way (WM_DPICHANGED).
+            for (int pass = 0; pass < 2; ++pass)
+                SetWindowPos(g_parent, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            RECT got{};
+            GetWindowRect(g_parent, &got);
+            std::fprintf(stderr, "[display] %s fullscreen %ldx%ld, extra line at the %s; window %ld,%ld %ldx%ld\n",
+                         g_displayMode == 2 ? "exclusive" : "borderless", m.right - m.left, m.bottom - m.top, edge,
+                         got.left, got.top, got.right - got.left, got.bottom - got.top);
             return;
         }
         if (g_wantWidth == 0u || g_wantHeight == 0u)
