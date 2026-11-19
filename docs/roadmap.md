@@ -63,10 +63,10 @@ Each stage is "done" when it has a checkable result, not just code.
      charm (SVG → multi-size `.ico`), not traced from the game. At runtime the
      launcher can use the real charm texture read from the user's ISO for the
      window/taskbar icon and the Steam shortcut icon.
-   - **Fullscreen**: borderless works (`PS2TK_DISPLAY`, stop 47; black-with-focus fixed in stop 48, seen by the
-     playtester). Exclusive cannot be had with the GS in a child window (DXGI refuses it) and falls back to borderless.
+   - **Fullscreen**: borderless works and is the default since stop 48 (`PS2TK_DISPLAY`, stop 47; black-with-focus
+     fixed in stop 48, seen by the playtester). Exclusive cannot be had with the GS in a child window (DXGI refuses it) and falls back to borderless.
      Still to do: a hotkey toggle (Alt+Enter / F11) and the setting in the GUI.
-   - **Widescreen / aspect ratio**: done in stop 47 (`PS2TK_WIDESCREEN=on`, Gabominated's PCSX2 patch values, credited).
+   - **Widescreen / aspect ratio**: done in stop 47, the default since stop 48 (`PS2TK_WIDESCREEN=off` = 4:3; Gabominated's PCSX2 patch values, credited).
      HUD un-stretching is the harder follow-up: the playtester found the widened HUD sized right (2026-11-18) and
      would rather have its text and icons sharper (try the HD texture pack's HUD textures first).
    - **Modern gamepad controls (requested 2026-11-05).** Make the default pad layout feel like a current third-person

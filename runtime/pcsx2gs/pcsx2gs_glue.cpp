@@ -14,10 +14,11 @@ extern "C" void ps2_ipu_report(void) {}         // Fixer's IPU report (DOD_IPU_R
 //   PS2TK_GS_VSYNC   0 off / 1 on (default) / 2 mailbox
 //   PS2TK_GS_TEXTURES  folder holding replacements/ (an HD texture pack in PCSX2's layout, e.g. ...\SLUS-21419)
 //   PS2TK_RESOLUTION 1080p / 1440p / 4k (or 2160p) / <width>x<height>: the window's picture size (16:9 sizes with
-//                    PS2TK_WIDESCREEN=on, 4:3 ones without) and, unless PS2TK_GS_SCALE is set, the GS scale that
-//                    draws at least that much detail (1080p 3, 1440p 4, 4k 6 at 16:9 or 5 at 4:3)
-//   PS2TK_DISPLAY    window (default) / borderless / exclusive: fullscreen covers the window's monitor; exclusive is
-//                    DXGI exclusive fullscreen in the desktop's own mode
+//                    widescreen, 4:3 ones with PS2TK_WIDESCREEN=off) and, unless PS2TK_GS_SCALE is set, the GS scale
+//                    that draws at least that much detail (1080p 3, 1440p 4, 4k 6 at 16:9 or 5 at 4:3). Fullscreen
+//                    without it: the main screen's height (stop 48)
+//   PS2TK_DISPLAY    borderless (default since stop 48) / window / exclusive: fullscreen covers the window's
+//                    monitor; exclusive asks for DXGI exclusive, which falls back to borderless (child window)
 // PCSX2's GameIndex GS fixes for SLUS-21419 are always applied.
 #include "dod_pcsx2_gs.h"
 void ps2tkWidescreenField(); // widescreen.cpp (stop 47)
@@ -309,13 +310,24 @@ void ps2tkGsInstall()
         if (height != 0u && width == 0u)
             width = wide ? (height * 16u + 8u) / 9u : height * 4u / 3u;
     }
-    int display = 0;
+    int display = 1; // borderless fullscreen by default (stop 48, the playtester's choice)
     if (const char *d = std::getenv("PS2TK_DISPLAY"); d && *d)
     {
-        if (std::strcmp(d, "borderless") == 0 || std::strcmp(d, "fullscreen") == 0)
-            display = 1;
+        if (std::strcmp(d, "window") == 0 || std::strcmp(d, "windowed") == 0)
+            display = 0;
         else if (std::strcmp(d, "exclusive") == 0)
             display = 2;
+    }
+    if (display != 0 && height == 0u)
+    {
+        // Fullscreen with no size asked for: draw for the main screen (physical pixels, whatever Windows' scaling).
+        DEVMODEW mode{};
+        mode.dmSize = sizeof(mode);
+        if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsHeight >= 224u)
+        {
+            height = mode.dmPelsHeight;
+            width = wide ? std::min<uint32_t>(mode.dmPelsWidth, (height * 16u + 8u) / 9u) : height * 4u / 3u;
+        }
     }
     if (display == 2)
         options += ";exclusive_fullscreen=1";

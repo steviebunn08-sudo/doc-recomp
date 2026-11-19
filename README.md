@@ -48,7 +48,8 @@ show fine stripes at 4x (their own stop). **Since stop 47 (2026-11-18): true 16:
 the 3D world shows more at the sides instead of being stretched, the HUD is widened like with PCSX2's widescreen patch
 (right places, a third wider), movies stay 4:3 between black bars; the playtester: "pretty much right". Window sizes
 1080p / 1440p / 4K and borderless or exclusive fullscreen are switches too (see "Widescreen and display" below). Off by
-default until the playtester chooses. **Since stop 48 (2026-11-18):** the seam that flickered at the right edge of
+default until stop 48. **Since stop 48 (2026-11-18): widescreen and borderless fullscreen are the defaults**
+(the playtester's choice; `PS2TK_WIDESCREEN=off`, `PS2TK_DISPLAY=window` go back). Also the seam that flickered at the right edge of
 movie pictures is gone (playtester: "Gone"), and borderless / exclusive fullscreen now show the picture while the game
 has focus (it was black with debug text); 4K runs at 60 fields/s. Nothing past
 chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts\record_game.ps1` records
@@ -97,9 +98,10 @@ the upscale (640x448 x `PS2TK_GS_SCALE`) are scaled down to it. How it works: `r
 
 ## Widescreen and display
 
-Switches, until the settings GUI exists (stop 47):
+**Defaults since stop 48 (the playtester's choice): widescreen on, borderless fullscreen at the main screen's size.**
+Switches, until the settings GUI exists:
 
-- `PS2TK_WIDESCREEN=on`: true 16:9. The 3D view is widened (more at the left and right, nothing stretched) with the
+- `PS2TK_WIDESCREEN=on` (default; `off` for the original 4:3): true 16:9. The 3D view is widened (more at the left and right, nothing stretched) with the
   values of Gabominated's PCSX2 widescreen patch for this game, and the picture is shown at 16:9. The HUD and menus are
   drawn by the game for 4:3, so they come out a third wider, in the right places (as with PCSX2's patch). Movies stay
   4:3 with black bars at the sides: they are 4:3 pictures, so filling 16:9 would mean stretching or cropping.
@@ -107,7 +109,8 @@ Switches, until the settings GUI exists (stop 47):
   3840x2160 with widescreen; 1440x1080, 1920x1440, 2880x2160 without) and, unless `PS2TK_GS_SCALE` is set, the GS
   scale that draws that much detail: 3 for 1080p, 4 for 1440p, 6 for 4K at 16:9 (5 at 4:3). A window larger than the
   screen is shrunk to fit; use fullscreen for it (4K on a 1440p screen = drawn at 4K detail, shown at 1440p).
-- `PS2TK_DISPLAY=window` (default) / `borderless` / `exclusive`: fullscreen on the window's monitor (one line taller
+  Fullscreen without it draws for the main screen's height (2560x1440 = GS scale 4).
+- `PS2TK_DISPLAY=borderless` (default) / `window` / `exclusive`: fullscreen on the window's monitor (one line taller
   than the screen, so the driver does not flip the game's own OpenGL window over the picture: stop 48). `exclusive`
   asks for DXGI exclusive fullscreen (PS2Recomp-Fixer's option), but Windows refuses it for the GS's child window, so
   it ends up the same as borderless. Tried in stop 48: borderless 1440p and 4K (GS scale 6, 60 fields/s), switching
@@ -218,9 +221,9 @@ say what the default is where there is one.
 | `PS2TK_GS_THREADS=8` | Software GS only: worker threads for large sprite and triangle draws (0 = draw serially) |
 | `PS2TK_GS_THREAD=0` | Software GS only: draw on the game thread instead of its own thread (for comparison) |
 | `PS2TK_GS_SCALE=4` | PCSX2 GS internal resolution, 1-8 (default 4, or what `PS2TK_RESOLUTION` asks for) |
-| `PS2TK_WIDESCREEN=on` | True 16:9 (stop 47, see "Widescreen and display"); off by default |
+| `PS2TK_WIDESCREEN=off` | Original 4:3 picture; true 16:9 is the default since stop 48 (see "Widescreen and display") |
 | `PS2TK_RESOLUTION=1080p` | Picture size `1080p` / `1440p` / `4k` / `<w>x<h>`, and the GS scale to match (stop 47) |
-| `PS2TK_DISPLAY=borderless` | `window` (default), `borderless` or `exclusive` fullscreen (stop 47) |
+| `PS2TK_DISPLAY=window` | `borderless` fullscreen (default since stop 48), `window` or `exclusive` (= borderless) |
 | `PS2TK_GS_VSYNC=1` | PCSX2 GS vsync: 0 off, 1 on (default), 2 mailbox |
 | `PS2TK_GS_TEXTURES=<folder>` | PCSX2 GS: load an HD texture pack in PCSX2's layout (the pack's `SLUS-21419` folder, e.g. PCSX2's `Documents\PCSX2\textures\SLUS-21419`). Tested in stop 46 with 1vierock's 4K pack: loads, 60 fields/s. The whole pack is read into memory at start (about 4.5 GB for that pack) |
 | `PS2TK_HD_MOVIE_DUMP=<folder>` | Save every movie that plays (picture and sound) as `<folder>\movie_NN_original.mkv` (lossless FFV1, 640x448 shown 4:3, 29.97 pictures/s, 48 kHz PCM; about 400 MB a minute). A movie cut short by closing the game stays `.part`. Subtitles are not in the file |

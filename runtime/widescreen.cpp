@@ -1,4 +1,4 @@
-// Stop 47: true 16:9 widescreen (PS2TK_WIDESCREEN=on). The 3D world is drawn with a wider field of view and shown at
+// Stop 47: true 16:9 widescreen (default since stop 48; PS2TK_WIDESCREEN=off for 4:3). The 3D world is drawn with a wider field of view and shown at
 // 16:9, so it fills a 16:9 window without stretching; movies stay 4:3 (pillarboxed). The 2D HUD and menus are drawn
 // by the game for 4:3, so at 16:9 they are widened like everything else (as with PCSX2's widescreen patch).
 //
@@ -62,16 +62,18 @@ namespace
     int g_aspect = -1;
 }
 
+// On by default since stop 48 (the playtester's choice); PS2TK_WIDESCREEN=off (or 0, 4:3) gives the original 4:3.
+// Read from the environment, so the GS set-up gets the same answer whichever is installed first.
 bool ps2tkWidescreenOn()
 {
-    return g_on;
+    const char *v = std::getenv("PS2TK_WIDESCREEN");
+    return !(v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0 || std::strcmp(v, "4:3") == 0));
 }
 
-// Before the game runs (game_fixes.cpp). PS2TK_WIDESCREEN=on turns it on (off by default for now).
+// Before the game runs (game_fixes.cpp).
 void ps2tkWidescreenInstall(PS2Runtime &runtime)
 {
-    const char *v = std::getenv("PS2TK_WIDESCREEN");
-    g_on = v != nullptr && (std::strcmp(v, "on") == 0 || std::strcmp(v, "1") == 0 || std::strcmp(v, "16:9") == 0);
+    g_on = ps2tkWidescreenOn();
     if (!g_on)
         return;
     g_runtime = &runtime;
