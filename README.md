@@ -43,8 +43,9 @@ each movie it plays from your disc (picture and sound, `PS2TK_HD_MOVIE_DUMP`), y
 upscaler, and the port plays it in place of the original, frame for frame, with the game's own sound, subtitles, pause
 screen and skip (see "HD movies" below). **An HD texture pack in PCSX2's format loads** (`PS2TK_GS_TEXTURES`; tested
 with 1vierock's 4K pack, which you buy from its creator; the port ships none). Original movies now show each picture
-whole instead of mixing two on every other field. Open: subtitles in movies are drawn at the PS2's resolution and
-show fine stripes at 4x (their own stop). **Since stop 47 (2026-11-18): true 16:9 widescreen** (`PS2TK_WIDESCREEN=on`):
+whole instead of mixing two on every other field. **Since stop 50 (2026-11-19):** subtitles in movies are whole
+again (no stripes, no rows missing from the letters), movies can be saved as they play and upscaled from the
+settings window with Video2X (see "HD movies"). **Since stop 47 (2026-11-18): true 16:9 widescreen** (`PS2TK_WIDESCREEN=on`):
 the 3D world shows more at the sides instead of being stretched, the HUD is widened like with PCSX2's widescreen patch
 (right places, a third wider), movies stay 4:3 between black bars; the playtester: "pretty much right". Window sizes
 1080p / 1440p / 4K and borderless or exclusive fullscreen are switches too (see "Widescreen and display" below). Off by
@@ -100,6 +101,21 @@ The game still plays its own movie underneath (its sound, timing, subtitles, pau
 the port draws the HD picture over each of its pictures at the upscale, before the subtitles. Pictures larger than
 the upscale (640x448 x `PS2TK_GS_SCALE`) are scaled down to it. How it works: `runtime/pcsx2gs/hd_movies.cpp` and
 `patches/pcsx2gs/0003`.
+
+**Since stop 50 (2026-11-19):**
+
+- **Save movies as they play:** a box in the settings window and in the in-game menu (Insert > Graphics; it shows how
+  many are saved and how many have an HD file), `save_movies` in `settings.ini`, `PS2TK_SAVE_MOVIES=on`. Movies go
+  to `movies_original` next to the exe. A skipped movie is saved up to the skip; a later, longer play replaces it.
+- **Upscale button** (settings window, "HD movies" row, with an "Upscaler" choice: Detailed or Fast): upscales every
+  saved movie that has no HD file yet with [Video2X](https://github.com/k4yt3x/video2x) (k4yt3x, AGPL, not shipped:
+  download it yourself; the port looks for a `video2x` folder next to the exe or its parent, or asks). It runs in
+  its own console window. Detailed (Real-ESRGAN plus) took 44 min for the 2-minute opening on an RTX 4070 SUPER;
+  Fast (realesr-animevideov3) about 25 frames a second. Output is about 115 MB a minute. Video2X 6.4.0 crashes as
+  it exits after writing the whole file; the port keeps the file (frame counts checked).
+- **Subtitles over movies:** the game draws each subtitle into both halves of its split-field picture, each half with
+  its own rows of the font. The port now gives each half back its own subtitle when that half gets its new picture
+  (`PS2TK_MOVIE_SUBS=off` for the old behaviour). Subtitles stay at the PS2's resolution.
 
 ## The settings window (launcher)
 
@@ -286,6 +302,8 @@ say what the default is where there is one.
 | `PS2TK_GS_VSYNC=1` | PCSX2 GS vsync: 0 off, 1 on (default), 2 mailbox |
 | `PS2TK_GS_TEXTURES=<folder>` | PCSX2 GS: load an HD texture pack in PCSX2's layout (the pack's `SLUS-21419` folder, e.g. PCSX2's `Documents\PCSX2\textures\SLUS-21419`). Tested in stop 46 with 1vierock's 4K pack: loads, 60 fields/s. The whole pack is read into memory at start (about 4.5 GB for that pack) |
 | `PS2TK_HD_MOVIE_DUMP=<folder>` | Save every movie that plays (picture and sound) as `<folder>\movie_NN_original.mkv` (lossless FFV1, 640x448 shown 4:3, 29.97 pictures/s, 48 kHz PCM; about 400 MB a minute). A movie cut short by closing the game stays `.part`. Subtitles are not in the file |
+| `PS2TK_MOVIE_SUBS=off` | Subtitles over movies as before stop 50 (each half's own subtitle is not drawn again with its new picture). |
+| `PS2TK_HD_MOVIE_LOG=1/2`, `PS2TK_HD_MOVIE_HEX=<n>` | Tests: log what each movie field holds; `2` also dumps overlay packets in hex, up to `<n>` per movie (default 6; a large dump slows the game). |
 | `PS2TK_HD_MOVIES=<folder>` | Where HD movies are looked for (default `movies_hd` next to the exe): `movie_NN.mkv/.mp4/.mov/.webm/.avi` replaces movie NN. `off` = never. Without a file nothing changes |
 | `PS2TK_MOVIE_WHOLE=off` | Original movies: weave two pictures together on every other field again, as before stop 46 (comparisons) |
 | `PS2TK_HD_MOVIE_LOG=1` | One line per field while a movie plays: what the movie player draws (tests) |

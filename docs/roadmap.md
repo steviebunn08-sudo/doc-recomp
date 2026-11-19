@@ -287,10 +287,12 @@ Each stage is "done" when it has a checkable result, not just code.
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
 - **Next (playtester's order, 2026-11-18): the rest of the PC upgrades.** Try borderless / exclusive fullscreen and
   1440p / 4K, choose the defaults, then the start of a settings GUI (with the blur option).
-- **Later: subtitles in movies are banded at 4x** (playtester, 2026-11-18): the game draws each subtitle twice at half
-  height, once into each half of the split-field picture buffer; on a PS2 the TV shows one half per field, but woven at
-  4x the letters show fine stripes, and they stay at the PS2's resolution over an HD movie. Fix: draw the movie
-  overlay (context 2 sprites) into a separate full-height layer and lay it over the woven picture. Own stop.
+- **Fixed 2026-11-19 (stop 50):** ~~subtitles in movies are banded at 4x~~ (playtester, 2026-11-18). The game draws
+  each subtitle into the half of the split-field buffer the TV shows, so the half just drawn had none (stripes).
+  Moving the packet into that half left rows missing from the letters: a packet dump showed the two halves' packets
+  differ in Y and in the font rows (V, one texel). Now each half's own packets are kept and drawn again when the half
+  gets its new picture (`hd_movies.cpp`). Playtester: "letters complete". Still open: the text stays at the PS2's
+  resolution over an HD movie (sharp 4x text would need the font redrawn).
 - **Fixed 2026-11-06 (stop 34, patch 0055):** ~~movies missing~~. The opening movie plays with its sound, can be skipped
   and returns to the game. The SQUARE ENIX logo before it and the static frame after it were fixed the same day (patch 0056).
 - **Fixed (stop 23, then PCSX2's GS):** ~~Picture shifted and cropped, ghosting on both edges.~~ The wrap/ghosting was

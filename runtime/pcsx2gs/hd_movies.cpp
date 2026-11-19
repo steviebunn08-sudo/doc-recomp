@@ -84,6 +84,7 @@ namespace
     }
     std::string g_fieldOrder;
     int g_hexDumps = 0;
+    uint64_t g_fieldNo = 0; // fields (vsyncs) since start, for the dumps
 
     // Stop 50: "Save movies as they play" (settings window and Insert menu: PS2TK_SAVE_MOVIES=on, changed live by the
     // menu) saves to movies_original next to the exe. PS2TK_HD_MOVIE_DUMP=<folder> always saves, to that folder.
@@ -681,23 +682,29 @@ namespace
     // In each field the movie player draws one half of a picture (even lines, then odd lines the next field) and then
     // its subtitle layer (sprites, GS context 2), but into the OTHER half: the one the TV shows this field. On a PS2
     // that is right. Woven whole (patch 0002), the half just drawn has no text yet, so every other line of the
-    // letters was missing (the stripes). Now the subtitle packet is drawn into the half(s) drawn this field instead:
-    // the same packet with every vertex's Y moved by one half (224 rows). (Not by changing XYOFFSET_2: the player
-    // never sets it and relies on the GS reset's 0, so a value read from the stream earlier is stale; the first try
-    // did that and lost the subtitles and the pause screen.) An HD picture covers both halves on the even field, so
-    // then the subtitle goes into both. Fields without a picture (the pause screen) are left alone.
-    // PS2TK_MOVIE_SUBS=off: as before.
+    // letters was missing (the stripes). Now each half keeps the game's own subtitle packets for it, and when a half
+    // gets its new picture they are drawn into it again (ps2tkHdMovieGifBefore). The two halves' packets differ in Y
+    // AND in the font rows they read (V), so moving one half's packet into the other (first tries: Y only, then Y+V)
+    // left rows missing from the letters. An HD picture covers both halves on the even field, so then both get text.
+    // Fields without a picture (the pause screen) are left alone. PS2TK_MOVIE_SUBS=off: as before.
     uint32_t g_subsHalves = 0;      // halves drawn this field: 1 even, 2 odd (both with an HD picture)
     uint32_t g_subsPointsHalf = 0;  // the half the game's points went to this field (1 / 2)
     uint64_t g_subsMoved = 0, g_subsFields = 0;
+    struct SubsPacket
+    {
+        int path;
+        std::vector<uint8_t> bytes;
+    };
+    std::vector<SubsPacket> g_subsCache[3];        // [1] even half, [2] odd half: the game's last packets for it
+    uint64_t g_subsCacheField[3] = {}, g_subsReplayField[3] = {};
 
     bool subsFixOn()
     {
         static const bool on = []
         {
-            // Off by default until it is right (stop 50: rows of the letters still missing); =on to test.
+            // On by default (stop 50, playtester: "letters complete"); PS2TK_MOVIE_SUBS=off turns it off.
             const char *v = std::getenv("PS2TK_MOVIE_SUBS");
-            return v && std::strcmp(v, "on") == 0;
+            return !(v && std::strcmp(v, "off") == 0);
         }();
         return on;
     }
@@ -1050,7 +1057,8 @@ namespace
 // Called for every packet handed to PCSX2's GS (pcsx2gs_glue.cpp countedGif), on the game thread, after the packet
 // went to the GS queue: an HD picture queued here lands right after the points it replaces.
 // Stop 50: called for every packet BEFORE it goes to PCSX2's GS (pcsx2gs_glue.cpp countedGif). True = this file
-// sent it (a subtitle packet moved into the half drawn this field); false = the caller sends it as it is.
+// handled it (a subtitle packet: kept for its half, drawn where a picture was drawn this field); false = the caller
+// sends it as it is.
 bool ps2tkHdMovieGifBefore(int path, const uint8_t *data, uint32_t size)
 {
     if (path < 1 || path > 3 || g_lastId < 0 || !subsFixOn() || g_subsHalves == 0u || g_subsPointsHalf == 0u)
@@ -1148,38 +1156,42 @@ bool ps2tkHdMovieGifBefore(int path, const uint8_t *data, uint32_t size)
 
     // The game drew into the half it shows this field: the other one from this field's points.
     const uint32_t gameHalf = g_subsPointsHalf == 1u ? 2u : 1u;
-    // Text (textured shapes) in the odd lines' half goes half a line up. The player draws the same text into both
-    // halves at half height; woven, each half shows only every other row of the font, the same rows in both, so
-    // rows were missing from every letter. Half a line up, the odd half holds the rows in between. (Untextured
-    // shapes, such as the fade when a movie is skipped, stay put, so they leave no line at their edge.)
-    static const int32_t kOddTextUp = [] // 12.4 fixed point: -8 = half a line up (PS2TK_MOVIE_SUBS_ODD=<n>, tests)
+    // Each half keeps the game's own packets for it (the player draws the font at half height, every other texel
+    // row per half: the two halves' packets differ in Y and in V, prologue dump PS2TK_HD_MOVIE_LOG=2 with
+    // PS2TK_HD_MOVIE_HEX=<n>; moving one half's packet into the other left rows missing from the letters). When a
+    // half gets its new picture, the packets the game last drew into it are drawn again; the game's live draw goes
+    // only into a half drawn this field, so no half gets its text twice.
+    if (g_subsCacheField[gameHalf] != g_fieldNo)
     {
-        const char *v = std::getenv("PS2TK_MOVIE_SUBS_ODD");
-        return (v && *v) ? static_cast<int32_t>(std::atoi(v)) : -8;
-    }();
+        g_subsCacheField[gameHalf] = g_fieldNo;
+        g_subsCache[gameHalf].clear();
+    }
+    g_subsCache[gameHalf].push_back(SubsPacket{path, std::vector<uint8_t>(data, data + size)});
     for (uint32_t half = 1u; half <= 2u; ++half)
     {
-        if (!(g_subsHalves & half))
+        if (half == gameHalf || !(g_subsHalves & half) || g_subsReplayField[half] == g_fieldNo)
             continue;
-        // Down one half (into the odd lines' half) or up (even): Y is 12.4 fixed point, one half = 224 rows.
-        const int32_t shift = half == gameHalf ? 0 : (half == 2u ? 1 : -1) * static_cast<int32_t>(kHalf) * 16;
-        const bool oddText = half == 2u && std::any_of(ys.begin(), ys.end(), [](const YField &f) { return f.textured; });
-        if (shift == 0 && !oddText)
+        g_subsReplayField[half] = g_fieldNo; // once per field, at the first subtitle packet
+        if (g_subsCacheField[half] + 2u < g_fieldNo)
+            continue; // nothing drawn into that half lately: the text is gone
+        for (const SubsPacket &p : g_subsCache[half])
         {
-            dodpcsx2::gif(path, data, size);
-            continue;
+            dodpcsx2::gif(p.path, p.bytes.data(), static_cast<uint32_t>(p.bytes.size()));
+            ++g_subsMoved;
         }
-        std::vector<uint8_t> out(data, data + size);
-        for (const YField &f : ys)
-        {
-            uint64_t v;
-            std::memcpy(&v, &out[f.at], 8);
-            const int32_t y = static_cast<int32_t>((v >> f.bit) & 0xFFFFu) + shift + (half == 2u && f.textured ? kOddTextUp : 0);
-            v = (v & ~(0xFFFFull << f.bit)) | (static_cast<uint64_t>(std::clamp(y, 0, 0xFFFF)) << f.bit);
-            std::memcpy(&out[f.at], &v, 8);
-        }
-        dodpcsx2::gif(path, out.data(), size);
-        ++g_subsMoved;
+    }
+    if (g_subsHalves & gameHalf)
+        dodpcsx2::gif(path, data, size); // that half got a picture this field too (HD even field): draw as is
+    // Tests: PS2TK_SUBS_SHOT=<dir> saves 6 fields once 150 packets were replayed in a movie other than the opening.
+    static const char *shotDir = std::getenv("PS2TK_SUBS_SHOT");
+    static bool shot = false;
+    if (shotDir && !shot && g_lastId != 2 && g_subsMoved >= 150u)
+    {
+        shot = true;
+        std::fprintf(stderr, "[hd-movie] subtitle shots into %s\n", shotDir);
+        std::error_code ec;
+        std::filesystem::create_directories(shotDir, ec);
+        dodpcsx2::requestFieldShots(shotDir, 6u);
     }
     return true;
 }
@@ -1196,6 +1208,7 @@ void ps2tkHdMovieGif(int path, const uint8_t *data, uint32_t size)
             movieEnded(g_lastId);
         }
         g_lastId = id;
+        g_hexDumps = 0;
         if (id >= 0)
             movieStarted(id);
     }
@@ -1211,10 +1224,17 @@ void ps2tkHdMovieGif(int path, const uint8_t *data, uint32_t size)
         if (g_stats.otherPrims != overlayBefore)
         {
             g_fieldOrder += 'S';
-            if (g_hexDumps < 6)
+            // Budget per movie (the opening's skip fade used it all up): PS2TK_HD_MOVIE_HEX=<n>, default 6.
+            static const int kHexBudget = []
+            {
+                const char *v = std::getenv("PS2TK_HD_MOVIE_HEX");
+                return (v && *v) ? std::atoi(v) : 6;
+            }();
+            if (g_hexDumps < kHexBudget)
             {
                 ++g_hexDumps;
-                std::fprintf(stderr, "[hd-movie] overlay packet path %d, %u bytes:", path, size);
+                std::fprintf(stderr, "[hd-movie] overlay packet id %d field %llu half %u (halves %u) path %d, %u bytes:", id,
+                             static_cast<unsigned long long>(g_fieldNo), g_subsPointsHalf, g_subsHalves, path, size);
                 for (uint32_t i = 0; i < size && i < 4096u; i += 16u)
                 {
                     uint64_t lo, hi;
@@ -1257,6 +1277,21 @@ void ps2tkHdMovieField()
 {
     if (g_lastId >= 0 && logOn())
         flushLog(g_lastId);
+    ++g_fieldNo;
+    // Tests: PS2TK_MOVIE_SHOT_AT=<picture> with PS2TK_SUBS_SHOT=<dir>: 6 fields saved once a movie reaches that picture.
+    {
+        static const char *dir = std::getenv("PS2TK_SUBS_SHOT");
+        static const char *at = std::getenv("PS2TK_MOVIE_SHOT_AT");
+        static bool done = false;
+        if (dir && at && !done && g_lastId >= 0 && g_pictureIndex >= std::atoll(at))
+        {
+            done = true;
+            std::error_code ec;
+            std::filesystem::create_directories(dir, ec);
+            std::fprintf(stderr, "[hd-movie] movie %d picture %lld: shots into %s\n", g_lastId, static_cast<long long>(g_pictureIndex), dir);
+            dodpcsx2::requestFieldShots(dir, 6u);
+        }
+    }
     if (g_subsHalves)
         ++g_subsFields;
     g_subsHalves = 0;
