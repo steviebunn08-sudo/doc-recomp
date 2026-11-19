@@ -107,11 +107,11 @@ the upscale (640x448 x `PS2TK_GS_SCALE`) are scaled down to it. How it works: `r
 - **Save movies as they play:** a box in the settings window and in the in-game menu (Insert > Graphics; it shows how
   many are saved and how many have an HD file), `save_movies` in `settings.ini`, `PS2TK_SAVE_MOVIES=on`. Movies go
   to `movies_original` next to the exe. A skipped movie is saved up to the skip; a later, longer play replaces it.
-- **Upscale button** (settings window, "HD movies" row, with an "Upscaler" choice: Detailed or Fast): upscales every
+- **Upscale button** (settings window, "HD movies" row, with an "Upscaler" choice: Fast, the default, or Detailed): upscales every
   saved movie that has no HD file yet with [Video2X](https://github.com/k4yt3x/video2x) (k4yt3x, AGPL, not shipped:
   download it yourself; the port looks for a `video2x` folder next to the exe or its parent, or asks). It runs in
   its own console window. Detailed (Real-ESRGAN plus) took 44 min for the 2-minute opening on an RTX 4070 SUPER;
-  Fast (realesr-animevideov3) about 25 frames a second. Output is about 115 MB a minute. Video2X 6.4.0 crashes as
+  Fast (realesr-animevideov3) about 25 frames a second. Side by side in game (opening movie, 2026-11-19) the playtester saw no difference, so Fast is the default. Output is about 115 MB a minute. Video2X 6.4.0 crashes as
   it exits after writing the whole file; the port keeps the file (frame counts checked).
 - **Subtitles over movies:** the game draws each subtitle into both halves of its split-field picture, each half with
   its own rows of the font. The port now gives each half back its own subtitle when that half gets its new picture

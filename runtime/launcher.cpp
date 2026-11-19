@@ -178,7 +178,7 @@ namespace
         int menuOpacity = 65;               // stop 49: how solid the Insert menu's backgrounds are, 20..100 %
         bool saveMovies = false;            // stop 50: save each movie as it plays (movies_original next to the exe)
         std::string upscaler;               // stop 50: video2x.exe, empty = found by itself
-        std::string upscaleModel = "detail"; // stop 50: detail (realesrgan-plus, slow) / fast (realesr-animevideov3)
+        std::string upscaleModel = "fast"; // stop 50: fast (realesr-animevideov3, the default: playtester saw no difference) / detail (realesrgan-plus, ~18x slower)
         std::string iso;                    // the disc image (UTF-8 path); one on the command line is shown first
         std::string textures;               // an HD texture pack folder (PCSX2's layout), empty = none
     };
@@ -210,7 +210,7 @@ namespace
             else if (k == "menu_opacity") s.menuOpacity = std::clamp(std::atoi(v.c_str()), 20, 100);
             else if (k == "save_movies") s.saveMovies = on;
             else if (k == "upscaler") s.upscaler = v;
-            else if (k == "upscale_model") s.upscaleModel = v == "fast" ? "fast" : "detail";
+            else if (k == "upscale_model") s.upscaleModel = v == "detail" ? "detail" : "fast";
             else if (k == "iso") s.iso = v;
             else if (k == "textures") s.textures = v;
         }
