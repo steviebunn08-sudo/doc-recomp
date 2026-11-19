@@ -4,11 +4,15 @@
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+
+// Stop 49: true while the in-game menu holds the game (defined here so the watchdog links without the GS bridge).
+std::atomic<bool> g_ps2tkMenuOpen{false};
 
 namespace
 {
@@ -154,7 +158,8 @@ namespace doc_diag
                                     std::fflush(stderr);
                                 }
                             }
-                            if (s.threads.empty() || anyRunnable(s))
+                            // Stop 49: the Insert menu holds the game on purpose (ingame_menu.cpp).
+                            if (s.threads.empty() || anyRunnable(s) || g_ps2tkMenuOpen.load(std::memory_order_relaxed))
                             {
                                 stalled = false;
                                 continue;

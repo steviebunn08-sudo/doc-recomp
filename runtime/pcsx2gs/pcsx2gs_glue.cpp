@@ -56,6 +56,12 @@ namespace
     std::atomic<uint64_t> g_readFifoCalls{0}, g_readFifoBytes{0};
 }
 
+// Stop 49: the stats box as the Insert menu sees it: Want = -1 (nothing asked) / 0 / 1, Shown = on screen now.
+std::atomic<int> g_ps2tkOsdWant{-1};
+std::atomic<int> g_ps2tkOsdShown{0};
+// Stop 49: the Insert menu (ingame_menu.cpp); true while it is open (it holds the game in its vsync).
+bool ps2tkMenuVsync(const GSRegisters &regs);
+
 // The runtime's wait counters (patch 0047): EeScheduler.cpp and gs_frontend.cpp.
 extern std::atomic<uint64_t> g_ps2tkEePacingWaitNs, g_ps2tkEeIdleWaitNs, g_ps2tkVblankLateNs, g_ps2tkVblanks;
 extern std::atomic<uint64_t> g_ps2tkGsSyncWaitNs;
@@ -91,25 +97,38 @@ namespace
         static const auto start = std::chrono::steady_clock::now();
         const int sec = static_cast<int>(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
         // Ours (stop 40): one sampler a second feeds both the [gs-stats] log line (every 5 s, as before) and the
-        // on-screen stats box (PS2TK_OSD=1, F7 shows / hides it while the game window has the focus).
+        // on-screen stats. Stop 49: PS2TK_OSD=1 (or "compact") = a thin banner centred across the top (FPS, frame
+        // time, CPU, sound gaps), 2 (or "detailed") = the banner plus a second row of the GS / EE numbers; F1 (as in Steam) goes
+        // off -> compact -> detailed -> off while the game window has the focus; the Insert menu sets it too.
         static const bool stats = std::getenv("PS2TK_GS_STATS") != nullptr;
-        static bool osd = [] { const char *v = std::getenv("PS2TK_OSD"); return v && *v && *v != '0'; }();
+        static int osd = [] {
+            const char *v = std::getenv("PS2TK_OSD");
+            if (!v || !*v || std::strcmp(v, "0") == 0 || std::strcmp(v, "off") == 0)
+                return 0;
+            return (std::strcmp(v, "2") == 0 || std::strcmp(v, "detailed") == 0) ? 2 : 1;
+        }();
         static int lastStat = 0;
-        static bool f7Was = false;
+        static bool f1Was = false;
         {
-            const bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
-            if (f7 && !f7Was)
+            const bool f1 = (GetAsyncKeyState(VK_F1) & 0x8000) != 0;
+            const int before = osd;
+            if (f1 && !f1Was)
             {
                 DWORD pid = 0;
                 GetWindowThreadProcessId(GetForegroundWindow(), &pid);
                 if (pid == GetCurrentProcessId())
-                {
-                    osd = !osd;
-                    if (!osd)
-                        dodpcsx2::setOsd(nullptr, 0u, 0.0f, nullptr);
-                }
+                    osd = (osd + 1) % 3;
             }
-            f7Was = f7;
+            // Stop 49: the Insert menu's choice (ingame_menu.cpp).
+            if (const int want = g_ps2tkOsdWant.exchange(-1); want >= 0 && want <= 2)
+                osd = want;
+            if (osd != before)
+            {
+                dodpcsx2::setOsd(nullptr, 0u, 0.0f, nullptr);
+                dodpcsx2::setOsdBanner(nullptr);
+            }
+            g_ps2tkOsdShown.store(osd);
+            f1Was = f1;
             // Ours (stop 45): PS2TK_FIELD_KEY=<dir>: F8 saves every one of the next 300 fields there (see the jitter
             // frame by frame), each in its own numbered sub-folder.
             static const char *fieldKeyDir = std::getenv("PS2TK_FIELD_KEY");
@@ -161,7 +180,39 @@ namespace
             accWait += waitMs; accPacing += pacingMs; accIdle += idleMs; accSync += syncMs; accLate += lateMs;
             accVblanks += vblanks;
             logGapMs = std::max(logGapMs, gapMs);
-            if (osd)
+            // The process's CPU use over the last second, as a share of all cores (as Task Manager shows it).
+            static uint64_t lastCpu100ns = 0;
+            static const double cores = [] { SYSTEM_INFO si{}; GetSystemInfo(&si); return double(std::max<DWORD>(1, si.dwNumberOfProcessors)); }();
+            FILETIME created{}, exited{}, kernel{}, user{};
+            uint64_t cpu100ns = lastCpu100ns;
+            if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user))
+                cpu100ns = ((uint64_t(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime) +
+                           ((uint64_t(user.dwHighDateTime) << 32) | user.dwLowDateTime);
+            const double cpuPercent = lastCpu100ns ? (cpu100ns - lastCpu100ns) / 1e7 / sampleSpan / cores * 100.0 : 0.0;
+            lastCpu100ns = cpu100ns;
+            static uint32_t lastGaps = 0;
+            const uint32_t gaps = g_ps2tkAudioGaps.load(std::memory_order_relaxed);
+            const bool newGaps = gaps != lastGaps;
+            lastGaps = gaps;
+            bool bannerShown = false;
+            if (osd != 0)
+            {
+                const double fps = (presents - lastPresents) / sampleSpan;
+                const int t = static_cast<int>(std::chrono::duration<double>(nowSample - sampleStart).count());
+                char banner[640];
+                int n = std::snprintf(banner, sizeof(banner), "%.0f\tFPS%s\n%.1f\tms\n%.0f%%\tCPU\n%u\tsound gaps%s", fps,
+                                      fps < 57.0 ? "\t!" : "", fps > 0.5 ? 1000.0 / fps : 0.0, cpuPercent, gaps,
+                                      newGaps ? "\t!" : "");
+                if (osd == 2 && n > 0 && n < int(sizeof(banner)))
+                    std::snprintf(banner + n, sizeof(banner) - n,
+                                  "\n-\n%d:%02d\tplayed\n%.0f\tms/s GS wait\n%.1f\tms VBlank late\n%.0f\treadbacks/s\n"
+                                  "%.0f\tms/s EE pacing\n%.0f\tms/s idle\n%.0f\tsyncV/s",
+                                  t / 60, t % 60, waitMs / sampleSpan, vblanks ? lateMs / double(vblanks) : 0.0,
+                                  (calls - lastCalls) / sampleSpan, pacingMs / sampleSpan, idleMs / sampleSpan,
+                                  (syncVs - lastSyncVs) / sampleSpan);
+                bannerShown = dodpcsx2::setOsdBanner(banner); // drawn by the DLL (patches/pcsx2gs/0005)
+            }
+            if (osd != 0 && !bannerShown) // a DLL without the banner: the stop 40 box at the top left
             {
                 const int t = static_cast<int>(std::chrono::duration<double>(nowSample - sampleStart).count());
                 char text[512];
@@ -248,6 +299,7 @@ namespace
         ps2tkHdMovieField();
         ps2tkWidescreenField();
         dodpcsx2::vsync(regs);
+        ps2tkMenuVsync(regs); // stop 49: Insert opens the menu; the game waits here until it is closed
     }
 
     std::atomic<uint64_t> g_resets{0};

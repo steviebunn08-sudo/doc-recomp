@@ -1,0 +1,548 @@
+// Stop 49: the in-game menu, opened with Insert (titled DoC Recomp, in the look of the settings window before the
+// game, launcher.cpp: maroon panels, coral headings, a gold frame on the option in hand, Windows' Segoe UI).
+//
+// While it is open the game is frozen: the game thread waits in its vertical blank (pcsx2gs_glue.cpp countedVsync),
+// presenting the same picture with the menu over it at 60 Hz, so nothing the player presses reaches the game and its
+// clocks do not move (the EE timeline re-anchors afterwards, as after a long load; the sound pauses because the
+// SPU2 runs on the EE's clock). It is drawn by pcsx2gs.dll's ImGui (pcsx2gs_api.h Pcsx2GsUi, version 4 from
+// patches/pcsx2gs/0005).
+//
+// Two layouts, the "Compact mode" setting: off = over the whole screen, on = a panel at the left edge (the picture
+// stays visible). Tabs: Display, Graphics, Interface, Controls. Some settings change at once (widescreen, the stats
+// box, compact mode); the others are saved in settings.ini for the next start (display, screen, resolution, the HD
+// texture pack), as the settings window would save them.
+//
+// Keys: Insert or Esc closes it (or Back to the game), arrows move, Left / Right change a setting, Enter / Space
+// choose, Q / E (or Page Up / Page Down) switch tabs. Controller: D-pad or left stick, A / cross, LB / RB for tabs,
+// B / circle or Start closes. The keys that closed it are let go of before the game goes on, so Enter (Start) or Esc
+// never reach the game. PS2TK_MENU=off: no menu.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include "dod_pcsx2_gs.h"
+#include "pcsx2gs_api.h"
+#include "../ps2tk_settings.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+void ps2tkWidescreenSet(bool on); // widescreen.cpp
+bool ps2tkWidescreenActive();
+void ps2tkWidescreenField();
+extern std::atomic<int> g_ps2tkOsdWant;    // pcsx2gs_glue.cpp
+extern std::atomic<int> g_ps2tkOsdShown;  // 0 off, 1 compact, 2 detailed
+uint32_t ps2tkMenuPadBits();               // ingame_menu_pad.cpp
+void ps2tkMenuNoExitKey();
+extern std::atomic<bool> g_ps2tkMenuOpen;  // stall_watchdog.cpp (no stall reports while the menu holds the game)
+void ps2tkLauncherForgetSettings();        // launcher.cpp: unsets the PS2TK_* it set from settings.ini
+
+namespace
+{
+    enum Tab { kTabDisplay, kTabGraphics, kTabInterface, kTabControls, kTabCount };
+    const char *const kTabNames[kTabCount] = {"Display", "Graphics", "Interface", "Controls"};
+
+    std::mutex g_mutex; // the state below, shared by the game thread (keys, saving) and the GS thread (drawing)
+    Ps2tkMenuSettings g_values;
+    Ps2tkMenuSettings g_atStart; // what this run started with: a difference means "restart to apply"
+    bool g_haveStart = false;
+    int g_tab = kTabDisplay;
+    int g_tabRequest = -1;       // a tab switched with keys: selected at the next frame
+    int g_focusRow = -1;         // this row of the open tab takes the keyboard focus at the next frame (-1 none)
+    int g_row = 0;               // rows drawn so far in this frame's tab
+    bool g_quitArmed = false;    // Quit pressed once: the next press quits
+    bool g_quitRequest = false;
+    bool g_layoutChanged = false;
+    bool g_restartArmed = false;
+    bool g_restartRequest = false;
+
+    // Restart: the same exe and command line again, reading settings.ini afresh (the settings this run took from it
+    // are unset first; ones given from outside stay), straight into the game (no settings window).
+    void startAgain()
+    {
+        ps2tkLauncherForgetSettings();
+        SetEnvironmentVariableW(L"PS2TK_LAUNCHER", L"off");
+        // The new one waits for this one to close (launcher.cpp), so the two never share the screen or the card.
+        SetEnvironmentVariableW(L"PS2TK_WAIT_PID", std::to_wstring(GetCurrentProcessId()).c_str());
+        wchar_t exe[MAX_PATH * 4];
+        const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+        std::wstring dir(exe, n);
+        dir = dir.substr(0, dir.find_last_of(L"\\/"));
+        std::wstring cmd = GetCommandLineW();
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi))
+        {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            std::fprintf(stderr, "[menu] restarting\n");
+        }
+        else
+            std::fprintf(stderr, "[menu] restart failed (error %lu)\n", GetLastError());
+    }
+    bool g_dirty = false;        // settings.ini to be written (by the game thread)
+    bool g_closeRequest = false; // "Back to the game"
+
+    // The live settings, applied as they change.
+    void applyLive(const Ps2tkMenuSettings &v)
+    {
+        ps2tkWidescreenSet(v.widescreen);
+        g_ps2tkOsdWant.store(v.osd);
+    }
+
+    bool restartPending(const Ps2tkMenuSettings &v)
+    {
+        return v.display != g_atStart.display || v.screen != g_atStart.screen || v.resolution != g_atStart.resolution ||
+               v.textures != g_atStart.textures;
+    }
+
+    // The option in hand (keyboard focus or mouse) and its help: shown in the help column (full screen) or as a
+    // tooltip beside the panel (compact). Buttons are drawn after the column, so theirs shows from the next frame.
+    std::string g_helpTitle, g_helpText;
+    std::string g_buttonTitle, g_buttonHelp;
+    bool g_compactNow = false;
+
+    void inHand(const Pcsx2GsUi *ui, const char *title, const char *help)
+    {
+        if (!ui->item_in_hand())
+            return;
+        g_helpTitle = title;
+        g_helpText = help;
+        if (g_compactNow)
+            ui->help_tooltip(help);
+    }
+
+    // One selector bound to an int; marks the settings dirty when it changes.
+    bool choose(const Pcsx2GsUi *ui, const char *label, int &value, const char *const *items, int count, const char *help)
+    {
+        if (g_focusRow == g_row++)
+        {
+            ui->focus_next();
+            g_focusRow = -1;
+        }
+        const bool changed = ui->selector(label, &value, items, count) != 0;
+        inHand(ui, label, help);
+        if (changed)
+            g_dirty = true;
+        return changed;
+    }
+    bool chooseBool(const Pcsx2GsUi *ui, const char *label, bool &value, const char *off, const char *on, const char *help)
+    {
+        const char *const items[2] = {off, on};
+        int v = value ? 1 : 0;
+        if (!choose(ui, label, v, items, 2, help))
+            return false;
+        value = v != 0;
+        return true;
+    }
+    void restartNote(const Pcsx2GsUi *ui, bool changed)
+    {
+        if (changed)
+            ui->text_colored(0xFF546CDEu, "Saved. Restart the game to apply this."); // coral (R in the low byte)
+    }
+
+    const char *const kHelpDisplay =
+        "Borderless fullscreen covers the whole screen without changing its mode, so switching to other windows is "
+        "quick. Window shows the game in a normal window.\n\nTakes effect when you next start the game.";
+    const char *const kHelpScreen =
+        "The screen the game is shown on, for example a TV next to your monitor. Screens are listed by the names "
+        "Windows gives them.\n\nTakes effect when you next start the game.";
+    const char *const kHelpResolution =
+        "How sharp the picture is. Fit the screen draws at your screen's own resolution. 1080p, 1440p and 4K draw at "
+        "that size (a size larger than your screen is scaled down to it). Native is the PS2's own 640x448, scaled up, "
+        "for the original look.\n\nHigher resolutions need a faster graphics card. Takes effect when you next start "
+        "the game.";
+    const char *const kHelpWidescreen =
+        "On: a wider 16:9 view of the world, nothing stretched (from Gabominated's PCSX2 widescreen patch). The HUD "
+        "and menus are drawn by the game for 4:3, so they come out a little wider. Movies stay 4:3.\n\nOff: the "
+        "original 4:3 picture.\n\nChanges at once.";
+    const char *const kHelpTextures =
+        "Replaces the game's textures with a high-definition texture pack in PCSX2's format, if you have one. Put it "
+        "in a \"textures\" folder next to the game, or choose it in the settings window before the game.\n\nTakes "
+        "effect when you next start the game.";
+    const char *const kHelpBlur =
+        "Turning off the game's own blur filter, for a sharper picture. Planned for a later version.";
+    const char *const kHelpStats =
+        "Speed numbers at the top of the screen. Compact: frames per second, frame time, CPU use and sound gaps. "
+        "Detailed adds a second row of numbers for testing.\n\nF1 switches between off, compact and detailed while "
+        "you play. Changes at once.";
+    const char *const kHelpCompact =
+        "On: this menu is a panel at the left, so you can watch the game change while you try settings. Off: it "
+        "covers the whole screen, with help beside each option.\n\nChanges at once.";
+    const char *const kHelpOpacity =
+        "How solid this menu's backgrounds are: lower lets more of the game show through, 100% is solid. The text "
+        "stays solid.\n\nLeft / Right or drag. Changes at once.";
+    const char *const kHelpControls =
+        "The keyboard works as a PS2 controller; any Xbox, PlayStation or other controller works as the PS2 pad.\n\n"
+        "Coming later: a picture of the controller you are using with its own button glyphs, what each button does, "
+        "changing any input, and presets. Also the game's own keyboard and mouse support.";
+
+    void drawDisplay(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
+    {
+        static const char *const displays[] = {"Borderless fullscreen", "Window"};
+        choose(ui, "Display", v.display, displays, 2, kHelpDisplay);
+        restartNote(ui, v.display != g_atStart.display);
+        ui->spacing();
+        std::vector<const char *> screens;
+        for (const std::string &s : v.screens)
+            screens.push_back(s.c_str());
+        choose(ui, "Screen", v.screen, screens.data(), static_cast<int>(screens.size()), kHelpScreen);
+        restartNote(ui, v.screen != g_atStart.screen);
+        ui->spacing();
+        std::vector<const char *> res;
+        for (const std::string &s : v.resolutions)
+            res.push_back(s.c_str());
+        choose(ui, "Resolution", v.resolution, res.data(), static_cast<int>(res.size()), kHelpResolution);
+        restartNote(ui, v.resolution != g_atStart.resolution);
+    }
+
+    void drawGraphics(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
+    {
+        if (chooseBool(ui, "Widescreen", v.widescreen, "Off (4:3, the original)", "On (16:9, wider view)", kHelpWidescreen))
+            applyLive(v);
+        ui->spacing();
+        chooseBool(ui, "HD textures", v.textures, "Off (the game's own)", "On", kHelpTextures);
+        restartNote(ui, v.textures != g_atStart.textures);
+        if (v.textures)
+        {
+            const std::string where = v.texturesFolder.empty()
+                                          ? std::string("No pack found: put one in a \"textures\" folder next to the game.")
+                                          : "Pack: " + v.texturesFolder;
+            ui->note(where.c_str());
+        }
+        ui->spacing();
+        ui->begin_disabled(1);
+        static const char *const later[] = {"Coming later"};
+        int none = 0;
+        ui->selector("Remove blur", &none, later, 1);
+        ui->end_disabled();
+        inHand(ui, "Remove blur", kHelpBlur);
+    }
+
+    void drawInterface(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
+    {
+        static const char *const stats[] = {"Off", "Compact", "Detailed"};
+        if (choose(ui, "Stats", v.osd, stats, 3, kHelpStats))
+            applyLive(v);
+        ui->spacing();
+        if (chooseBool(ui, "Compact mode", v.compact, "Off (full screen)", "On (side panel)", kHelpCompact))
+            g_layoutChanged = true; // the other layout opens on this tab, on this row
+        ui->spacing();
+        if (g_focusRow == g_row++)
+        {
+            ui->focus_next();
+            g_focusRow = -1;
+        }
+        if (ui->slider("Menu opacity", &v.opacity, 20, 100, 5, "%d%%"))
+            g_dirty = true;
+        inHand(ui, "Menu opacity", kHelpOpacity);
+    }
+
+    void drawControls(const Pcsx2GsUi *ui)
+    {
+        g_focusRow = -1; // nothing to choose here yet
+        ui->separator_text("Keyboard (as a PS2 controller)");
+        static const char *const rows[][2] = {
+            {"Move", "W A S D"},          {"D-pad", "Arrow keys"},
+            {"Cross / Circle", "X / C"},  {"Square / Triangle", "Z / V"},
+            {"L1 / R1", "Q / E"},         {"L2 / R2", "1 / 3"},
+            {"L3 / R3", "Left Ctrl / Right Ctrl"}, {"Start / Select", "Enter / Right Shift"},
+            {"This menu", "Insert"},      {"Stats", "F1"},
+        };
+        for (const auto &row : rows)
+        {
+            char line[128];
+            std::snprintf(line, sizeof(line), "%-20s %s", row[0], row[1]);
+            ui->text(line);
+        }
+        if (g_compactNow)
+        {
+            ui->spacing();
+            ui->note(kHelpControls);
+        }
+    }
+
+    // A button with a fixed id (its label may change: "Press again ..."), help, and the press.
+    bool button(const Pcsx2GsUi *ui, const char *label, const char *id, const char *title, const char *help)
+    {
+        char text[160];
+        std::snprintf(text, sizeof(text), "%s###%s", label, id);
+        const bool pressed = ui->wide_button(text, 0.0f) != 0;
+        if (ui->item_in_hand())
+        {
+            g_buttonTitle = title;
+            g_buttonHelp = help;
+            if (g_compactNow)
+                ui->help_tooltip(help);
+        }
+        return pressed;
+    }
+
+    void draw(const Pcsx2GsUi *ui, void *)
+    {
+        if (!ui || ui->version < 4u)
+            return;
+        std::lock_guard<std::mutex> lock(g_mutex);
+        Ps2tkMenuSettings &v = g_values;
+        g_compactNow = v.compact;
+        ui->set_opacity(static_cast<float>(v.opacity) / 100.0f);
+        if (v.compact)
+            ui->begin_panel("DoC Recomp###ps2tkpanel", nullptr, 560.0f, 820.0f, PCSX2GS_PANEL_LEFT | PCSX2GS_PANEL_FOCUS);
+        else
+            ui->begin_screen("DoC Recomp###ps2tkscreen", nullptr);
+        if (!v.compact)
+            ui->heading("DoC Recomp");
+        ui->note("Insert or Esc: back to the game    Q / E: switch tabs    Left / Right: change");
+        ui->spacing();
+        // Help from last frame's button, else the tab's own; a row in hand this frame replaces it.
+        const std::string buttonTitle = g_buttonTitle, buttonHelp = g_buttonHelp;
+        g_buttonTitle.clear();
+        g_buttonHelp.clear();
+        if (ui->begin_tab_bar("##tabs"))
+        {
+            for (int i = 0; i < kTabCount; ++i)
+            {
+                if (!ui->begin_tab_selected(kTabNames[i], g_tabRequest == i))
+                    continue;
+                // A tab asked for with keys (or kept across a layout switch) can take a frame to open: until it
+                // does, nothing else is drawn or focused.
+                if (g_tabRequest >= 0 && g_tabRequest != i)
+                {
+                    ui->end_tab();
+                    continue;
+                }
+                if (g_tabRequest == i)
+                    g_tabRequest = -1; // its row to focus was set with the request
+                else if (g_tab != i)
+                    g_focusRow = 0; // clicked
+                g_tab = i;
+                g_row = 0;
+                static const char *const tabHelp[kTabCount] = {
+                    "How the game is shown: fullscreen or a window, which screen, and how sharp.",
+                    "The picture: widescreen, HD textures and, later, more.",
+                    "The speed numbers on screen and the look of this menu.", kHelpControls};
+                g_helpTitle = buttonTitle.empty() ? kTabNames[i] : buttonTitle;
+                g_helpText = buttonTitle.empty() ? tabHelp[i] : buttonHelp;
+                ui->spacing();
+                if (!v.compact)
+                    ui->begin_columns(0.58f, 4);
+                switch (i)
+                {
+                case kTabDisplay: drawDisplay(ui, v); break;
+                case kTabGraphics: drawGraphics(ui, v); break;
+                case kTabInterface: drawInterface(ui, v); break;
+                default: drawControls(ui); break;
+                }
+                if (!v.compact)
+                    ui->help_column(g_helpTitle.c_str(), g_helpText.c_str());
+                ui->end_tab();
+            }
+            ui->end_tab_bar();
+        }
+        if (g_layoutChanged)
+        {
+            g_layoutChanged = false;
+            g_tabRequest = g_tab;
+            g_focusRow = 1; // Compact mode
+        }
+        ui->spacing();
+        ui->separator();
+        if (restartPending(v))
+            ui->text_colored(0xFF546CDEu, "Some changes take effect when you next start the game.");
+        if (button(ui, "Back to the game", "back", "Back to the game", "Closes this menu; the game goes on where it stopped. Insert or Esc does the same."))
+            g_closeRequest = true;
+        if (button(ui, g_restartArmed ? "Press again to restart (progress since your last save is lost)" : "Restart the game",
+                   "restart", "Restart the game",
+                   "Closes the game and starts it again with the settings saved here, straight into the game. Anything "
+                   "since your last save is lost. Press twice."))
+        {
+            if (g_restartArmed)
+                g_restartRequest = true;
+            g_restartArmed = true;
+            g_quitArmed = false;
+        }
+        if (button(ui, g_quitArmed ? "Press again to quit (progress since your last save is lost)" : "Quit the game", "quit",
+                   "Quit the game", "Closes the game. Anything since your last save is lost. Press twice."))
+        {
+            if (g_quitArmed)
+                g_quitRequest = true;
+            g_quitArmed = true;
+            g_restartArmed = false;
+        }
+        ui->end_window();
+    }
+
+    bool ourWindowInFront()
+    {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+        return pid == GetCurrentProcessId();
+    }
+    bool held(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+    // The keys the menu reads (and that must be let go of before the game goes on).
+    const int kMenuKeys[] = {VK_INSERT, VK_ESCAPE, VK_RETURN, VK_SPACE, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT,
+                             'Q', 'E', 'X', 'C', VK_PRIOR, VK_NEXT, VK_TAB};
+
+    void open()
+    {
+        Ps2tkMenuSettings loaded = ps2tkMenuSettingsLoad();
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (!g_haveStart)
+        {
+            g_atStart = loaded;
+            g_haveStart = true;
+        }
+        // The live ones as they are now (F1, or an environment setting, may differ from the file).
+        loaded.widescreen = ps2tkWidescreenActive();
+        loaded.osd = g_ps2tkOsdShown.load();
+        g_values = loaded;
+        g_tabRequest = g_tab;
+        g_focusRow = 0;
+        g_closeRequest = false;
+        g_quitArmed = false;
+        g_quitRequest = false;
+        g_restartArmed = false;
+        g_restartRequest = false;
+        g_dirty = false;
+    }
+
+    void saveIfDirty()
+    {
+        Ps2tkMenuSettings copy;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (!g_dirty)
+                return;
+            g_dirty = false;
+            copy = g_values;
+        }
+        ps2tkMenuSettingsSave(copy);
+    }
+}
+
+// Game thread, at every vertical blank after the field went to the GS: opens the menu on Insert and holds the game
+// here until it is closed. True when it was open.
+bool ps2tkMenuVsync(const GSRegisters &regs)
+{
+    static const bool enabled = [] {
+        const char *v = std::getenv("PS2TK_MENU");
+        return !(v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0));
+    }();
+    static bool insertWas = false;
+    static const bool noEscQuit = [] { ps2tkMenuNoExitKey(); return true; }(); // raylib quit the game on Esc
+    (void)noEscQuit;
+    if (!enabled || !dodpcsx2::active())
+        return false;
+    const bool insert = held(VK_INSERT) && ourWindowInFront();
+    const bool pressed = insert && !insertWas;
+    insertWas = insert;
+    if (!pressed)
+        return false;
+
+    open();
+    g_ps2tkMenuOpen.store(true);
+    dodpcsx2::setMenu(&draw, nullptr);
+    std::fprintf(stderr, "[menu] opened\n");
+    const auto opened = std::chrono::steady_clock::now();
+    constexpr auto kField = std::chrono::microseconds(16683);
+    auto next = opened + kField;
+    bool was[256] = {};
+    for (int vk : kMenuKeys)
+        was[vk] = true; // Insert is down now; the others count only once pressed in the menu
+    uint32_t padWas = ps2tkMenuPadBits();
+    const auto edge = [&](int vk, bool front) {
+        const bool now = front && held(vk);
+        const bool hit = now && !was[vk];
+        was[vk] = now;
+        return hit;
+    };
+    bool quit = false, restart = false;
+    for (;;)
+    {
+        const bool front = ourWindowInFront();
+        uint32_t keys = 0u;
+        if (front)
+        {
+            if (held(VK_UP)) keys |= PCSX2GS_KEY_UP;
+            if (held(VK_DOWN)) keys |= PCSX2GS_KEY_DOWN;
+            if (held(VK_LEFT)) keys |= PCSX2GS_KEY_LEFT;
+            if (held(VK_RIGHT)) keys |= PCSX2GS_KEY_RIGHT;
+            if (held(VK_RETURN)) keys |= PCSX2GS_KEY_ENTER;
+            if (held(VK_SPACE)) keys |= PCSX2GS_KEY_SPACE;
+            if (held(VK_SHIFT)) keys |= PCSX2GS_KEY_SHIFT;
+            if (held(VK_CONTROL)) keys |= PCSX2GS_KEY_CTRL;
+        }
+        const uint32_t pad = front ? ps2tkMenuPadBits() : 0u;
+        const uint32_t padHit = pad & ~padWas;
+        padWas = pad;
+        // The pad's back button closes the menu here, so ImGui does not see it.
+        dodpcsx2::menuInput(keys, pad & ~(PCSX2GS_PAD_BACK | PCSX2GS_PAD_L1 | PCSX2GS_PAD_R1 | (1u << 8)), 0.0f);
+
+        bool close = edge(VK_INSERT, front) | edge(VK_ESCAPE, front) | ((padHit & (PCSX2GS_PAD_BACK | (1u << 8))) != 0u);
+        int tabStep = 0;
+        if (edge('Q', front) | edge(VK_PRIOR, front) | ((padHit & PCSX2GS_PAD_L1) != 0u))
+            tabStep = -1;
+        if (edge('E', front) | edge(VK_NEXT, front) | ((padHit & PCSX2GS_PAD_R1) != 0u))
+            tabStep = 1;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (tabStep != 0)
+            {
+                g_tabRequest = (g_tab + tabStep + kTabCount) % kTabCount;
+                g_focusRow = 0;
+            }
+            close = close || g_closeRequest || g_quitRequest || g_restartRequest;
+            quit = g_quitRequest;
+            restart = g_restartRequest;
+        }
+        saveIfDirty();
+        ps2tkWidescreenField(); // the picture's shape follows the widescreen setting while the menu is open
+        if (close)
+            break;
+        dodpcsx2::vsync(regs);
+        const auto now = std::chrono::steady_clock::now();
+        if (next > now)
+            std::this_thread::sleep_until(next);
+        next = (now - next > std::chrono::milliseconds(100)) ? now + kField : next + kField;
+    }
+    dodpcsx2::setMenu(nullptr, nullptr);
+    saveIfDirty();
+    // Let go of every key and button first, so the one that closed the menu does not reach the game.
+    for (int i = 0; i < 600; ++i) // at most 10 s
+    {
+        bool any = ps2tkMenuPadBits() != 0u;
+        for (int vk : kMenuKeys)
+            any = any || held(vk);
+        if (!any)
+            break;
+        dodpcsx2::vsync(regs);
+        std::this_thread::sleep_for(kField);
+    }
+    insertWas = false;
+    g_ps2tkMenuOpen.store(false);
+    std::fprintf(stderr, "[menu] closed after %.1f s%s\n",
+                 std::chrono::duration<double>(std::chrono::steady_clock::now() - opened).count(),
+                 quit ? ", quit" : restart ? ", restart" : "");
+    if (restart)
+        startAgain();
+    if (quit || restart)
+        EnumWindows([](HWND wnd, LPARAM) -> BOOL {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(wnd, &pid);
+            if (pid == GetCurrentProcessId() && IsWindowVisible(wnd) && GetWindow(wnd, GW_OWNER) == nullptr)
+                PostMessageW(wnd, WM_CLOSE, 0, 0); // the window closes and the port shuts down as usual
+            return TRUE;
+        }, 0);
+    return true;
+}

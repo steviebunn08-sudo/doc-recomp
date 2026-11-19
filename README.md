@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-18 (stop 48: movie edge seam fixed, fullscreen fixed; before that, stop 47: true 16:9 widescreen, window sizes 1080p/1440p/4K and fullscreen switches).*
+*Updated at each milestone. Last update: 2026-11-18 (stop 49: in-game menu on Insert, stats banner on F1; before that, stop 48: settings window, movie edge seam and fullscreen fixed).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -53,8 +53,11 @@ default until stop 48. **Since stop 48 (2026-11-18): widescreen and borderless f
 movie pictures is gone (playtester: "Gone"), and borderless / exclusive fullscreen now show the picture while the game
 has focus (it was black with debug text); 4K runs at 60 fields/s. **A settings window ("DoC Recomp") opens before
 the game:** screen (any monitor or TV), resolution, display, disc, HD texture pack, widescreen, stats box (see "The
-settings window" below). Nothing past
-chapter 2 has been tried yet. Playtest tools: `PS2TK_OSD=1` (F7) shows a stats box, `scripts\record_game.ps1` records
+settings window" below). **Since stop 49 (2026-11-18): an in-game menu on Insert** (the game freezes while it is
+open; display, graphics, interface and controls tabs; full screen with help beside each option, or a compact side
+panel; restart and quit; see "The in-game menu" below), and **F1 shows the stats as a thin banner across the top**
+(compact or detailed). Playtester: "Everything looks good". Nothing past
+chapter 2 has been tried yet. Playtest tools: F1 (or `PS2TK_OSD=1` / `2`) shows the stats banner, `scripts\record_game.ps1` records
 the game window (do not use it for now: it made the game crawl in stop 40) and `tools\video_tools.py` reads the recording. The build has
 only ever been set up on that one PC (see "Getting started").
 
@@ -116,6 +119,37 @@ menus; it uses Windows' own fonts and no game art. `runtime/launcher.cpp`.
   port ships no texture pack.
 - `PS2TK_MONITOR=<n>` (1 = the main screen, then left to right, as the window lists them) or a Windows device name
   (`\\.\DISPLAY2`) picks the screen without the window.
+
+## The in-game menu (Insert)
+
+Since stop 49, **Insert** opens a menu over the game, in the settings window's look (maroon, coral, a gold frame on
+the option in hand, Windows' Segoe UI, no game art). **The game freezes while it is open:** the picture holds, the
+sound pauses, and nothing you press reaches the game; Insert or Esc (or Back to the game) closes it and the game goes
+on where it stopped. It also works during movies. `runtime/pcsx2gs/ingame_menu.cpp`, drawn with `pcsx2gs.dll`'s ImGui
+(`patches/pcsx2gs/0005`).
+
+- **Tabs** (Q / E, Page Up / Page Down, or LB / RB): **Display** (fullscreen or window, screen, resolution),
+  **Graphics** (widescreen, HD textures, "remove blur" coming later), **Interface** (stats, compact mode, menu
+  opacity), **Controls** (the current keys; a controller picture with its own glyphs, remapping and presets come
+  later).
+- **Changes at once:** widescreen 16:9 / 4:3, the stats, compact mode, menu opacity. **At the next start:** display,
+  screen, resolution, HD textures (marked "restart to apply"). Everything is saved in `settings.ini`, as the settings
+  window saves it.
+- **Two layouts** (Compact mode): full screen, with a help box beside the options that explains the one in hand; or a
+  panel at the left, so the game stays visible, with the help as a tooltip next to the option. The help follows the
+  mouse while you use the mouse, and the keyboard / controller focus while you use those.
+- **Menu opacity:** 20-100 % (65 % at first; 100 % is solid). Only the backgrounds fade; the text stays solid.
+- **Restart the game** (starts it again with the saved settings, straight into the game) and **Quit the game**: each
+  needs a second press.
+- **Keys:** arrows move, Left / Right change, Enter / Space choose, mouse too. **Controller:** D-pad or left stick,
+  A / cross, LB / RB, B / circle or Start closes. Opening it from a controller is not set up yet.
+- Esc no longer closes the whole game (raylib's default quit key; Esc is also Circle on the keyboard).
+- `PS2TK_MENU=off`: no menu.
+
+**Stats (F1):** F1 goes off -> compact -> detailed -> off (also in the menu, and `PS2TK_OSD=1` / `2`). Compact is a
+thin dark banner centred across the top, in the layout of Steam's performance overlay: frames per second, frame time,
+CPU use and sound gaps, values in bright green (amber when low). Detailed adds a second row (time played, GS wait,
+VBlank lateness, readbacks, EE pacing and idle, syncV). A `pcsx2gs.dll` without patch 0005 falls back to the old box.
 
 ## Widescreen and display
 
@@ -245,6 +279,8 @@ say what the default is where there is one.
 | `PS2TK_WIDESCREEN=off` | Original 4:3 picture; true 16:9 is the default since stop 48 (see "Widescreen and display") |
 | `PS2TK_RESOLUTION=1080p` | Picture size `1080p` / `1440p` / `4k` / `<w>x<h>`, and the GS scale to match (stop 47) |
 | `PS2TK_LAUNCHER=off` | No settings window before the game (scripted runs); `on` shows it even when turned off |
+| `PS2TK_MENU=off` | No in-game menu on Insert (stop 49) |
+| `PS2TK_OSD=1` | Stats banner at start: `1` compact, `2` detailed (F1 switches while playing) |
 | `PS2TK_MONITOR=2` | The screen to play on (as the settings window lists them, or `\\.\DISPLAYn`) |
 | `PS2TK_DISPLAY=window` | `borderless` fullscreen (default since stop 48), `window` or `exclusive` (= borderless) |
 | `PS2TK_GS_VSYNC=1` | PCSX2 GS vsync: 0 off, 1 on (default), 2 mailbox |
@@ -557,7 +593,9 @@ movies with FFmpeg's libraries (FFV1, Matroska). The HD texture pack tested is 1
 ([creator's page](https://sites.google.com/view/vierockretrohd/ps2/ff7-dirge)); it is not part of this port.
 Widescreen (stop 47) uses the values of Gabominated's PCSX2 widescreen patch for SLUS-21419, shipped in PCSX2's patch
 collection ([PCSX2/pcsx2_patches](https://github.com/PCSX2/pcsx2_patches), `patches/SLUS-21419_44A5FA15.pnach`);
-exclusive fullscreen is PS2Recomp-Fixer's option in `pcsx2gs.dll`.
+exclusive fullscreen is PS2Recomp-Fixer's option in `pcsx2gs.dll`. The in-game menu (stop 49) builds on
+PS2Recomp-Fixer's in-game menu interface in `pcsx2gs.dll` (She39); the stats banner follows the layout of Steam's
+performance overlay (no Steam code or art).
 
 The exe is built with libraries from other projects: raylib 5.5 (Ramon Santamaria and contributors, zlib licence),
 Dear ImGui (Omar Cornut and contributors, MIT) and rlImGui (zlib), linked in by PS2Recomp. The DLLs next to the exe

@@ -41,6 +41,8 @@
 #include <string>
 #include <vector>
 
+#include "ps2tk_settings.h"
+
 namespace
 {
     std::string utf8(const std::wstring &w)
@@ -168,8 +170,10 @@ namespace
         std::string display = "borderless"; // borderless / window
         std::string monitor;                // device name, empty = main screen
         std::string resolution = "fit";     // fit / 1080p / 1440p / 4k
-        bool osd = false;
+        int osd = 0;                        // stats: 0 off, 1 compact banner, 2 detailed (stop 49)
         bool removeBlur = false;            // placeholder (not yet working)
+        bool menuCompact = false;           // stop 49: the Insert menu as a side panel
+        int menuOpacity = 65;               // stop 49: how solid the Insert menu's backgrounds are, 20..100 %
         std::string iso;                    // the disc image (UTF-8 path); one on the command line is shown first
         std::string textures;               // an HD texture pack folder (PCSX2's layout), empty = none
     };
@@ -195,8 +199,10 @@ namespace
             else if (k == "display") s.display = v;
             else if (k == "monitor") s.monitor = v;
             else if (k == "resolution") s.resolution = v;
-            else if (k == "osd") s.osd = on;
+            else if (k == "osd") s.osd = v == "2" ? 2 : on ? 1 : 0;
             else if (k == "remove_blur") s.removeBlur = on;
+            else if (k == "menu_compact") s.menuCompact = on;
+            else if (k == "menu_opacity") s.menuOpacity = std::clamp(std::atoi(v.c_str()), 20, 100);
             else if (k == "iso") s.iso = v;
             else if (k == "textures") s.textures = v;
         }
@@ -213,13 +219,17 @@ namespace
             << "monitor=" << s.monitor << "\n"
             << "resolution=" << s.resolution << "\n"
             << "widescreen=" << (s.widescreen ? 1 : 0) << "\n"
-            << "osd=" << (s.osd ? 1 : 0) << "\n"
+            << "osd=" << s.osd << "\n"
             << "remove_blur=" << (s.removeBlur ? 1 : 0) << "\n"
+            << "menu_compact=" << (s.menuCompact ? 1 : 0) << "\n"
+            << "menu_opacity=" << s.menuOpacity << "\n"
             << "iso=" << s.iso << "\n"
             << "textures=" << s.textures << "\n";
     }
 
     std::string texturesInUse(const Settings &s); // below
+
+    std::vector<std::string> g_setFromFile; // stop 49: the variables apply() set (unset again for a restart)
 
     // The settings as PS2TK_* variables; one already set from outside wins.
     void apply(const Settings &s)
@@ -230,6 +240,7 @@ namespace
                 return;
             _putenv_s(k, v.c_str());
             SetEnvironmentVariableA(k, v.c_str());
+            g_setFromFile.push_back(k);
         };
         set("PS2TK_WIDESCREEN", s.widescreen ? "on" : "off");
         set("PS2TK_DISPLAY", s.display == "window" ? "window" : "borderless");
@@ -240,7 +251,7 @@ namespace
         if (!s.monitor.empty())
             set("PS2TK_MONITOR", s.monitor);
         if (s.osd)
-            set("PS2TK_OSD", "1");
+            set("PS2TK_OSD", s.osd == 2 ? "2" : "1");
         if (const std::string t = texturesInUse(s); !t.empty())
             set("PS2TK_GS_TEXTURES", t);
     }
@@ -462,7 +473,7 @@ namespace
         const LRESULT res = SendDlgItemMessageW(ui.wnd, kResolution, CB_GETCURSEL, 0, 0);
         s.resolution = utf8(kResolutions[(res >= 0 && res < kResolutionCount) ? res : 0][0]);
         s.widescreen = ui.checked[kWidescreen];
-        s.osd = ui.checked[kOsd];
+        s.osd = ui.checked[kOsd] ? (s.osd == 2 ? 2 : 1) : 0; // the Insert menu chooses compact or detailed
         s.removeBlur = ui.checked[kBlur];
         s.showAtStart = ui.checked[kShowAtStart];
     }
@@ -778,7 +789,7 @@ namespace
             y += px(30);
         };
         check(kWidescreen, L"Widescreen (16:9)", s.widescreen, true);
-        check(kOsd, L"Performance stats box (F7 shows / hides it)", s.osd, true);
+        check(kOsd, L"Performance stats (F1 switches compact / detailed / off)", s.osd != 0, true);
         check(kBlur, L"Remove the game's blur (coming later)", s.removeBlur, false);
         y += px(4);
         check(kShowAtStart, L"Show this window at every start (hold Shift to see it again)", s.showAtStart, true);
@@ -816,6 +827,17 @@ namespace
         {
             // Physical pixels everywhere (GLFW asks for the same later; the first call wins).
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            // Stop 49: started by the in-game menu's Restart: wait (up to 20 s) for the old game to close first.
+            if (const char *wait = std::getenv("PS2TK_WAIT_PID"); wait && *wait)
+            {
+                if (HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(std::strtoul(wait, nullptr, 10))))
+                {
+                    WaitForSingleObject(old, 20000);
+                    CloseHandle(old);
+                }
+                _putenv_s("PS2TK_WAIT_PID", "");
+                SetEnvironmentVariableA("PS2TK_WAIT_PID", nullptr);
+            }
             Ui ui;
             ui.settings = load();
             const char *mode = std::getenv("PS2TK_LAUNCHER");
@@ -868,4 +890,68 @@ HMONITOR ps2tkChosenMonitor()
             return m.handle;
     std::fprintf(stderr, "[display] PS2TK_MONITOR=%s: no such screen, using the main screen\n", v);
     return nullptr;
+}
+
+// Stop 49: the in-game menu's Restart. The new process inherits this environment, so what apply() set from
+// settings.ini is unset again and the new one reads the file afresh; settings given from outside stay.
+void ps2tkLauncherForgetSettings()
+{
+    for (const std::string &k : g_setFromFile)
+    {
+        _putenv_s(k.c_str(), "");
+        SetEnvironmentVariableA(k.c_str(), nullptr);
+    }
+    g_setFromFile.clear();
+}
+
+// Stop 49: settings.ini for the in-game (Insert) menu, ingame_menu.cpp. Everything the settings window does not show
+// (the disc, show at start, a hand-picked pack folder) is kept as it is.
+Ps2tkMenuSettings ps2tkMenuSettingsLoad()
+{
+    const Settings s = load();
+    Ps2tkMenuSettings m;
+    m.widescreen = s.widescreen;
+    m.osd = s.osd;
+    m.compact = s.menuCompact;
+    m.opacity = s.menuOpacity;
+    m.display = s.display == "window" ? 1 : 0;
+    const std::vector<Monitor> list = monitors();
+    for (size_t i = 0; i < list.size(); ++i)
+    {
+        m.screens.push_back(utf8(monitorLabel(list[i], i)));
+        if (!s.monitor.empty() && wide(s.monitor) == list[i].device)
+            m.screen = static_cast<int>(i);
+    }
+    if (m.screens.empty())
+        m.screens.push_back("1: the main screen");
+    for (int i = 0; i < kResolutionCount; ++i)
+    {
+        m.resolutions.push_back(utf8(kResolutions[i][1]));
+        if (wide(s.resolution) == kResolutions[i][0])
+            m.resolution = i;
+    }
+    m.textures = s.textures != "none";
+    Settings on = s;
+    if (on.textures == "none")
+        on.textures.clear();
+    m.texturesFolder = texturesInUse(on);
+    return m;
+}
+
+void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &m)
+{
+    Settings s = load();
+    s.widescreen = m.widescreen;
+    s.osd = m.osd;
+    s.menuCompact = m.compact;
+    s.menuOpacity = std::clamp(m.opacity, 20, 100);
+    s.display = m.display == 1 ? "window" : "borderless";
+    const std::vector<Monitor> list = monitors();
+    s.monitor = (m.screen > 0 && static_cast<size_t>(m.screen) < list.size()) ? utf8(list[static_cast<size_t>(m.screen)].device) : "";
+    s.resolution = utf8(kResolutions[(m.resolution >= 0 && m.resolution < kResolutionCount) ? m.resolution : 0][0]);
+    if (!m.textures)
+        s.textures = "none";
+    else if (s.textures == "none")
+        s.textures.clear(); // found by itself again
+    save(s);
 }

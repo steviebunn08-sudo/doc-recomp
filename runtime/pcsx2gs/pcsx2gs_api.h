@@ -93,6 +93,34 @@ typedef struct Pcsx2GsUi
     int (*begin_panel)(const char *title, int *open, float width, float height, uint32_t flags);
     // Hover help for the item just drawn (wrapped, ~30 characters per line).
     void (*tooltip)(const char *text);
+    // version 4 (doc-recomp patch 0005, Dirge of Cerberus's in-game menu): the look of its settings window (maroon,
+    // coral, a gold frame on the item under the cursor or the keyboard focus, Windows' Segoe UI).
+    // The whole picture (no title bar, not movable), the content in a centred column; end_window closes it.
+    int (*begin_screen)(const char *title, int *open);
+    // A tab; select != 0 makes it the open one (switching tabs with keys or buttons the port reads itself).
+    int (*begin_tab_selected)(const char *label, int select);
+    // A row "label    <  value  >": Left / Right (keys, D-pad) while it has the focus, Enter / A, or a click on
+    // either half change it (wrapping round). Returns 1 when it changed.
+    int (*selector)(const char *label, int *current, const char *const *items, int count);
+    // A button as wide as the column (width 0) or width units wide.
+    int (*wide_button)(const char *label, float width);
+    // Small, dim, wrapped text (notes under a row).
+    void (*note)(const char *text);
+    // Gives the keyboard focus to the next item drawn (call once, e.g. when the menu opens).
+    void (*focus_next)(void);
+    // 1 when the item just drawn has the keyboard focus or the mouse over it (the option "in hand").
+    int (*item_in_hand)(void);
+    // Help for the item just drawn, as a tooltip beside the window while it is in hand (keyboard or mouse).
+    void (*help_tooltip)(const char *text);
+    // Two columns: options at the left (fraction of the width), then help_column closes them and draws a bordered
+    // box at the right with title and text. reserve_rows = rows of buttons kept free under them.
+    void (*begin_columns)(float fraction, int reserve_rows);
+    void (*help_column)(const char *title, const char *text);
+    // A row "label  [====|----]" for a whole number from min to max in steps (drag with the mouse; Left / Right while
+    // it has the focus). format as printf, e.g. "%d%%". Returns 1 when it changed.
+    int (*slider)(const char *label, int *value, int min, int max, int step, const char *format);
+    // How solid the menu's backgrounds are, 0.2 (mostly see-through) to 1 (solid); text and frames stay solid.
+    void (*set_opacity)(float opacity);
 } Pcsx2GsUi;
 
 enum

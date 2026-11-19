@@ -32,9 +32,22 @@ Each stage is "done" when it has a checkable result, not just code.
      Browse), widescreen, stats box, a "remove blur" placeholder, show at every start (Shift brings it back). Colours
      after the game's menus, no game art. Still to add: the other PC settings as they come (remove blur, controls,
      audio), checking the disc is SLUS-21419, and a gamepad-driven layout.
-   - **In-game menu on Insert (Armored Wheels, 2026-11-18):** settings that can change while playing (stats box,
-     widescreen, later more), styled like the settings window; Insert because few PC games use it and other recomp
-     projects do.
+   - **In-game menu on Insert: done in stop 49** (Armored Wheels, 2026-11-18; playtester: "Everything looks good").
+     The game freezes while it is open; Display / Graphics / Interface / Controls tabs; full screen with a help box,
+     or a compact side panel with tooltips; menu opacity slider; restart and quit; stats banner on F1 (compact /
+     detailed, Steam's layout). Still to add, from the playtester:
+     - **Controls tab (later, "as user-friendly as possible"):** a picture of the controller in use (Xbox, PS4, PS5,
+       keyboard and mouse) with its own glyphs, each button labelled with what it does, a Configure button under it
+       to change any input, and presets.
+     - **Live picture settings in the side panel (later):** upscaler, anti-aliasing, depth of field if we can manage
+       it, and lighting that can be changed safely; the side panel is for seeing them change while you set them.
+     - Opening the menu from a controller (a button combo); for now only Insert opens it.
+     - **Remove blur:** a lead from the stop 49 scan: Shadow of Rome Recompiled (Korvonordico, GPL-3.0) turned off
+       its game's full-screen filters with the idea of Gabominated's "Disable Post-Processing Effects" PCSX2 patch,
+       with Gabominated's permission; check whether Gabominated has one for SLUS-21419.
+   - **Download as a small builder (Armored Wheels, 2026-11-18):** like the recent Zelda recomp projects, what
+     players download is a small builder that asks where to set the game up and fetches the rest, so the first
+     download stays small (with the Quiver Launcher and pre-alpha release items).
    - **Portable launcher** (can come early: small, and makes testing easier).
      No argument → use an `.iso` next to the exe (or in `game\`); none or
      several → Windows file picker. Remember the choice in a settings file next

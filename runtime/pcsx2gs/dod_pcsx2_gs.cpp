@@ -83,6 +83,8 @@ namespace
     // Ours (stop 47, widescreen): pcsx2gs_set_aspect (Fixer's Bridge): 0 = 4:3, 1 = 16:9, read at every present.
     using SetAspectFn = void(__cdecl *)(uint32_t mode);
     std::atomic<SetAspectFn> g_setAspect{nullptr};
+    using OsdBannerFn = void(__cdecl *)(const char *segments); // ours (stop 49, patches/pcsx2gs/0005)
+    std::atomic<OsdBannerFn> g_osdBanner{nullptr};
     using PrefetchSceneFn = void(__cdecl *)(uint32_t scene);
 
     const Pcsx2GsApi *g_api = nullptr;
@@ -342,6 +344,7 @@ namespace dodpcsx2
         g_hdMovie.store(reinterpret_cast<HdMovieFn>(GetProcAddress(module, "pcsx2gs_doc_hd_movie_v1")), std::memory_order_release);
         g_movieHalf.store(reinterpret_cast<MovieHalfFn>(GetProcAddress(module, "pcsx2gs_doc_movie_half")), std::memory_order_release);
         g_setAspect.store(reinterpret_cast<SetAspectFn>(GetProcAddress(module, "pcsx2gs_set_aspect")), std::memory_order_release);
+        g_osdBanner.store(reinterpret_cast<OsdBannerFn>(GetProcAddress(module, "pcsx2gs_doc_osd_banner")), std::memory_order_release);
         g_prefetchScene.store(reinterpret_cast<PrefetchSceneFn>(GetProcAddress(module, "pcsx2gs_dod_prefetch_scene")),
                               std::memory_order_release);
         g_dumpNow.store(reinterpret_cast<DumpNowFn>(GetProcAddress(module, "pcsx2gs_dod_dump_now")),
@@ -1298,6 +1301,16 @@ namespace dodpcsx2
             g_api->set_osd(top, topRgba, topAlpha, bottom);
     }
 
+    // Ours (stop 49): the stats banner (pcsx2gs_doc_osd_banner, patches/pcsx2gs/0005). False without it.
+    bool setOsdBanner(const char *segments)
+    {
+        auto fn = g_osdBanner.load(std::memory_order_acquire);
+        if (!fn)
+            return false;
+        fn(segments);
+        return true;
+    }
+
     // The cursor from Win32 in the GS child window's client area, scaled to the size given to the GS (the image's
     // pixels): the same numbers ImGui lays out with, whatever the DPI awareness, Windows scaling, window size or
     // fullscreen mode. GetAsyncKeyState reads physical buttons, so swapped mouse buttons are swapped back.
@@ -1362,6 +1375,7 @@ namespace dodpcsx2
     void cgSubmit(uint32_t, bool) {}
     void setMenu(void (*)(const ::Pcsx2GsUi *, void *), void *) {}
     void setOsd(const char *, uint32_t, float, const char *) {}
+    bool setOsdBanner(const char *) { return false; }
     void menuInput(uint32_t, uint32_t, float) {}
 }
 

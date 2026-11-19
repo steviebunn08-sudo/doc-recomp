@@ -1,0 +1,24 @@
+// Stop 49: settings.ini as the in-game (Insert) menu sees it. launcher.cpp owns the file; ingame_menu.cpp shows it.
+#pragma once
+#include <string>
+#include <vector>
+
+struct Ps2tkMenuSettings
+{
+    // Changed while playing.
+    bool widescreen = true;
+    int osd = 0;                        // stats: 0 off, 1 compact banner, 2 detailed
+    bool compact = false;               // the menu as a side panel (on) or over the whole screen (off)
+    int opacity = 65;                   // how solid the menu's backgrounds are, 20..100 %
+    // At the next start.
+    int display = 0;                    // 0 borderless fullscreen, 1 window
+    int screen = 0;                     // index into screens (0 = the main screen)
+    int resolution = 0;                 // index into resolutions
+    bool textures = true;               // the HD texture pack, when one is found or chosen
+    std::vector<std::string> screens;   // labels, as the settings window lists them
+    std::vector<std::string> resolutions;
+    std::string texturesFolder;         // the pack in use with textures on ("" = none found)
+};
+
+Ps2tkMenuSettings ps2tkMenuSettingsLoad();
+void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &values);

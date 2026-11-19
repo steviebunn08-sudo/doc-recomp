@@ -9,7 +9,11 @@ comment marked "Ours" and one marked line (a thread name for the profiler). The 
 to the software GS without it. `pcsx2gs_glue.cpp` (ours) installs it and stubs what belongs to Fixer's other
 subsystems. Plan, build steps and hook points: the toolkit's docs/pcsx2gs-plan.md. Our fixes to PCSX2's GS itself are patch files in
 `patches/pcsx2gs/` (applied by `scripts/fetch_pcsx2gs.ps1`): 0001 makes upscaled points grow down the screen in DX11
-(stop 43, the strip at the bottom of movies).
+(stop 43, the strip at the bottom of movies); 0002 weaves split-field movie pictures (stop 44); 0003 draws HD movie
+pictures (stop 46); 0004 flushes the pending draw at vsync while weaving (stop 48); 0005 is the in-game menu's look,
+layouts, help and slider (UI table version 4) and the stats banner `pcsx2gs_doc_osd_banner` (stop 49).
+`ingame_menu.cpp` (ours, stop 49) is the Insert menu; `ingame_menu_pad.cpp` reads the controller for it through
+raylib.
 
 **About the names.** `dod_*` files and functions, `DOD_*` switches and `[DoD]` comments are Fixer's names for *its*
 reference game, *Shin Onimusha: Dawn of Dreams*, not Dirge of Cerberus. They are kept so these files stay easy to
