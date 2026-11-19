@@ -71,7 +71,29 @@ namespace
         return on;
     }
 
-    const std::filesystem::path &dumpDir()
+    // PS2TK_HD_MOVIE_LOG=2 (stop 50): also the order of picture halves (E / O) and subtitle packets (S) in each field,
+    // and the first subtitle packets in hex.
+    bool log2On()
+    {
+        static const bool on = []
+        {
+            const char *v = std::getenv("PS2TK_HD_MOVIE_LOG");
+            return v && std::strcmp(v, "2") == 0;
+        }();
+        return on;
+    }
+    std::string g_fieldOrder;
+    int g_hexDumps = 0;
+
+    // Stop 50: "Save movies as they play" (settings window and Insert menu: PS2TK_SAVE_MOVIES=on, changed live by the
+    // menu) saves to movies_original next to the exe. PS2TK_HD_MOVIE_DUMP=<folder> always saves, to that folder.
+    std::atomic<bool> g_saveMovies{[]
+                                   {
+                                       const char *v = std::getenv("PS2TK_SAVE_MOVIES");
+                                       return v && (std::strcmp(v, "on") == 0 || std::strcmp(v, "1") == 0);
+                                   }()};
+
+    const std::filesystem::path &fixedDumpDir()
     {
         static const std::filesystem::path dir = []
         {
@@ -79,6 +101,29 @@ namespace
             return (v && *v) ? std::filesystem::path(v) : std::filesystem::path();
         }();
         return dir;
+    }
+
+    std::filesystem::path dumpDir()
+    {
+        if (!fixedDumpDir().empty())
+            return fixedDumpDir();
+        return g_saveMovies.load() ? exeDir() / "movies_original" : std::filesystem::path();
+    }
+
+    // The length of a movie file in seconds (0 = none or unreadable).
+    double fileSeconds(const std::filesystem::path &path)
+    {
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec))
+            return 0.0;
+        AVFormatContext *fmt = nullptr;
+        if (avformat_open_input(&fmt, path.string().c_str(), nullptr, nullptr) < 0)
+            return 0.0;
+        double s = 0.0;
+        if (avformat_find_stream_info(fmt, nullptr) >= 0 && fmt->duration > 0)
+            s = fmt->duration / static_cast<double>(AV_TIME_BASE);
+        avformat_close_input(&fmt);
+        return s;
     }
 
     const std::filesystem::path &playDir()
@@ -197,6 +242,17 @@ namespace
                 complete = m_complete;
             }
             std::error_code ec;
+            // Stop 50: a movie skipped part way through also ends here, so the longer of the saved file and this one
+            // is kept: watching a movie to its end later replaces a skipped one, and a skip never shortens a whole one.
+            const double had = complete ? fileSeconds(m_path) : 0.0;
+            const double now = m_pictureCount * 1001.0 / 30000.0;
+            if (complete && had > 0.0 && had + 0.5 >= now)
+            {
+                std::filesystem::remove(part, ec);
+                std::fprintf(stderr, "[hd-movie] kept %s (%.1f s): this play was %.1f s, no longer\n",
+                             m_path.string().c_str(), had, now);
+                return;
+            }
             if (complete)
             {
                 std::filesystem::remove(m_path, ec);
@@ -621,6 +677,31 @@ namespace
         int oMinY = 1 << 30, oMaxY = -1, oMinX = 1 << 30, oMaxX = -1;
     };
 
+    // ---- Subtitles in both halves (stop 50) ----------------------------------------------------------------------
+    // In each field the movie player draws one half of a picture (even lines, then odd lines the next field) and then
+    // its subtitle layer (sprites, GS context 2), but into the OTHER half: the one the TV shows this field. On a PS2
+    // that is right. Woven whole (patch 0002), the half just drawn has no text yet, so every other line of the
+    // letters was missing (the stripes). Now the subtitle packet is drawn into the half(s) drawn this field instead:
+    // the same packet with every vertex's Y moved by one half (224 rows). (Not by changing XYOFFSET_2: the player
+    // never sets it and relies on the GS reset's 0, so a value read from the stream earlier is stale; the first try
+    // did that and lost the subtitles and the pause screen.) An HD picture covers both halves on the even field, so
+    // then the subtitle goes into both. Fields without a picture (the pause screen) are left alone.
+    // PS2TK_MOVIE_SUBS=off: as before.
+    uint32_t g_subsHalves = 0;      // halves drawn this field: 1 even, 2 odd (both with an HD picture)
+    uint32_t g_subsPointsHalf = 0;  // the half the game's points went to this field (1 / 2)
+    uint64_t g_subsMoved = 0, g_subsFields = 0;
+
+    bool subsFixOn()
+    {
+        static const bool on = []
+        {
+            // Off by default until it is right (stop 50: rows of the letters still missing); =on to test.
+            const char *v = std::getenv("PS2TK_MOVIE_SUBS");
+            return v && std::strcmp(v, "on") == 0;
+        }();
+        return on;
+    }
+
     GifParser g_parser[4];
     Stats g_stats;
     uint64_t g_prim = 0, g_xyoffset[2] = {}, g_frame[2] = {};
@@ -819,6 +900,9 @@ namespace
                          id, static_cast<unsigned long long>(s.oPrim), static_cast<unsigned long long>(s.oFrame),
                          static_cast<unsigned long long>(s.oXyoff), s.oMinX, s.oMaxX, s.oMinY, s.oMaxY,
                          static_cast<unsigned long long>(s.oTop), static_cast<unsigned long long>(s.oBottom));
+        if (!g_fieldOrder.empty())
+            std::fprintf(stderr, "[hd-movie] id %d order %s\n", id, g_fieldOrder.c_str());
+        g_fieldOrder.clear();
         g_stats = Stats{};
         g_calls = 0;
     }
@@ -864,6 +948,10 @@ namespace
 
     void movieEnded(int id)
     {
+        if (g_subsMoved)
+            std::fprintf(stderr, "[hd-movie] movie %d: subtitle packets drawn into the half just drawn: %llu (%llu fields)\n", id,
+                         static_cast<unsigned long long>(g_subsMoved), static_cast<unsigned long long>(g_subsFields));
+        g_subsMoved = g_subsFields = 0;
         if (g_dumper)
         {
             std::unique_ptr<Dumper> d;
@@ -918,6 +1006,8 @@ namespace
         }();
         if (!g_player && whole)
             dodpcsx2::movieHalf(which);
+        g_subsHalves |= which;
+        g_subsPointsHalf = which;
         if (which == 1u)
         {
             if (g_player && g_heldFrame) // two even halves in a row: let the old one go
@@ -932,7 +1022,10 @@ namespace
                 // comes next field and is covered again below.
                 g_heldFrame = g_player->take(index);
                 if (g_heldFrame)
+                {
                     sendHalf(g_heldFrame, 3u, false);
+                    g_subsHalves |= 2u; // the HD picture covered the odd half's subtitle too
+                }
             }
             return;
         }
@@ -956,6 +1049,141 @@ namespace
 
 // Called for every packet handed to PCSX2's GS (pcsx2gs_glue.cpp countedGif), on the game thread, after the packet
 // went to the GS queue: an HD picture queued here lands right after the points it replaces.
+// Stop 50: called for every packet BEFORE it goes to PCSX2's GS (pcsx2gs_glue.cpp countedGif). True = this file
+// sent it (a subtitle packet moved into the half drawn this field); false = the caller sends it as it is.
+bool ps2tkHdMovieGifBefore(int path, const uint8_t *data, uint32_t size)
+{
+    if (path < 1 || path > 3 || g_lastId < 0 || !subsFixOn() || g_subsHalves == 0u || g_subsPointsHalf == 0u)
+        return false;
+    if (g_ps2tkMovieId.load(std::memory_order_relaxed) != g_lastId || g_parser[path].left != 0u || (size % 16u) != 0u)
+        return false;
+    // Is it a subtitle packet: sprites (or other non-point shapes) in context 2 drawn into the picture buffer? Only
+    // whole PACKED / REGLIST tags are read. The Y of each of its vertices is noted (byte offset of the 64-bit word,
+    // first bit of the 16-bit Y), to be moved.
+    struct YField
+    {
+        uint32_t at, bit;
+        bool textured;
+    };
+    std::vector<YField> ys;
+    uint64_t prim = g_prim, frame2 = g_frame[1];
+    bool subtitle = false, other = false;
+    uint32_t pos = 0;
+    while (pos + 16u <= size)
+    {
+        uint64_t lo, hi;
+        std::memcpy(&lo, data + pos, 8);
+        std::memcpy(&hi, data + pos + 8, 8);
+        const uint32_t nloop = static_cast<uint32_t>(lo & 0x7FFFu);
+        const uint32_t flg = static_cast<uint32_t>((lo >> 58) & 3u);
+        uint32_t nreg = static_cast<uint32_t>((lo >> 60) & 0xFu);
+        if (nreg == 0u)
+            nreg = 16u;
+        if ((lo >> 46) & 1u)
+            prim = (lo >> 47) & 0x7FFu;
+        pos += 16u;
+        if (flg >= 2u) // IMAGE: not a subtitle packet
+            return false;
+        const uint32_t words = nloop * nreg;
+        auto vertexReg = [](uint32_t r) { return r == 0x4u || r == 0x5u || r == 0xCu || r == 0xDu; };
+        auto onVertex = [&](uint32_t at, uint32_t bit)
+        {
+            const bool ctx2 = ((prim >> 9) & 1u) != 0u;
+            if ((prim & 7u) != 0u && ctx2 && (frame2 & 0x1FFu) == kPicFbp && ((frame2 >> 16) & 0x3Fu) == kPicFbw)
+            {
+                subtitle = true;
+                ys.push_back(YField{at, bit, ((prim >> 4) & 1u) != 0u});
+            }
+            else
+                other = true;
+        };
+        for (uint32_t i = 0; i < words; ++i)
+        {
+            const uint32_t r = static_cast<uint32_t>((hi >> (4u * (i % nreg))) & 0xFu);
+            if (flg == 0u)
+            {
+                if (pos + 16u > size)
+                    return false;
+                uint64_t dlo, dhi;
+                std::memcpy(&dlo, data + pos, 8);
+                std::memcpy(&dhi, data + pos + 8, 8);
+                if (r == 0x0u)
+                    prim = dlo & 0x7FFu;
+                else if (vertexReg(r))
+                    onVertex(pos, 32u); // PACKED XYZ: Y in bits 32-47
+                else if (r == 0xEu)
+                {
+                    const uint32_t a = static_cast<uint32_t>(dhi & 0xFFu);
+                    if (a == 0x00u)
+                        prim = dlo & 0x7FFu;
+                    else if (a == 0x4Du)
+                        frame2 = dlo;
+                    else if (a == 0x19u || a == 0x41u)
+                        other = true; // the player never sets XYOFFSET_2 / SCISSOR_2 here; leave such a packet alone
+                    else if (vertexReg(a))
+                        onVertex(pos, 16u); // A+D XYZ: Y in bits 16-31
+                }
+                pos += 16u;
+            }
+            else
+            {
+                const uint32_t at = pos + 8u * (i & 1u);
+                if (at + 8u > size)
+                    return false;
+                if (r == 0x0u)
+                {
+                    uint64_t v;
+                    std::memcpy(&v, data + at, 8);
+                    prim = v & 0x7FFu;
+                }
+                else if (vertexReg(r))
+                    onVertex(at, 16u); // REGLIST XYZ: Y in bits 16-31
+                if ((i & 1u) || i + 1u == words)
+                    pos += 16u;
+            }
+        }
+    }
+    if (!subtitle || other)
+        return false;
+
+    // The game drew into the half it shows this field: the other one from this field's points.
+    const uint32_t gameHalf = g_subsPointsHalf == 1u ? 2u : 1u;
+    // Text (textured shapes) in the odd lines' half goes half a line up. The player draws the same text into both
+    // halves at half height; woven, each half shows only every other row of the font, the same rows in both, so
+    // rows were missing from every letter. Half a line up, the odd half holds the rows in between. (Untextured
+    // shapes, such as the fade when a movie is skipped, stay put, so they leave no line at their edge.)
+    static const int32_t kOddTextUp = [] // 12.4 fixed point: -8 = half a line up (PS2TK_MOVIE_SUBS_ODD=<n>, tests)
+    {
+        const char *v = std::getenv("PS2TK_MOVIE_SUBS_ODD");
+        return (v && *v) ? static_cast<int32_t>(std::atoi(v)) : -8;
+    }();
+    for (uint32_t half = 1u; half <= 2u; ++half)
+    {
+        if (!(g_subsHalves & half))
+            continue;
+        // Down one half (into the odd lines' half) or up (even): Y is 12.4 fixed point, one half = 224 rows.
+        const int32_t shift = half == gameHalf ? 0 : (half == 2u ? 1 : -1) * static_cast<int32_t>(kHalf) * 16;
+        const bool oddText = half == 2u && std::any_of(ys.begin(), ys.end(), [](const YField &f) { return f.textured; });
+        if (shift == 0 && !oddText)
+        {
+            dodpcsx2::gif(path, data, size);
+            continue;
+        }
+        std::vector<uint8_t> out(data, data + size);
+        for (const YField &f : ys)
+        {
+            uint64_t v;
+            std::memcpy(&v, &out[f.at], 8);
+            const int32_t y = static_cast<int32_t>((v >> f.bit) & 0xFFFFu) + shift + (half == 2u && f.textured ? kOddTextUp : 0);
+            v = (v & ~(0xFFFFull << f.bit)) | (static_cast<uint64_t>(std::clamp(y, 0, 0xFFFF)) << f.bit);
+            std::memcpy(&out[f.at], &v, 8);
+        }
+        dodpcsx2::gif(path, out.data(), size);
+        ++g_subsMoved;
+    }
+    return true;
+}
+
 void ps2tkHdMovieGif(int path, const uint8_t *data, uint32_t size)
 {
     const int id = g_ps2tkMovieId.load(std::memory_order_relaxed);
@@ -976,7 +1204,31 @@ void ps2tkHdMovieGif(int path, const uint8_t *data, uint32_t size)
     ++g_calls;
     g_pictureDoneInCall = false;
     g_halvesDone.clear();
+    const uint64_t overlayBefore = g_stats.otherPrims;
     parse(g_parser[path], data, size);
+    if (log2On())
+    {
+        if (g_stats.otherPrims != overlayBefore)
+        {
+            g_fieldOrder += 'S';
+            if (g_hexDumps < 6)
+            {
+                ++g_hexDumps;
+                std::fprintf(stderr, "[hd-movie] overlay packet path %d, %u bytes:", path, size);
+                for (uint32_t i = 0; i < size && i < 4096u; i += 16u)
+                {
+                    uint64_t lo, hi;
+                    std::memcpy(&lo, data + i, 8);
+                    std::memcpy(&hi, data + i + 8, 8);
+                    std::fprintf(stderr, "%s%016llx %016llx", (i % 32u) ? "  " : "\n  ", static_cast<unsigned long long>(hi),
+                                 static_cast<unsigned long long>(lo));
+                }
+                std::fprintf(stderr, "\n");
+            }
+        }
+        for (const uint32_t which : g_halvesDone)
+            g_fieldOrder += which == 1u ? 'E' : 'O';
+    }
     for (const uint32_t which : g_halvesDone)
         halfDone(which);
     if (!logOn())
@@ -1005,6 +1257,10 @@ void ps2tkHdMovieField()
 {
     if (g_lastId >= 0 && logOn())
         flushLog(g_lastId);
+    if (g_subsHalves)
+        ++g_subsFields;
+    g_subsHalves = 0;
+    g_subsPointsHalf = 0;
     // The movie can end without another packet: notice it here too.
     if (g_lastId >= 0 && g_ps2tkMovieId.load(std::memory_order_relaxed) < 0)
     {
@@ -1022,4 +1278,33 @@ void ps2tkHdMovieShutdown()
         d = std::move(g_dumper);
     }
     d.reset();
+}
+
+// Stop 50: "Save movies as they play" (Insert menu, live; it takes effect from the next movie).
+void ps2tkHdMovieSaveSet(bool on)
+{
+    g_saveMovies.store(on);
+}
+
+bool ps2tkHdMovieSaving()
+{
+    return !dumpDir().empty();
+}
+
+// Stop 50: how many movies are saved (movies_original) and how many have an HD version (movies_hd), for the menus.
+void ps2tkHdMovieCounts(int &saved, int &hd)
+{
+    saved = hd = 0;
+    std::error_code ec;
+    for (const auto &e : std::filesystem::directory_iterator(exeDir() / "movies_original", ec))
+    {
+        const std::string n = e.path().filename().string();
+        int id = -1;
+        if (std::sscanf(n.c_str(), "movie_%d_original.mkv", &id) == 1 && n.size() == 21u)
+        {
+            ++saved;
+            if (!findHdFile(id).empty())
+                ++hd;
+        }
+    }
 }

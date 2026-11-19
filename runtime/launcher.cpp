@@ -22,6 +22,7 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <shlobj.h>
+#include <dxgi.h>
 
 // Current Windows control looks (common controls 6) for the window's buttons, boxes and lists.
 #pragma comment(lib, "dwmapi.lib")
@@ -29,6 +30,7 @@
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "dxgi.lib")
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
 #include <algorithm>
@@ -174,6 +176,9 @@ namespace
         bool removeBlur = false;            // placeholder (not yet working)
         bool menuCompact = false;           // stop 49: the Insert menu as a side panel
         int menuOpacity = 65;               // stop 49: how solid the Insert menu's backgrounds are, 20..100 %
+        bool saveMovies = false;            // stop 50: save each movie as it plays (movies_original next to the exe)
+        std::string upscaler;               // stop 50: video2x.exe, empty = found by itself
+        std::string upscaleModel = "detail"; // stop 50: detail (realesrgan-plus, slow) / fast (realesr-animevideov3)
         std::string iso;                    // the disc image (UTF-8 path); one on the command line is shown first
         std::string textures;               // an HD texture pack folder (PCSX2's layout), empty = none
     };
@@ -203,6 +208,9 @@ namespace
             else if (k == "remove_blur") s.removeBlur = on;
             else if (k == "menu_compact") s.menuCompact = on;
             else if (k == "menu_opacity") s.menuOpacity = std::clamp(std::atoi(v.c_str()), 20, 100);
+            else if (k == "save_movies") s.saveMovies = on;
+            else if (k == "upscaler") s.upscaler = v;
+            else if (k == "upscale_model") s.upscaleModel = v == "fast" ? "fast" : "detail";
             else if (k == "iso") s.iso = v;
             else if (k == "textures") s.textures = v;
         }
@@ -223,6 +231,9 @@ namespace
             << "remove_blur=" << (s.removeBlur ? 1 : 0) << "\n"
             << "menu_compact=" << (s.menuCompact ? 1 : 0) << "\n"
             << "menu_opacity=" << s.menuOpacity << "\n"
+            << "save_movies=" << (s.saveMovies ? 1 : 0) << "\n"
+            << "upscaler=" << s.upscaler << "\n"
+            << "upscale_model=" << s.upscaleModel << "\n"
             << "iso=" << s.iso << "\n"
             << "textures=" << s.textures << "\n";
     }
@@ -252,6 +263,8 @@ namespace
             set("PS2TK_MONITOR", s.monitor);
         if (s.osd)
             set("PS2TK_OSD", s.osd == 2 ? "2" : "1");
+        if (s.saveMovies)
+            set("PS2TK_SAVE_MOVIES", "on");
         if (const std::string t = texturesInUse(s); !t.empty())
             set("PS2TK_GS_TEXTURES", t);
     }
@@ -376,6 +389,192 @@ namespace
         return GetOpenFileNameW(&o) ? std::wstring(file) : std::wstring();
     }
 
+    // ---- HD movies (stop 50) -----------------------------------------------------------------------------------
+    // Saved movies are movies_original\movie_NN_original.mkv (hd_movies.cpp writes them); HD versions are
+    // movies_hd\movie_NN.<mkv|mp4|...>. The Upscale button runs Video2X (free, by k4yt3x; not shipped with the port)
+    // on every saved movie without an HD version, in its own console window, so the game can be played meanwhile.
+
+    struct MovieCounts
+    {
+        int saved = 0, hd = 0;
+        std::vector<int> todo; // saved, no HD version yet
+    };
+
+    MovieCounts countMovies()
+    {
+        MovieCounts c;
+        std::error_code ec;
+        for (const auto &e : std::filesystem::directory_iterator(exeDir() / L"movies_original", ec))
+        {
+            const std::string n = e.path().filename().string();
+            int id = -1;
+            if (n.size() != 21u || std::sscanf(n.c_str(), "movie_%d_original.mkv", &id) != 1)
+                continue;
+            ++c.saved;
+            char stem[32];
+            std::snprintf(stem, sizeof(stem), "movie_%02d", id);
+            bool hd = false;
+            for (const char *ext : {".mkv", ".mp4", ".mov", ".webm", ".avi"})
+                hd = hd || std::filesystem::is_regular_file(exeDir() / L"movies_hd" / (std::string(stem) + ext), ec);
+            if (hd)
+                ++c.hd;
+            else
+                c.todo.push_back(id);
+        }
+        return c;
+    }
+
+    std::wstring moviesLabel()
+    {
+        const MovieCounts c = countMovies();
+        if (c.saved == 0)
+            return L"No movies saved yet (turn on \"Save movies as they play\" below)";
+        return std::to_wstring(c.saved) + (c.saved == 1 ? L" movie saved, " : L" movies saved, ") + std::to_wstring(c.hd) +
+               L" in HD" + (c.todo.empty() ? L"" : L" (" + std::to_wstring(c.todo.size()) + L" to upscale)");
+    }
+
+    // video2x.exe: the one chosen before, else a "video2x" folder next to the exe or next to its folder.
+    std::filesystem::path findUpscaler(const Settings &s)
+    {
+        std::error_code ec;
+        std::vector<std::filesystem::path> tries;
+        if (!s.upscaler.empty())
+            tries.push_back(std::filesystem::path(wide(s.upscaler)));
+        tries.push_back(exeDir() / L"video2x" / L"video2x.exe");
+        tries.push_back(exeDir().parent_path() / L"video2x" / L"video2x.exe");
+        for (const auto &t : tries)
+            if (std::filesystem::is_regular_file(t, ec))
+                return t;
+        return {};
+    }
+
+    std::wstring pickUpscaler(HWND owner)
+    {
+        wchar_t file[MAX_PATH * 4] = L"";
+        OPENFILENAMEW o{};
+        o.lStructSize = sizeof(o);
+        o.hwndOwner = owner;
+        o.lpstrFilter = L"Video2X (video2x.exe)\0video2x.exe\0Programs (*.exe)\0*.exe\0";
+        o.lpstrFile = file;
+        o.nMaxFile = static_cast<DWORD>(std::size(file));
+        o.lpstrTitle = L"Choose video2x.exe (from Video2X's Windows download, unzipped)";
+        o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+        return GetOpenFileNameW(&o) ? std::wstring(file) : std::wstring();
+    }
+
+    // The video encoder for the HD files: the graphics card's own (fast, small files), else x264 on the CPU.
+    std::string encoderArgs()
+    {
+        UINT vendor = 0;
+        IDXGIFactory1 *f = nullptr;
+        if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&f))))
+        {
+            IDXGIAdapter1 *a = nullptr;
+            if (SUCCEEDED(f->EnumAdapters1(0, &a)))
+            {
+                DXGI_ADAPTER_DESC1 d{};
+                if (SUCCEEDED(a->GetDesc1(&d)))
+                    vendor = d.VendorId;
+                a->Release();
+            }
+            f->Release();
+        }
+        switch (vendor)
+        {
+        case 0x10DE: return "-c hevc_nvenc -e preset=p7 -e cq=18";                       // NVIDIA (tested)
+        case 0x1002: return "-c hevc_amf -e quality=quality -e rc=cqp -e qp_i=18 -e qp_p=20"; // AMD (not tried)
+        case 0x8086: return "-c hevc_qsv -e global_quality=20";                          // Intel (not tried)
+        default: return "-c libx264 -e crf=16 -e preset=medium";
+        }
+    }
+
+    // Writes movies_hd\upscale.cmd and starts it in its own console window. False = nothing started.
+    bool startUpscale(HWND owner, Settings &s)
+    {
+        const MovieCounts c = countMovies();
+        if (c.saved == 0)
+        {
+            MessageBoxW(owner,
+                        L"No movies are saved yet.\n\nTurn on \"Save movies as they play\", play, and each movie is saved "
+                        L"from your disc as it plays. Then come back here to upscale them.",
+                        L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
+            return false;
+        }
+        if (c.todo.empty())
+        {
+            MessageBoxW(owner,
+                        L"Every saved movie already has an HD version in the movies_hd folder.\n\nTo upscale one again, "
+                        L"delete its file there first.",
+                        L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
+            return false;
+        }
+        std::filesystem::path v2x = findUpscaler(s);
+        if (v2x.empty())
+        {
+            const int r = MessageBoxW(owner,
+                                      L"Upscaling uses Video2X, a free program (not part of this port).\n\n"
+                                      L"Yes: choose video2x.exe now (unzip video2x-windows-amd64.zip first; putting the "
+                                      L"\"video2x\" folder next to the game finds it by itself).\n"
+                                      L"No: open Video2X's download page.",
+                                      L"DoC Recomp - Video2X", MB_YESNOCANCEL | MB_ICONQUESTION);
+            if (r == IDNO)
+                ShellExecuteW(owner, L"open", L"https://github.com/k4yt3x/video2x/releases", nullptr, nullptr, SW_SHOWNORMAL);
+            if (r != IDYES)
+                return false;
+            const std::wstring f = pickUpscaler(owner);
+            if (f.empty())
+                return false;
+            v2x = f;
+            s.upscaler = utf8(f);
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(exeDir() / L"movies_hd", ec);
+        const bool fast = s.upscaleModel == "fast";
+        const std::string model = fast ? "realesr-animevideov3" : "realesrgan-plus";
+        const std::string enc = encoderArgs();
+        const std::filesystem::path script = exeDir() / L"movies_hd" / L"upscale.cmd";
+        {
+            std::ofstream out(script, std::ios::trunc | std::ios::binary);
+            out << "@echo off\r\nchcp 65001 >nul\r\ntitle DoC Recomp - upscaling movies\r\n"
+                << "cd /d \"" << utf8(exeDir().wstring()) << "\"\r\n"
+                << "echo Upscaling " << c.todo.size() << " movie(s) 4x with Video2X (Real-ESRGAN, " << model << ").\r\n"
+                << "echo " << (fast ? "About 25 pictures a second on an RTX 4070 SUPER: a few minutes a movie."
+                                    : "About 1.5 pictures a second on an RTX 4070 SUPER: 45 minutes for the opening, 2.5 hours for the prologue.")
+                << "\r\necho Close this window to stop; a movie that was not finished is upscaled again next time.\r\necho.\r\n";
+            int n = 0;
+            for (const int id : c.todo)
+            {
+                char stem[32];
+                std::snprintf(stem, sizeof(stem), "movie_%02d", id);
+                const std::string in = std::string("movies_original\\") + stem + "_original.mkv";
+                const std::string part = std::string("movies_hd\\") + stem + ".part.mkv";
+                const std::string done = std::string("movies_hd\\") + stem + ".mkv";
+                out << "echo [" << ++n << "/" << c.todo.size() << "] " << stem << "\r\n"
+                    << "\"" << utf8(v2x.wstring()) << "\" -i \"" << in << "\" -o \"" << part
+                    << "\" -p realesrgan --realesrgan-model " << model << " -s 4 " << enc << "\r\n"
+                    // Video2X 6.4.0 can crash while closing after writing the whole file (stop 50: exit 139 with all
+                    // 3,720 pictures written), so a file is kept whenever one was written; a short one only means the
+                    // game shows its own picture for the rest of the movie.
+                    << "if exist \"" << part << "\" (move /y \"" << part << "\" \"" << done << "\" >nul & echo " << stem
+                    << " done) else (echo " << stem << " failed)\r\necho.\r\n";
+            }
+            out << "echo Finished. The game plays the HD movies from movies_hd from now on.\r\npause\r\n";
+        }
+        std::wstring cmd = L"cmd.exe /c \"" + script.wstring() + L"\"";
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE | BELOW_NORMAL_PRIORITY_CLASS,
+                            nullptr, exeDir().c_str(), &si, &pi))
+        {
+            MessageBoxW(owner, L"Could not start the upscale.", L"DoC Recomp", MB_OK | MB_ICONERROR);
+            return false;
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        save(s);
+        return true;
+    }
+
     std::wstring pickFolder(HWND owner, const wchar_t *title)
     {
         std::wstring result;
@@ -438,7 +637,7 @@ namespace
     enum : int
     {
         kDisplay = 101, kMonitor, kResolution, kWidescreen, kOsd, kBlur, kShowAtStart, kIsoText, kIsoBrowse, kTexText,
-        kTexBrowse, kTexClear, kPlay = IDOK, kQuit = IDCANCEL
+        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kPlay = IDOK, kQuit = IDCANCEL
     };
 
     std::wstring shownPath(const std::string &p, const wchar_t *none) { return p.empty() ? std::wstring(none) : wide(p); }
@@ -475,6 +674,8 @@ namespace
         s.widescreen = ui.checked[kWidescreen];
         s.osd = ui.checked[kOsd] ? (s.osd == 2 ? 2 : 1) : 0; // the Insert menu chooses compact or detailed
         s.removeBlur = ui.checked[kBlur];
+        s.saveMovies = ui.checked[kSaveMovies];
+        s.upscaleModel = SendDlgItemMessageW(ui.wnd, kUpscaleModel, CB_GETCURSEL, 0, 0) == 1 ? "fast" : "detail";
         s.showAtStart = ui.checked[kShowAtStart];
     }
 
@@ -602,6 +803,13 @@ namespace
                 InvalidateRect(GetDlgItem(h, kTexText), nullptr, TRUE);
                 return 0;
             }
+            if (id == kUpscale)
+            {
+                readControls(ui);
+                if (startUpscale(h, ui.settings))
+                    SetDlgItemTextW(h, kMovieText, L"Upscaling in its own window (you can play meanwhile)");
+                return 0;
+            }
             if (id == kPlay && ui.settings.iso.empty())
             {
                 MessageBoxW(h, L"Choose your disc image first (Browse, next to Game disc).", L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
@@ -695,7 +903,7 @@ namespace
         ui.font = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         ui.bold = CreateFontW(-px(24), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         const int w = px(600), labelW = px(110), field = px(450), x0 = px(20), x1 = x0 + labelW, rowH = px(36);
-        RECT frameRect{0, 0, w, px(466)};
+        RECT frameRect{0, 0, w, px(568)};
         const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         AdjustWindowRectExForDpi(&frameRect, style, FALSE, 0, static_cast<UINT>(ui.dpi));
         RECT work{};
@@ -779,6 +987,18 @@ namespace
              SS_LEFT | SS_PATHELLIPSIS | SS_CENTERIMAGE, x1, y, field - 2 * sb - 2 * gap, px(26), kTexText, nullptr);
         make(L"BUTTON", L"Browse", BS_OWNERDRAW | WS_TABSTOP, x1 + field - 2 * sb - gap, y, sb, px(28), kTexBrowse, nullptr);
         make(L"BUTTON", L"Clear", BS_OWNERDRAW | WS_TABSTOP, x1 + field - sb, y, sb, px(28), kTexClear, nullptr);
+        y += rowH;
+        // Stop 50: HD movies (saved from the disc as they play, upscaled with Video2X).
+        label(L"HD movies");
+        make(L"STATIC", moviesLabel().c_str(), SS_LEFT | SS_ENDELLIPSIS | SS_CENTERIMAGE, x1, y, field - sb - gap, px(26),
+             kMovieText, nullptr);
+        make(L"BUTTON", L"Upscale", BS_OWNERDRAW | WS_TABSTOP, x1 + field - sb, y, sb, px(28), kUpscale, nullptr);
+        y += rowH;
+        label(L"Upscaler");
+        HWND model = combo(kUpscaleModel);
+        SendMessageW(model, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Detailed (Real-ESRGAN plus, slow)"));
+        SendMessageW(model, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Fast (Real-ESRGAN anime video, smoother)"));
+        SendMessageW(model, CB_SETCURSEL, s.upscaleModel == "fast" ? 1 : 0, 0);
         y += rowH + px(8);
 
         auto check = [&](int id, const wchar_t *t, bool on, bool enabled)
@@ -790,6 +1010,7 @@ namespace
         };
         check(kWidescreen, L"Widescreen (16:9)", s.widescreen, true);
         check(kOsd, L"Performance stats (F1 switches compact / detailed / off)", s.osd != 0, true);
+        check(kSaveMovies, L"Save movies as they play (for HD movies; about 400 MB a minute)", s.saveMovies, true);
         check(kBlur, L"Remove the game's blur (coming later)", s.removeBlur, false);
         y += px(4);
         check(kShowAtStart, L"Show this window at every start (hold Shift to see it again)", s.showAtStart, true);
@@ -914,6 +1135,7 @@ Ps2tkMenuSettings ps2tkMenuSettingsLoad()
     m.osd = s.osd;
     m.compact = s.menuCompact;
     m.opacity = s.menuOpacity;
+    m.saveMovies = s.saveMovies;
     m.display = s.display == "window" ? 1 : 0;
     const std::vector<Monitor> list = monitors();
     for (size_t i = 0; i < list.size(); ++i)
@@ -945,6 +1167,7 @@ void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &m)
     s.osd = m.osd;
     s.menuCompact = m.compact;
     s.menuOpacity = std::clamp(m.opacity, 20, 100);
+    s.saveMovies = m.saveMovies;
     s.display = m.display == 1 ? "window" : "borderless";
     const std::vector<Monitor> list = monitors();
     s.monitor = (m.screen > 0 && static_cast<size_t>(m.screen) < list.size()) ? utf8(list[static_cast<size_t>(m.screen)].device) : "";

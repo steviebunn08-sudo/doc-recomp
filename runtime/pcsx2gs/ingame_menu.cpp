@@ -45,6 +45,9 @@ uint32_t ps2tkMenuPadBits();               // ingame_menu_pad.cpp
 void ps2tkMenuNoExitKey();
 extern std::atomic<bool> g_ps2tkMenuOpen;  // stall_watchdog.cpp (no stall reports while the menu holds the game)
 void ps2tkLauncherForgetSettings();        // launcher.cpp: unsets the PS2TK_* it set from settings.ini
+void ps2tkHdMovieSaveSet(bool on);         // hd_movies.cpp (stop 50)
+bool ps2tkHdMovieSaving();
+void ps2tkHdMovieCounts(int &saved, int &hd);
 
 namespace
 {
@@ -91,6 +94,7 @@ namespace
             std::fprintf(stderr, "[menu] restart failed (error %lu)\n", GetLastError());
     }
     bool g_dirty = false;        // settings.ini to be written (by the game thread)
+    int g_moviesSaved = 0, g_moviesHd = 0; // stop 50: counted when the menu opens
     bool g_closeRequest = false; // "Back to the game"
 
     // The live settings, applied as they change.
@@ -98,6 +102,7 @@ namespace
     {
         ps2tkWidescreenSet(v.widescreen);
         g_ps2tkOsdWant.store(v.osd);
+        ps2tkHdMovieSaveSet(v.saveMovies);
     }
 
     bool restartPending(const Ps2tkMenuSettings &v)
@@ -170,6 +175,12 @@ namespace
         "Replaces the game's textures with a high-definition texture pack in PCSX2's format, if you have one. Put it "
         "in a \"textures\" folder next to the game, or choose it in the settings window before the game.\n\nTakes "
         "effect when you next start the game.";
+    const char *const kHelpSaveMovies =
+        "On: each movie is saved from your disc as it plays, to the \"movies_original\" folder next to the game "
+        "(lossless, about 400 MB a minute). A skipped movie is saved up to the skip; watching it to the end later "
+        "replaces it.\n\nUpscale the saved movies with the Upscale button in the settings window before the game (or "
+        "any video upscaler) and the game plays the HD versions from \"movies_hd\" in their place.\n\nChanges from "
+        "the next movie.";
     const char *const kHelpBlur =
         "Turning off the game's own blur filter, for a sharper picture. Planned for a later version.";
     const char *const kHelpStats =
@@ -219,6 +230,15 @@ namespace
                                           ? std::string("No pack found: put one in a \"textures\" folder next to the game.")
                                           : "Pack: " + v.texturesFolder;
             ui->note(where.c_str());
+        }
+        ui->spacing();
+        if (chooseBool(ui, "Save movies as they play", v.saveMovies, "Off", "On", kHelpSaveMovies))
+            applyLive(v);
+        {
+            char line[160];
+            std::snprintf(line, sizeof(line), "%d movie%s saved, %d with an HD version.", g_moviesSaved,
+                          g_moviesSaved == 1 ? "" : "s", g_moviesHd);
+            ui->note(line);
         }
         ui->spacing();
         ui->begin_disabled(1);
@@ -406,6 +426,8 @@ namespace
         // The live ones as they are now (F1, or an environment setting, may differ from the file).
         loaded.widescreen = ps2tkWidescreenActive();
         loaded.osd = g_ps2tkOsdShown.load();
+        loaded.saveMovies = ps2tkHdMovieSaving();
+        ps2tkHdMovieCounts(g_moviesSaved, g_moviesHd);
         g_values = loaded;
         g_tabRequest = g_tab;
         g_focusRow = 0;

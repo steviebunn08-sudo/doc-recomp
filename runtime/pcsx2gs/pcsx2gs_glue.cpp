@@ -70,6 +70,7 @@ extern std::atomic<uint64_t> g_ps2tkGsSwaps, g_ps2tkGsSyncVs, g_ps2tkGsSwapMaxGa
 extern std::atomic<uint32_t> g_ps2tkAudioGaps;
 // Ours (stop 46): HD movies (hd_movies.cpp).
 void ps2tkHdMovieGif(int path, const uint8_t *data, uint32_t sizeBytes);
+bool ps2tkHdMovieGifBefore(int path, const uint8_t *data, uint32_t sizeBytes); // stop 50: subtitles in both halves
 void ps2tkHdMovieField();
 void ps2tkHdMovieReset();
 void ps2tkHdMovieShutdown();
@@ -290,7 +291,8 @@ namespace
     {
         if (path >= 1 && path <= 3)
             g_pathBytes[path].fetch_add(sizeBytes, std::memory_order_relaxed);
-        dodpcsx2::gif(path, data, sizeBytes);
+        if (!ps2tkHdMovieGifBefore(path, data, sizeBytes)) // a movie's subtitle packet may be sent moved
+            dodpcsx2::gif(path, data, sizeBytes);
         ps2tkHdMovieGif(path, data, sizeBytes); // after: an HD picture queued there follows the points it replaces
     }
 

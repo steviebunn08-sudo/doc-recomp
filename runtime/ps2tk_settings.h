@@ -10,6 +10,7 @@ struct Ps2tkMenuSettings
     int osd = 0;                        // stats: 0 off, 1 compact banner, 2 detailed
     bool compact = false;               // the menu as a side panel (on) or over the whole screen (off)
     int opacity = 65;                   // how solid the menu's backgrounds are, 20..100 %
+    bool saveMovies = false;            // stop 50: save each movie as it plays (movies_original), from the next movie
     // At the next start.
     int display = 0;                    // 0 borderless fullscreen, 1 window
     int screen = 0;                     // index into screens (0 = the main screen)
