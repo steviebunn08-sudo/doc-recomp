@@ -40,7 +40,8 @@ Each stage is "done" when it has a checkable result, not just code.
        keys with Keyboard and mouse on Auto, the PS2-pad keys with it Off), the mouse, and the controller plugged in
        (Xbox, DualShock 4, DualSense, Switch Pro, PS2 when none), drawn from Kenney's CC0 Input Prompts silhouettes
        and glyphs, each button labelled with what it does in the game. Still to add: a Configure button to change
-       any input, and presets; stick keys for the keyboard-as-pad (no key moves a stick yet).
+       any input, and presets. **Stick keys for the keyboard-as-pad: done in stop 55** (2026-11-20, playtester: "It works"):
+       W A S D left stick, arrows right stick, I J K L the D-pad, F / R L3 / R3, `settings.ini` `key_*` lines.
      - **Live picture settings in the side panel (later):** upscaler, anti-aliasing, depth of field if we can manage
        it, and lighting that can be changed safely; the side panel is for seeing them change while you set them.
      - **Opening the menu from a controller: done in stop 54** (2026-11-20, playtester: "All good"): the Home
@@ -149,7 +150,7 @@ Each stage is "done" when it has a checkable result, not just code.
      game already shows keyboard prompts when its USB keyboard is in use. Requested
      again in stop 53 (2026-11-20) as the next stop; the controller detection
      (`ps2tkMenuPadKind`) and Kenney's glyphs (`assets/input-prompts/`) are ready.
-     Still open after stop 54 (which did the playtester's other controller asks first).
+     Still open after stop 55 (stops 54 and 55 did the playtester's other controller asks first).
 
 9. **Public release** (only when Armored Wheels decides to go public). A GitHub
    Releases page plus a clear, step-by-step install guide (many recomps lack

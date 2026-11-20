@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-20 (stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
+*Updated at each milestone. Last update: 2026-11-20 (stop 55: with Keyboard and mouse Off the keyboard can walk and aim as a PS2 controller, W A S D the left stick and the arrows the right stick; stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -161,7 +161,12 @@ So the keys and the mouse are the game's own controls, set in its **Options > Co
 - Insert, F1 and F8 stay the port's own keys. While the game has the keyboard, it no longer also works as a PS2
   controller (PS2Recomp patch 0068).
 - **Off:** Insert > Controls > Keyboard and mouse: Off (the keyboard then works as a PS2 controller when no controller
-  is plugged in). `settings.ini` `kbm=auto|off|on`, `PS2TK_KBM=auto|off|on`; `PS2TK_KBM_MOUSE_SPEED=<x>` multiplies
+  is plugged in: stop 55, W A S D left stick (walk), arrows right stick (camera / aim), I J K L the D-pad (I map,
+  J / L items), F L3 (reset camera), R R3 (zoom), X / Space cross, C / Esc circle, Z square, V triangle, Q / E L1 / R1,
+  Left / Right Shift L2 / R2, Enter Start, Tab Select. A stick key pushes the stick all the way. Any of them can be
+  changed with a `settings.ini` line `key_<button>=<key>[,<key>]`, buttons `up down left right cross circle square
+  triangle l1 r1 l2 r2 start select l3 r3 lstick_up ... rstick_right`, keys by name (`W`, `Space`, `Up`, `LShift`,
+  `F5`, `KP0`, `none`, ...); `runtime/pad_keys.cpp`, PS2Recomp patch 0069; names as in PS2Recomp-Fixer's `dod.ini`). `settings.ini` `kbm=auto|off|on`, `PS2TK_KBM=auto|off|on`; `PS2TK_KBM_MOUSE_SPEED=<x>` multiplies
   the mouse movement on top of the game's sensitivity.
 - Approved by the playtester in game, 2026-11-20. With 1vierock's HD texture pack the gold pointer has a faint box
   around it (from the pack's image; gone without the pack).
@@ -213,8 +218,8 @@ corners, each trigger upside down above its bumper (flat edge towards it) with K
 setting Reload and Melee to F11 and F12 (the mouse's side buttons) in the game's Options > Config. The glyphs are in `assets/input-prompts/` (copied next to the exe as
 `resources\input-prompts`); the silhouettes are point lists made from Kenney's SVGs by
 `tools/kenney_controller_shapes.py` (`runtime/pcsx2gs/controller_shapes.h`).
-The tab takes the whole width (no help box). With Keyboard and mouse **Off** no key moves the sticks (W A S D and the
-arrows are the PS2 D-pad, which in this game opens the map and picks items), so walking needs a controller or Auto.
+The tab takes the whole width (no help box). With Keyboard and mouse **Off** it shows the keyboard-as-controller keys
+of stop 55 (W A S D walk, arrows aim, I J K L the D-pad).
 Approved by the playtester in game, 2026-11-20.
 
 **Stats (F1):** F1 goes off -> compact -> detailed -> off (also in the menu, and `PS2TK_OSD=1` / `2`). Compact is a
@@ -644,6 +649,11 @@ which CMake applies to the submodule at configure time:
   `PS2TK_ADMA_MADR=off` = old behaviour. Also logs RPC replies in the F8 capture.
 - `0067-spu2-output-tap.patch` (ours, stop 46): a hook on the SPU2's output (`g_ps2tkPcmTap`), null by default; HD
   movies use it to save each movie's sound with its pictures.
+- `0068-pad-keyboard-off.patch` (ours, stop 52): `g_ps2PadKeyboardOff`, so the keyboard is not also the PS2
+  controller while the game has it as its own USB keyboard.
+- `0069-pad-keyboard-map.patch` (ours, stop 55): the keyboard-as-controller keys become a table the port sets
+  (`ps2PadSetKeyboardMap`), with L3 / R3 and keys for both sticks (full push while held, opposite keys cancel); the
+  defaults are the old layout without stick keys. Stick keys idea from PS2Recomp-Fixer by **She39** (`key_lstick_*`).
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

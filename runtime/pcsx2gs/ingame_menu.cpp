@@ -320,9 +320,9 @@ namespace
         }
         ui->separator_text("Keyboard (as a PS2 controller, with Keyboard and mouse off)");
         static const char *const rows[][2] = {
-            // The keys of external/PS2Recomp ps2_pad.cpp (stop 53: this list had the sticks and L3 / R3, which no key
-            // reaches).
-            {"D-pad", "W A S D or arrow keys"}, {"Cross / Circle", "X or Space / C or Esc"},
+            // The default keys of runtime/pad_keys.cpp (stop 55; settings.ini key_* lines change them).
+            {"Left stick", "W A S D"}, {"Right stick", "Arrow keys"}, {"D-pad", "I J K L"}, {"L3 / R3", "F / R"},
+            {"Cross / Circle", "X or Space / C or Esc"},
             {"Square / Triangle", "Z / V"},     {"L1 / R1", "Q / E"},
             {"L2 / R2", "Left / Right Shift"},  {"Start / Select", "Enter / Tab"},
             {"This menu", "Insert (or a controller's Home)"}, {"Stats", "F1"},

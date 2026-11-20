@@ -1,0 +1,91 @@
+ps2-recomp-toolkit patch 0069 (Dirge of Cerberus stop 55, 2026-11-20; ours, written by Claude, an AI). GPL-3.0.
+The keyboard-as-controller keys (used when no gamepad is connected) become a table a port can set before the game
+starts, ps2PadSetKeyboardMap(buttons[16][2], sticks[8][2]) with raylib key codes, adding L3 / R3 and keys for the
+analog sticks (full push while held, opposite keys together cancel). The defaults are the old fixed layout with no
+stick keys, so nothing changes unless a port sets a map. Stick keys idea from PS2Recomp-Fixer by She39 (dod.ini
+key_lstick_* / key_rstick_*, GPL-3.0); the code here is our own.
+
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+index 92d792e..38a634d 100644
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -14,6 +14,26 @@
+ // also read as the PS2 controller below.
+ std::atomic<bool> g_ps2PadKeyboardOff{false};
+ 
++// Patch 0069 (doc-recomp stop 55): the keyboard-as-controller keys, settable by a port before the game starts
++// (ps2PadSetKeyboardMap). Buttons in the order up down left right cross circle square triangle l1 r1 l2 r2 start
++// select l3 r3; stick directions left up down left right, then right up down left right. Two raylib key codes each,
++// 0 = none. The defaults are the old fixed layout, with no stick keys. Stick keys idea from PS2Recomp-Fixer by She39
++// (dod.ini key_lstick_*: full push while held, opposite keys together cancel).
++namespace
++{
++    int g_padKeyButtons[16][2] = {{KEY_UP, KEY_W}, {KEY_DOWN, KEY_S}, {KEY_LEFT, KEY_A}, {KEY_RIGHT, KEY_D},
++                                  {KEY_X, KEY_SPACE}, {KEY_C, KEY_ESCAPE}, {KEY_Z, KEY_KP_0}, {KEY_V, KEY_KP_1},
++                                  {KEY_Q, 0}, {KEY_E, 0}, {KEY_LEFT_SHIFT, 0}, {KEY_RIGHT_SHIFT, 0},
++                                  {KEY_ENTER, 0}, {KEY_TAB, 0}, {0, 0}, {0, 0}};
++    int g_padKeySticks[8][2] = {};
++}
++
++void ps2PadSetKeyboardMap(const int buttons[16][2], const int sticks[8][2])
++{
++    std::memcpy(g_padKeyButtons, buttons, sizeof(g_padKeyButtons));
++    std::memcpy(g_padKeySticks, sticks, sizeof(g_padKeySticks));
++}
++
+ namespace
+ {
+     constexpr uint8_t kPadAnalogMarker = 0x73;
+@@ -232,34 +252,24 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+     }
+     else if (!g_ps2PadKeyboardOff.load(std::memory_order_relaxed))
+     {
+-        if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
+-            clearBit(PAD_UP);
+-        if (IsKeyDown(KEY_DOWN) || IsKeyDown(KEY_S))
+-            clearBit(PAD_DOWN);
+-        if (IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_A))
+-            clearBit(PAD_LEFT);
+-        if (IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D))
+-            clearBit(PAD_RIGHT);
+-        if (IsKeyDown(KEY_X) || IsKeyDown(KEY_SPACE))
+-            clearBit(PAD_CROSS);
+-        if (IsKeyDown(KEY_C) || IsKeyDown(KEY_ESCAPE))
+-            clearBit(PAD_CIRCLE);
+-        if (IsKeyDown(KEY_Z) || IsKeyDown(KEY_KP_0))
+-            clearBit(PAD_SQUARE);
+-        if (IsKeyDown(KEY_V) || IsKeyDown(KEY_KP_1))
+-            clearBit(PAD_TRIANGLE);
+-        if (IsKeyDown(KEY_Q))
+-            clearBit(PAD_L1);
+-        if (IsKeyDown(KEY_E))
+-            clearBit(PAD_R1);
+-        if (IsKeyDown(KEY_LEFT_SHIFT))
+-            clearBit(PAD_L2);
+-        if (IsKeyDown(KEY_RIGHT_SHIFT))
+-            clearBit(PAD_R2);
+-        if (IsKeyDown(KEY_ENTER))
+-            clearBit(PAD_START);
+-        if (IsKeyDown(KEY_TAB))
+-            clearBit(PAD_SELECT);
++        // Patch 0069: the key table above (ps2PadSetKeyboardMap).
++        static const uint16_t kMasks[16] = {PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_CROSS, PAD_CIRCLE, PAD_SQUARE,
++                                            PAD_TRIANGLE, PAD_L1, PAD_R1, PAD_L2, PAD_R2, PAD_START, PAD_SELECT,
++                                            PAD_L3, PAD_R3};
++        auto held = [](const int keys[2])
++        { return (keys[0] && IsKeyDown(keys[0])) || (keys[1] && IsKeyDown(keys[1])); };
++        for (int i = 0; i < 16; ++i)
++            if (held(g_padKeyButtons[i]))
++                clearBit(kMasks[i]);
++        auto axis = [&held](int negative, int positive) -> uint8_t
++        {
++            const int value = (held(g_padKeySticks[positive]) ? 1 : 0) - (held(g_padKeySticks[negative]) ? 1 : 0);
++            return static_cast<uint8_t>(value < 0 ? 0x00 : value > 0 ? 0xFF : kPadStickCenter);
++        };
++        data[6] = axis(2, 3); // left stick X: left / right
++        data[7] = axis(0, 1); // left stick Y: up / down
++        data[4] = axis(6, 7); // right stick X
++        data[5] = axis(4, 5); // right stick Y
+     }
+ 
+     btns &= ~scriptedInput(data);

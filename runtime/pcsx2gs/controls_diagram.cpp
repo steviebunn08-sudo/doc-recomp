@@ -8,8 +8,9 @@
 // the keyboard and mouse ones in the game's Options > Config; the pictures show the defaults.
 //
 // Keyboard and mouse Auto: the keyboard with the game's own defaults and the mouse beside it. Off: the keyboard as a
-// PS2 controller (external/PS2Recomp ps2_pad.cpp: W A S D and the arrows are the D-pad, X / Space cross, C / Esc
-// circle, Z square, V triangle, Q L1, E R1, Left / Right Shift L2 / R2, Enter Start, Tab Select; no stick keys). Both:
+// PS2 controller (runtime/pad_keys.cpp, stop 55: W A S D left stick, arrows right stick, I J K L the D-pad, F L3,
+// R R3, X / Space cross, C / Esc circle, Z square, V triangle, Q L1, E R1, Left / Right Shift L2 / R2, Enter Start,
+// Tab Select; settings.ini key_* lines change them, the picture shows the defaults). Both:
 // this port's keys (Insert, F1, F8 with PS2TK_FIELD_KEY) and the controller.
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -149,8 +150,10 @@ namespace
     };
     // The keyboard as a PS2 controller (Keyboard and mouse Off), with what the game does with each button.
     const KeyUse kPadKeys[] = {
-        {"W", "Map", false}, {"Up", "Map", false}, {"A", "Pick\nitem", false}, {"Left", "Pick\nitem", false},
-        {"D", "Use\nitem", false}, {"Right", "Use\nitem", false},
+        {"W", "Forward", false}, {"S", "Back", false}, {"A", "Left", false}, {"D", "Right", false},
+        {"Up", "Aim", false}, {"Down", "Aim", false}, {"Left", "Aim", false}, {"Right", "Aim", false},
+        {"I", "Map", false}, {"J", "Pick\nitem", false}, {"L", "Use\nitem", false},
+        {"F", "Reset\ncamera", false}, {"R", "Zoom\nscope", false},
         {"X", "Jump\naction", false}, {"Space", "Jump / action", false}, {"C", "Melee", false}, {"Esc", "Melee", false},
         {"Z", "Crouch\nstand", false}, {"V", "Main\nmenu", false}, {"Q", "Magic", false}, {"E", "Shoot", false},
         {"Shift", "Switch\nweapon", false}, {"RShift", "Reload", false}, {"Enter", "Pause", false},
@@ -507,8 +510,9 @@ void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int pa
                  "on the mouse, we recommend setting them to F11 and F12). Left click + F, "
                  "or Enter + F: end a Limit Break.");
     else
-        ui->note("Coral keys are this port's own. The mouse does nothing with Keyboard and mouse off, and no keys move "
-                 "the sticks yet: to walk, use a controller or set Keyboard and mouse to Auto.");
+        ui->note("Coral keys are this port's own. The keyboard is a PS2 controller here: W A S D the left stick, the "
+                 "arrows the right stick, I J K L the D-pad (I map, J / L items). The mouse does nothing with "
+                 "Keyboard and mouse off. Any key can be changed in settings.ini, e.g. key_l3=G or key_cross=X,Space.");
     ui->spacing();
     ui->begin_canvas(860.0f, 430.0f);
     drawController(ui, 860.0f, padKind, padName);

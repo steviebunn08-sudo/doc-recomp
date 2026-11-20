@@ -182,6 +182,7 @@ namespace
         std::string upscaleModel = "fast"; // stop 50: fast (realesr-animevideov3, the default: playtester saw no difference) / detail (realesrgan-plus, ~18x slower)
         std::string iso;                    // the disc image (UTF-8 path); one on the command line is shown first
         std::string textures;               // an HD texture pack folder (PCSX2's layout), empty = none
+        std::vector<std::string> keyLines;  // stop 55: key_* lines (pad_keys.cpp reads them), written back as they are
     };
 
     std::filesystem::path settingsPath() { return exeDir() / "settings.ini"; }
@@ -215,6 +216,7 @@ namespace
             else if (k == "upscale_model") s.upscaleModel = v == "detail" ? "detail" : "fast";
             else if (k == "iso") s.iso = v;
             else if (k == "textures") s.textures = v;
+            else if (k.rfind("key_", 0) == 0) s.keyLines.push_back(line);
         }
         return s;
     }
@@ -239,6 +241,8 @@ namespace
             << "upscale_model=" << s.upscaleModel << "\n"
             << "iso=" << s.iso << "\n"
             << "textures=" << s.textures << "\n";
+        for (const std::string &line : s.keyLines)
+            out << line << "\n";
     }
 
     std::string texturesInUse(const Settings &s); // below
