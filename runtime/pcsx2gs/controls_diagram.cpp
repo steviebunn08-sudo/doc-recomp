@@ -720,8 +720,27 @@ namespace
                              inHand ? 2.0f : 0.0f);
             const uint32_t align = left ? PCSX2GS_TEXT_RIGHT : 0u;
             // flipGlyph: D-pad down is Kenney's D-pad up drawn upside down (a negative height flips it).
-            const bool drawn = glyphName && *glyphName &&
-                               image(ui, glyphName, left ? tx - gs : tx, ty - gs * 0.5f, gs, flipGlyph);
+            // "@touchpad": a drawn DualSense / DualShock 4 touchpad (Kenney's set here has none; playtest 3 ask).
+            const bool touchpad = glyphName && !std::strcmp(glyphName, "@touchpad");
+            if (touchpad)
+            {
+                // The silhouette's own touchpad hole (its first), scaled to the glyph's width, white with the pad's outline.
+                const int n = L.holeSizes[0];
+                float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+                for (int j = 0; j < n; ++j)
+                {
+                    minX = std::min(minX, L.holes[j * 2]), maxX = std::max(maxX, L.holes[j * 2]);
+                    minY = std::min(minY, L.holes[j * 2 + 1]), maxY = std::max(maxY, L.holes[j * 2 + 1]);
+                }
+                const float f = gs / std::max(1.0f, maxX - minX), gx = left ? tx - gs : tx;
+                const float gy = ty - (maxY - minY) * f * 0.5f;
+                std::vector<float> pad(static_cast<size_t>(n) * 2);
+                for (int j = 0; j < n; ++j)
+                    pad[j * 2] = gx + (L.holes[j * 2] - minX) * f, pad[j * 2 + 1] = gy + (L.holes[j * 2 + 1] - minY) * f;
+                ui->draw_polygon(pad.data(), n, rgba(240, 240, 244), kEdge, 1.5f); // white: a button (playtester)
+            }
+            const bool drawn = touchpad || (glyphName && *glyphName &&
+                                            image(ui, glyphName, left ? tx - gs : tx, ty - gs * 0.5f, gs, flipGlyph));
             const float textX = drawn ? (left ? tx - gs - 6.0f : tx + gs + 6.0f) : tx;
             ui->draw_text(textX, ty - 7.0f, 12.5f, std::strcmp(what, "Nothing") ? kAction : kDim,
                           align | PCSX2GS_TEXT_BOLD | PCSX2GS_TEXT_MIDDLE, what);
@@ -748,7 +767,15 @@ namespace
         row(5, true, dx, dy + dg * 0.35f, bDown, 0, dDown, up.c_str(), true);
         row(6, true, lsx - sg * 0.4f, lsy, 0, 1, "Left stick", s.glyphs[gStickL], false);
         row(7, true, lsx, lsy + sg * 0.4f, bL3, 0, l3, s.glyphs[gStickLPress], false);
-        row(8, true, selX, selY, bSelect, 0, select, kSelectGlyph[k], false);
+        if (k == kPadDualSense || k == kPadDualShock)
+        {
+            // The line and the gold ring go to the touchpad (the silhouette's first hole), its glyph drawn from it.
+            float tpx, tpy;
+            P(32.0f, k == kPadDualSense ? 22.5f : 23.0f, tpx, tpy); // the hole's centre (controller_shapes.h)
+            row(8, true, tpx, tpy, bSelect, 0, select, "@touchpad", false);
+        }
+        else
+            row(8, true, selX, selY, bSelect, 0, select, kSelectGlyph[k], false);
         row(0, false, shoulderR + 2.5f * sc, triggerY[1], bR2, 0, s.r2, s.glyphs[gR2], false);
         row(1, false, shoulderR + 3.5f * sc, bumperY[1], bR1, 0, s.r1, s.glyphs[gR1], false);
         row(2, false, fx[0], fy[0], bTriangle, 0, s.face[0], s.glyphs[gFace0], false);

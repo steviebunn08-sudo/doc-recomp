@@ -1141,6 +1141,15 @@ void ps2tkLauncherForgetSettings()
 // (the disc, show at start, a hand-picked pack folder) is kept as it is.
 std::vector<std::string> ps2tkControlLines(); // pad_options.cpp (stop 56)
 
+// Stop 56: settings.ini's control lines (key_*, pad_*) as they are now, the rest as it is (the game stored its own
+// Config: game_controls.cpp keeps that layout).
+void ps2tkSettingsSaveControls()
+{
+    Settings s = load();
+    s.keyLines = ps2tkControlLines();
+    save(s);
+}
+
 Ps2tkMenuSettings ps2tkMenuSettingsLoad()
 {
     const Settings s = load();

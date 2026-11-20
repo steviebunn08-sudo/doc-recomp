@@ -58,6 +58,7 @@ int ps2tkMenuPadKind(char *name, int size); // ingame_menu_pad.cpp (stop 53)
 bool ps2tkControlsPopupOpen();             // controls_diagram.cpp (stop 56)
 bool ps2tkControlsTakeChanged();
 bool ps2tkGameControlsReady();             // game_controls.cpp (stop 56): the game's own settings, in its memory
+bool ps2tkGameControlsTakeDirty();
 int ps2tkGamePadPresetCount();
 const char *ps2tkGamePadPresetName(int i);
 bool ps2tkGamePadPresetSticks(int i);
@@ -369,6 +370,7 @@ namespace
             if (kbm >= 0)
             {
                 ps2tkGameKbmPresetApply(kbm);
+                g_dirty = true;
                 std::fprintf(stderr, "[controls] keyboard and mouse layout: %s\n", ps2tkGameKbmPresetName(kbm));
             }
         }
@@ -631,6 +633,8 @@ namespace
         Ps2tkMenuSettings copy;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
+            if (ps2tkGameControlsTakeDirty())
+                g_dirty = true; // stop 56: a layout changed in the Controls tab (kept in settings.ini)
             if (!g_dirty)
                 return;
             g_dirty = false;

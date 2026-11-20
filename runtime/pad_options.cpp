@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -29,6 +30,10 @@ uint16_t ps2tkGamePadBitsFor(int index); // game_controls.cpp
 int ps2tkGameActionZoom();
 int ps2tkMenuPadKind(char *name, int size); // ingame_menu_pad.cpp
 std::vector<std::string> ps2tkPadKeyLines(); // pad_keys.cpp
+void ps2tkGameControlsLoadLine(const std::string &hex); // game_controls.cpp
+std::string ps2tkGameControlsLine();
+void ps2tkGameControlsSetPending(int pad, int kbm);
+std::vector<std::string> ps2tkGameControlsPendingLines();
 extern "C" const unsigned char *glfwGetJoystickButtons(int jid, int *count); // GLFW, inside raylib
 
 namespace
@@ -139,6 +144,12 @@ namespace
                     g_sticksSwapped.store(true);
                 else if (line == "pad_zoom=hold")
                     g_zoomHold.store(true);
+                else if (line.rfind("pad_game_tables=", 0) == 0)
+                    ps2tkGameControlsLoadLine(line.substr(16));
+                else if (line.rfind("pad_pending_pad=", 0) == 0)
+                    ps2tkGameControlsSetPending(std::atoi(line.c_str() + 16), -1);
+                else if (line.rfind("pad_pending_kbm=", 0) == 0)
+                    ps2tkGameControlsSetPending(-1, std::atoi(line.c_str() + 16));
             }
             ps2PadSetFilter(&padFilter);
         }
@@ -167,5 +178,9 @@ std::vector<std::string> ps2tkControlLines()
         lines.push_back("pad_sticks=swapped");
     if (g_zoomHold.load())
         lines.push_back("pad_zoom=hold");
+    if (const std::string game = ps2tkGameControlsLine(); !game.empty())
+        lines.push_back(game); // stop 56 playtest 3: the newest layout of the game's own settings
+    for (const std::string &line : ps2tkGameControlsPendingLines())
+        lines.push_back(line);
     return lines;
 }

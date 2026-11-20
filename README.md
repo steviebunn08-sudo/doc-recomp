@@ -238,8 +238,13 @@ Keyboard and mouse Off the keys are the keyboard-as-controller's (kept in `setti
 own options (`runtime/pad_options.cpp`, `settings.ini` `pad_sticks=swapped`, `pad_zoom=hold`, PS2Recomp patch 0070):
 the sticks, the zoom hold, and a DualSense's or DualShock 4's touchpad click as Select. The hotspots and drop-down
 are UI table version 6 (`patches/pcsx2gs/0008`). Approved by the playtester in game, 2026-11-20 ("our new control
-scheme works"; Zoom held and the mouse wheel confirmed too); not yet seen in game: the touchpad, a preset picked
-before the game has loaded its settings.
+scheme works"; Zoom held, the mouse wheel and the touchpad confirmed too). The save files carry their own copy of
+the settings, so the newest layout (picked in the tab, or stored by the game's Config) is also kept in `settings.ini`
+(`pad_game_tables=`, `pad_pending_*`) and put back whenever the game applies its settings; with the menu opened
+during boot the tab edits a stand-in (the game's defaults or that layout) that goes in when the game has its
+settings. The DualSense / DualShock 4 Select row shows the touchpad, drawn white from the silhouette's own touchpad
+hole. Known, for the glyph stop: a change made in the game's own Options > Config does not show in the tab (and an
+action with two buttons shows a blank slot there).
 
 **Stats (F1):** F1 goes off -> compact -> detailed -> off (also in the menu, and `PS2TK_OSD=1` / `2`). Compact is a
 thin dark banner centred across the top, in the layout of Steam's performance overlay: frames per second, frame time,
