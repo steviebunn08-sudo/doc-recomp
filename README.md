@@ -258,8 +258,10 @@ keeps the game's own glyphs. A second button given to an action in the tab gets 
 both; its Config shows the first instead of a blank), and leaving the game's Options > Config now keeps its layout
 instead of the tab's older one. Approved by the playtester in game ("99% of the time"). Known: the "skip" prompt over
 the story movies (IPU) keeps the game's glyph (another texture, not found yet); the Config screen and the tab are not
-yet seen to mirror each other in game; an opening movie that bounced once (playtest 2) was not reproduced and also
-happens without this stop's code.
+yet seen to mirror each other in game; the opening movie bounces and flickers in about a third of runs or more
+(playtest 2, and the playtester saw it in the test runs too), new to the playtester this stop; it also came with
+the prompts off and with the GS DLL built without 0009, but the rest of this stop's port changes were not ruled
+out (next session).
 
 **Stats (F1):** F1 goes off -> compact -> detailed -> off (also in the menu, and `PS2TK_OSD=1` / `2`). Compact is a
 thin dark banner centred across the top, in the layout of Steam's performance overlay: frames per second, frame time,

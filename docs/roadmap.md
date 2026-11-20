@@ -161,9 +161,11 @@ Each stage is "done" when it has a checkable result, not just code.
      not yet seen to mirror each other in game.
    - **Stick dead zone slider (next stop, playtester's ask 2026-11-20).** A dead zone setting for the sticks in the
      Insert menu's Controls tab (and settings.ini), applied in the port's pad filter (pad_options.cpp).
-   - **Opening movie bounce (seen once, playtest 2 of stop 57).** The opening movie's fields were presented ~60 ms
-     late for the rest of it in some runs, with and without stop 57's code; whether that is the bounce the
-     playtester saw is not shown yet (an F8 capture while it bounces would tell).
+   - **Opening movie bounce and flicker (stop 57, first in the queue for the next session).** In about a third of
+     runs or more (playtest 2, and the playtester watched it in the test runs) the opening movie bounces and
+     flickers; the log then shows its fields presented ~60 ms late for the rest of the movie. New to the
+     playtester this stop. It also came with PS2TK_PROMPTS=off and with the GS DLL built without patch 0009, so
+     next: an exact stop 56 build (runtime files from 01d8d41) to see whether stop 57's other port changes cause it.
 
 9. **Public release** (only when Armored Wheels decides to go public). A GitHub
    Releases page plus a clear, step-by-step install guide (many recomps lack
