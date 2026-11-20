@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-20 (stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
+*Updated at each milestone. Last update: 2026-11-20 (stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -176,8 +176,7 @@ on where it stopped. It also works during movies. `runtime/pcsx2gs/ingame_menu.c
 
 - **Tabs** (Q / E, Page Up / Page Down, or LB / RB): **Display** (fullscreen or window, screen, resolution),
   **Graphics** (widescreen, HD textures, save movies, **Remove blur**: off, depth blur, or depth blur and glow, changed at once), **Interface** (stats, compact mode, menu
-  opacity), **Controls** (Keyboard and mouse: Auto / Off; the current keys; a key diagram with glyphs is next, then a
-  controller picture, remapping and presets).
+  opacity), **Controls** (Keyboard and mouse: Auto / Off, and pictures of the controls, below).
 - **Changes at once:** widescreen 16:9 / 4:3, the stats, compact mode, menu opacity. **At the next start:** display,
   screen, resolution, HD textures (marked "restart to apply"). Everything is saved in `settings.ini`, as the settings
   window saves it.
@@ -191,6 +190,24 @@ on where it stopped. It also works during movies. `runtime/pcsx2gs/ingame_menu.c
   A / cross, LB / RB, B / circle or Start closes. Opening it from a controller is not set up yet.
 - Esc no longer closes the whole game (raylib's default quit key; Esc is also Circle on the keyboard).
 - `PS2TK_MENU=off`: no menu.
+
+**The Controls tab (stop 53)** shows the controls as pictures, each key and button labelled with what it does in the
+game: with Keyboard and mouse on **Auto**, a whole keyboard with the game's default keys (W A S D move, Space jump,
+Enter shoot, F magic, R reload, 1-4 weapons, ...) and the mouse beside it (left shoot, right melee, wheel switch
+weapon, press the wheel for the main menu, side buttons F11 / F12 unset); with it **Off**, the keyboard as a PS2
+controller; always, the controller plugged in (R1 shoot, L1 magic, cross jump, ...). The controller picture follows
+the one plugged in: Xbox, PlayStation (DualShock 4), DualSense, Nintendo Switch Pro, or the PS2 pad when none is in
+(found by raylib's name for it), each drawn from **Kenney's Input Prompts** silhouette with Kenney's button glyphs on
+it and beside each action (the mouse's labels too). The port's own keys (Insert, F1, F8 when
+F8 capture is on) are coral; keys the game does not use are faded. The pictures show the game's defaults, not keys
+changed in its Options > Config. They are drawn with new drawing calls in the menu's UI table (version 5: shapes,
+text, key caps, PNG images and filled polygons; `patches/pcsx2gs/0007`, `runtime/pcsx2gs/controls_diagram.cpp`); an
+older `pcsx2gs.dll` shows the old text list. The glyphs are in `assets/input-prompts/` (copied next to the exe as
+`resources\input-prompts`); the silhouettes are point lists made from Kenney's SVGs by
+`tools/kenney_controller_shapes.py` (`runtime/pcsx2gs/controller_shapes.h`).
+The tab takes the whole width (no help box). With Keyboard and mouse **Off** no key moves the sticks (W A S D and the
+arrows are the PS2 D-pad, which in this game opens the map and picks items), so walking needs a controller or Auto.
+Approved by the playtester in game, 2026-11-20.
 
 **Stats (F1):** F1 goes off -> compact -> detailed -> off (also in the menu, and `PS2TK_OSD=1` / `2`). Compact is a
 thin dark banner centred across the top, in the layout of Steam's performance overlay: frames per second, frame time,
@@ -249,6 +266,7 @@ You need your own copy of the game. The tools here read the executable from your
 | `external/kzvu/`, `external/kzipu/` | PCSX2's VU and IPU code packaged as libraries (from KillzoneRecomp), built by `scripts/fetch_pcsx2.ps1` |
 | `patches/ps2recomp/` | Our changes to PS2Recomp, applied in order at configure time |
 | `patches/pcsx2gs/` | Our fixes to PCSX2's GS (from PS2Recomp-Fixer), applied by `scripts/fetch_pcsx2gs.ps1` |
+| `assets/input-prompts/` | Kenney's Input Prompts glyphs (CC0) for the in-game menu's Controls tab, copied next to the exe |
 | `docs/` | Notes and roadmap |
 | `game/` | Your extracted disc files (ignored by git) |
 | `generated/` | Recompiler output (ignored by git) |
@@ -643,7 +661,12 @@ Widescreen (stop 47) uses the values of Gabominated's PCSX2 widescreen patch for
 collection ([PCSX2/pcsx2_patches](https://github.com/PCSX2/pcsx2_patches), `patches/SLUS-21419_44A5FA15.pnach`);
 exclusive fullscreen is PS2Recomp-Fixer's option in `pcsx2gs.dll`. The in-game menu (stop 49) builds on
 PS2Recomp-Fixer's in-game menu interface in `pcsx2gs.dll` (She39); the stats banner follows the layout of Steam's
-performance overlay (no Steam code or art).
+performance overlay (no Steam code or art). What the Controls tab (stop 53) says each button does, and the game's
+default keyboard and mouse keys, come from StrategyWiki's
+[Dirge of Cerberus controls page](https://strategywiki.org/wiki/Dirge_of_Cerberus:_Final_Fantasy_VII/Controls)
+(facts only, written in our own words). The controller silhouettes and the button and mouse glyphs on that tab are
+from [Kenney](https://www.kenney.nl)'s [Input Prompts](https://kenney.nl/assets/input-prompts) 1.5A (CC0; credit is
+not required but given; its licence is in `assets/input-prompts/License.txt`).
 
 The exe is built with libraries from other projects: raylib 5.5 (Ramon Santamaria and contributors, zlib licence),
 Dear ImGui (Omar Cornut and contributors, MIT) and rlImGui (zlib), linked in by PS2Recomp. The DLLs next to the exe

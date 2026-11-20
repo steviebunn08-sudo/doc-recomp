@@ -5,7 +5,7 @@
 // presenting the same picture with the menu over it at 60 Hz, so nothing the player presses reaches the game and its
 // clocks do not move (the EE timeline re-anchors afterwards, as after a long load; the sound pauses because the
 // SPU2 runs on the EE's clock). It is drawn by pcsx2gs.dll's ImGui (pcsx2gs_api.h Pcsx2GsUi, version 4 from
-// patches/pcsx2gs/0005).
+// patches/pcsx2gs/0005; version 5, patch 0007, adds the Controls tab's pictures).
 //
 // Two layouts, the "Compact mode" setting: off = over the whole screen, on = a panel at the left edge (the picture
 // stays visible). Tabs: Display, Graphics, Interface, Controls. Some settings change at once (widescreen, the stats
@@ -52,6 +52,9 @@ void ps2tkLauncherForgetSettings();        // launcher.cpp: unsets the PS2TK_* i
 void ps2tkHdMovieSaveSet(bool on);         // hd_movies.cpp (stop 50)
 bool ps2tkHdMovieSaving();
 void ps2tkHdMovieCounts(int &saved, int &hd);
+struct Pcsx2GsUi;
+void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int padKind, const char *padName); // stop 53
+int ps2tkMenuPadKind(char *name, int size); // ingame_menu_pad.cpp (stop 53)
 
 namespace
 {
@@ -121,6 +124,8 @@ namespace
     // The option in hand (keyboard focus or mouse) and its help: shown in the help column (full screen) or as a
     // tooltip beside the panel (compact). Buttons are drawn after the column, so theirs shows from the next frame.
     std::string g_helpTitle, g_helpText;
+    int g_padKind = 0;        // stop 53: the controller plugged in (ps2tkMenuPadKind), for the Controls tab
+    char g_padName[96] = {};
     std::string g_buttonTitle, g_buttonHelp;
     bool g_compactNow = false;
 
@@ -204,8 +209,9 @@ namespace
         "stays solid.\n\nLeft / Right or drag. Changes at once.";
     const char *const kHelpControls =
         "The keyboard works as a PS2 controller; any Xbox, PlayStation or other controller works as the PS2 pad.\n\n"
-        "Coming later: a picture of the controller you are using with its own button glyphs, what each button does, "
-        "changing any input, and presets.";
+        "With Keyboard and mouse on Auto, the game's own keys and mouse buttons are set in its Options > Config. "
+        "The pictures follow the controller plugged in.\n\nComing later: the game's own button prompts in the glyphs of "
+        "the controller or keyboard you are using, changing any input, and presets.";
 
     void drawDisplay(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
     {
@@ -292,6 +298,18 @@ namespace
             applyLive(v);
         }
         ui->spacing();
+        if (ui->version >= 5u)
+        {
+            // Stop 53: pictures (controls_diagram.cpp), the whole width of the tab (no help box beside them).
+            if (!g_compactNow)
+                ui->note(v.kbm ? "Auto: the game's own keyboard and mouse, plugged in at the first key or click in the game. "
+                                 "A controller always works."
+                               : "Off: the keyboard works as a PS2 controller (when no controller is plugged in); the "
+                                 "game sees no keyboard or mouse.");
+            ui->spacing();
+            ps2tkDrawControlsDiagram(ui, v.kbm != 0, g_compactNow, g_padKind, g_padName);
+            return;
+        }
         if (v.kbm)
         {
             ui->separator_text("Keyboard and mouse (the game's own)");
@@ -301,10 +319,11 @@ namespace
         }
         ui->separator_text("Keyboard (as a PS2 controller, with Keyboard and mouse off)");
         static const char *const rows[][2] = {
-            {"Move", "W A S D"},          {"D-pad", "Arrow keys"},
-            {"Cross / Circle", "X / C"},  {"Square / Triangle", "Z / V"},
-            {"L1 / R1", "Q / E"},         {"L2 / R2", "1 / 3"},
-            {"L3 / R3", "Left Ctrl / Right Ctrl"}, {"Start / Select", "Enter / Right Shift"},
+            // The keys of external/PS2Recomp ps2_pad.cpp (stop 53: this list had the sticks and L3 / R3, which no key
+            // reaches).
+            {"D-pad", "W A S D or arrow keys"}, {"Cross / Circle", "X or Space / C or Esc"},
+            {"Square / Triangle", "Z / V"},     {"L1 / R1", "Q / E"},
+            {"L2 / R2", "Left / Right Shift"},  {"Start / Select", "Enter / Tab"},
             {"This menu", "Insert"},      {"Stats", "F1"},
         };
         for (const auto &row : rows)
@@ -382,7 +401,9 @@ namespace
                 g_helpTitle = buttonTitle.empty() ? kTabNames[i] : buttonTitle;
                 g_helpText = buttonTitle.empty() ? tabHelp[i] : buttonHelp;
                 ui->spacing();
-                if (!v.compact)
+                // Stop 53: the Controls tab's pictures take the whole width.
+                const bool columns = !v.compact && !(i == kTabControls && ui->version >= 5u);
+                if (columns)
                     ui->begin_columns(0.58f, 4);
                 switch (i)
                 {
@@ -391,7 +412,7 @@ namespace
                 case kTabInterface: drawInterface(ui, v); break;
                 default: drawControls(ui, v); break;
                 }
-                if (!v.compact)
+                if (columns)
                     ui->help_column(g_helpTitle.c_str(), g_helpText.c_str());
                 ui->end_tab();
             }
@@ -536,6 +557,8 @@ bool ps2tkMenuVsync(const GSRegisters &regs)
             if (held(VK_CONTROL)) keys |= PCSX2GS_KEY_CTRL;
         }
         const uint32_t pad = front ? ps2tkMenuPadBits() : 0u;
+        char padName[96];
+        const int padKind = ps2tkMenuPadKind(padName, sizeof(padName)); // the Controls tab's picture follows it
         const uint32_t padHit = pad & ~padWas;
         padWas = pad;
         // The pad's back button closes the menu here, so ImGui does not see it.
@@ -549,6 +572,8 @@ bool ps2tkMenuVsync(const GSRegisters &regs)
             tabStep = 1;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
+            g_padKind = padKind;
+            std::memcpy(g_padName, padName, sizeof(g_padName));
             if (tabStep != 0)
             {
                 g_tabRequest = (g_tab + tabStep + kTabCount) % kTabCount;

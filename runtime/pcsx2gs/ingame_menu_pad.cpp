@@ -41,3 +41,45 @@ uint32_t ps2tkMenuPadBits()
     }
     return bits;
 }
+
+// Stop 53: the kind of controller the game reads (pad 0, as PS2Recomp's ps2_pad.cpp), for the Controls tab's picture:
+// 0 none, 1 Xbox, 2 PlayStation (DualShock), 3 DualSense, 4 Nintendo Switch, 5 another kind. name gets the name
+// raylib (GLFW's controller database) gives it.
+int ps2tkMenuPadKind(char *name, int size)
+{
+    if (name && size > 0)
+        name[0] = '\0';
+    if (!IsGamepadAvailable(0))
+        return 0;
+    const char *raw = GetGamepadName(0);
+    char lower[128] = {};
+    for (int i = 0; raw && raw[i] && i < 127; ++i)
+        lower[i] = static_cast<char>(raw[i] >= 'A' && raw[i] <= 'Z' ? raw[i] - 'A' + 'a' : raw[i]);
+    if (name && size > 0 && raw)
+    {
+        int i = 0;
+        for (; raw[i] && i < size - 1; ++i)
+            name[i] = raw[i];
+        name[i] = '\0';
+    }
+    const auto has = [&](const char *word) {
+        for (const char *p = lower; *p; ++p)
+        {
+            const char *a = p, *b = word;
+            while (*a && *b && *a == *b)
+                ++a, ++b;
+            if (!*b)
+                return true;
+        }
+        return false;
+    };
+    if (has("dualsense") || has("ps5"))
+        return 3;
+    if (has("dualshock") || has("ps4") || has("ps3") || has("playstation") || has("sony") || has("wireless controller"))
+        return 2;
+    if (has("switch") || has("nintendo") || has("joy-con") || has("pro controller"))
+        return 4;
+    if (has("xbox") || has("xinput") || has("x-box") || has("microsoft"))
+        return 1;
+    return 5;
+}

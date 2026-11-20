@@ -189,6 +189,10 @@ if(DOC_PCSX2_GS AND WIN32)
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_dir_if_missing.cmake)
         message(STATUS "GS: pcsx2gs.dll will be copied next to the exe")
     endif()
+    # Stop 53: Kenney's Input Prompts (CC0) for the in-game menu's Controls tab, next to the exe.
+    add_custom_command(TARGET doc_recomp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets/input-prompts"
+                "$<TARGET_FILE_DIR:doc_recomp>/resources/input-prompts")
 endif()
 
 if(TARGET rlImGui AND NOT ANDROID)

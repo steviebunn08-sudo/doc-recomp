@@ -1,0 +1,296 @@
+Stop 53 (2026-11-20), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+Pictures in Dirge of Cerberus's in-game menu (Insert), for the Controls tab's keyboard, mouse and controller pictures.
+- The UI table gains version 5: begin_canvas / end_canvas (an area in canvas units, scaled to the column's width),
+  draw_rect (rounded, chosen corners), draw_line, draw_ellipse, draw_triangle, draw_text (aligned, regular or bold
+  Segoe UI), draw_key (a key cap with its label shrunk to fit), draw_image (a PNG loaded once through Windows' WIC and
+  kept as an ImGui user texture, which GSDevice::UpdateImGuiTextures uploads like the font atlas; the textures are
+  dropped before the ImGui context) and draw_polygon (a filled concave polygon and its outline).
+- PCSX2GS_API_VERSION stays 4: the new calls are only at the end of the UI table, so the port reads its version
+  field and falls back to text with an older DLL.
+
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp
+@@ -37,6 +37,10 @@
+ 
+ #define WIN32_LEAN_AND_MEAN
+ #include <Windows.h>
++#include <wincodec.h> // [doc-recomp] patch 0007: images for the menu (draw_image)
++#include <wrl/client.h>
++#include <unordered_map>
++#include "imgui_internal.h" // RegisterUserTexture
+ 
+ namespace
+ {
+@@ -508,13 +512,207 @@ namespace
+         ImGui::PopStyleColor();
+     }
+ 
+-    const Pcsx2GsUi g_ui = {4u, UiBeginWindow, UiEndWindow, UiBeginTabBar, UiEndTabBar, UiBeginTab, UiEndTab, UiText,
++    // [doc-recomp] patch 0007: a canvas for pictures (the Controls tab's keys, mouse and controller). Drawing calls
++    // take canvas units (begin_canvas's width fits the column); colours are RGBA with R in the low byte (ImU32 order).
++    ImVec2 g_canvasOrigin{};
++    float g_canvasScale = 1.0f;
++    bool g_canvasOpen = false;
++    ImVec2 CanvasPoint(float x, float y) { return ImVec2(g_canvasOrigin.x + x * g_canvasScale, g_canvasOrigin.y + y * g_canvasScale); }
++    ImDrawList *CanvasList() { return ImGui::GetWindowDrawList(); }
++    ImDrawFlags CornerFlags(uint32_t corners)
++    {
++        if (corners == 0u)
++            return ImDrawFlags_RoundCornersAll;
++        ImDrawFlags flags = 0;
++        if (corners & 1u) flags |= ImDrawFlags_RoundCornersTopLeft;
++        if (corners & 2u) flags |= ImDrawFlags_RoundCornersTopRight;
++        if (corners & 4u) flags |= ImDrawFlags_RoundCornersBottomLeft;
++        if (corners & 8u) flags |= ImDrawFlags_RoundCornersBottomRight;
++        return flags;
++    }
++    float UiBeginCanvas(float width, float height)
++    {
++        if (g_canvasOpen)
++            return g_canvasScale;
++        width = std::max(1.0f, width);
++        height = std::max(1.0f, height);
++        const float avail = ImGui::GetContentRegionAvail().x;
++        // As wide as the column, but no wider than 1.6 x its units at this text size (a tidy picture on big screens).
++        g_canvasScale = std::max(0.1f, std::min(avail / width, 1.6f * ImGui::GetStyle().FontScaleMain));
++        g_canvasOrigin = ImGui::GetCursorScreenPos();
++        g_canvasOrigin.x += std::floor((avail - width * g_canvasScale) * 0.5f);
++        g_canvasOpen = true;
++        ImGui::Dummy(ImVec2(avail, height * g_canvasScale));
++        return g_canvasScale;
++    }
++    void UiEndCanvas() { g_canvasOpen = false; }
++    void UiDrawRect(float x, float y, float w, float h, float rounding, uint32_t fill, uint32_t line, float thickness,
++                    uint32_t corners)
++    {
++        const ImVec2 a = CanvasPoint(x, y), b = CanvasPoint(x + w, y + h);
++        const float r = rounding * g_canvasScale;
++        if (fill >> 24)
++            CanvasList()->AddRectFilled(a, b, fill, r, CornerFlags(corners));
++        if ((line >> 24) && thickness > 0.0f)
++            CanvasList()->AddRect(a, b, line, r, std::max(1.0f, thickness * g_canvasScale), CornerFlags(corners));
++    }
++    void UiDrawLine(float x1, float y1, float x2, float y2, uint32_t rgba, float thickness)
++    {
++        CanvasList()->AddLine(CanvasPoint(x1, y1), CanvasPoint(x2, y2), rgba, std::max(1.0f, thickness * g_canvasScale));
++    }
++    void UiDrawEllipse(float cx, float cy, float rx, float ry, uint32_t fill, uint32_t line, float thickness)
++    {
++        const ImVec2 c = CanvasPoint(cx, cy), r(rx * g_canvasScale, ry * g_canvasScale);
++        if (fill >> 24)
++            CanvasList()->AddEllipseFilled(c, r, fill);
++        if ((line >> 24) && thickness > 0.0f)
++            CanvasList()->AddEllipse(c, r, line, 0.0f, 0, std::max(1.0f, thickness * g_canvasScale));
++    }
++    void UiDrawTriangle(float x1, float y1, float x2, float y2, float x3, float y3, uint32_t fill, uint32_t line,
++                        float thickness)
++    {
++        const ImVec2 a = CanvasPoint(x1, y1), b = CanvasPoint(x2, y2), c = CanvasPoint(x3, y3);
++        if (fill >> 24)
++            CanvasList()->AddTriangleFilled(a, b, c, fill);
++        if ((line >> 24) && thickness > 0.0f)
++            CanvasList()->AddTriangle(a, b, c, line, std::max(1.0f, thickness * g_canvasScale));
++    }
++    void UiDrawText(float x, float y, float size, uint32_t rgba, uint32_t flags, const char *text)
++    {
++        if (!text || !*text)
++            return;
++        ImFont *font = (flags & PCSX2GS_TEXT_BOLD) && g_menuBold ? g_menuBold : (g_menuFont ? g_menuFont : ImGui::GetFont());
++        const float px = std::max(6.0f, size * g_canvasScale);
++        const ImVec2 extent = font->CalcTextSizeA(px, FLT_MAX, 0.0f, text);
++        ImVec2 p = CanvasPoint(x, y);
++        if (flags & PCSX2GS_TEXT_CENTER) p.x -= extent.x * 0.5f;
++        else if (flags & PCSX2GS_TEXT_RIGHT) p.x -= extent.x;
++        if (flags & PCSX2GS_TEXT_MIDDLE) p.y -= extent.y * 0.5f;
++        CanvasList()->AddText(font, px, ImVec2(std::floor(p.x), std::floor(p.y)), rgba, text);
++    }
++    // [doc-recomp] patch 0007: images (PNG through Windows' WIC), loaded once per path and kept as ImGui user
++    // textures, which the GS device uploads like the font atlas (GSDevice::UpdateImGuiTextures).
++    std::unordered_map<std::string, ImTextureData *> g_images; // nullptr = failed to load
++    ImTextureData *LoadImageTexture(const char *path)
++    {
++        const auto found = g_images.find(path);
++        if (found != g_images.end())
++            return found->second;
++        ImTextureData *tex = nullptr;
++        using Microsoft::WRL::ComPtr;
++        ComPtr<IWICImagingFactory> factory;
++        ComPtr<IWICBitmapDecoder> decoder;
++        ComPtr<IWICBitmapFrameDecode> frame;
++        ComPtr<IWICFormatConverter> converter;
++        UINT width = 0, height = 0;
++        const int wide = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
++        std::wstring wpath(wide > 0 ? wide : 1, L'\0');
++        if (wide > 0)
++            MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath.data(), wide);
++        const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
++        (void)com; // S_FALSE / RPC_E_CHANGED_MODE: COM is already usable on this thread
++        if (wide > 0 &&
++            SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) &&
++            SUCCEEDED(factory->CreateDecoderFromFilename(wpath.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
++                                                         decoder.GetAddressOf())) &&
++            SUCCEEDED(decoder->GetFrame(0, frame.GetAddressOf())) && SUCCEEDED(frame->GetSize(&width, &height)) &&
++            width > 0 && height > 0 && width <= 4096 && height <= 4096 &&
++            SUCCEEDED(factory->CreateFormatConverter(converter.GetAddressOf())) &&
++            SUCCEEDED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr,
++                                            0.0, WICBitmapPaletteTypeCustom)))
++        {
++            tex = IM_NEW(ImTextureData)();
++            tex->Create(ImTextureFormat_RGBA32, static_cast<int>(width), static_cast<int>(height));
++            if (SUCCEEDED(converter->CopyPixels(nullptr, width * 4u, width * height * 4u, static_cast<BYTE *>(tex->GetPixels()))))
++                ImGui::RegisterUserTexture(tex);
++            else
++            {
++                tex->DestroyPixels();
++                IM_DELETE(tex);
++                tex = nullptr;
++            }
++        }
++        g_images.emplace(path, tex);
++        return tex;
++    }
++    void DropImageTextures() // before the ImGui context goes
++    {
++        for (auto &entry : g_images)
++            if (entry.second)
++            {
++                ImGui::UnregisterUserTexture(entry.second);
++                entry.second->DestroyPixels();
++                IM_DELETE(entry.second);
++            }
++        g_images.clear();
++    }
++    void UiDrawPolygon(const float *xy, int count, uint32_t fill, uint32_t line, float thickness)
++    {
++        if (!xy || count < 3)
++            return;
++        std::vector<ImVec2> points(static_cast<size_t>(count));
++        for (int i = 0; i < count; ++i)
++            points[i] = CanvasPoint(xy[i * 2], xy[i * 2 + 1]);
++        if (fill >> 24)
++            CanvasList()->AddConcavePolyFilled(points.data(), count, fill);
++        if ((line >> 24) && thickness > 0.0f)
++            CanvasList()->AddPolyline(points.data(), count, line, std::max(1.0f, thickness * g_canvasScale), ImDrawFlags_Closed);
++    }
++    int UiDrawImage(const char *path, float x, float y, float w, float h, uint32_t tint)
++    {
++        ImTextureData *tex = path && *path ? LoadImageTexture(path) : nullptr;
++        if (!tex)
++            return 0;
++        CanvasList()->AddImage(tex->GetTexRef(), CanvasPoint(x, y), CanvasPoint(x + w, y + h), ImVec2(0.0f, 0.0f),
++                               ImVec2(1.0f, 1.0f), tint ? tint : IM_COL32_WHITE);
++        return 1;
++    }
++    int UiDrawKey(float x, float y, float w, float h, const char *label, uint32_t flags)
++    {
++        // A key cap: a dark rim, a lighter top face, the label centred and shrunk to fit ("\n" = two lines).
++        const ImVec2 a = CanvasPoint(x, y), b = CanvasPoint(x + w, y + h);
++        const float s = g_canvasScale, r = 4.0f * s;
++        const bool port = (flags & PCSX2GS_KEY_PORT) != 0, lit = (flags & PCSX2GS_KEY_LIT) != 0;
++        const bool hovered = ImGui::IsMouseHoveringRect(a, b) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
++        ImDrawList *list = CanvasList();
++        list->AddRectFilled(a, b, port ? IM_COL32(92, 34, 28, 255) : IM_COL32(20, 18, 20, 255), r);
++        const ImVec2 fa(a.x + 2.0f * s, a.y + 1.5f * s), fb(b.x - 2.0f * s, b.y - 4.0f * s);
++        list->AddRectFilled(fa, fb, port ? IM_COL32(150, 58, 44, 255) : lit ? IM_COL32(70, 58, 52, 255) : IM_COL32(52, 48, 50, 255), r * 0.8f);
++        list->AddRect(a, b, hovered || lit ? kGold : IM_COL32(110, 100, 96, 255), r, std::max(1.0f, (hovered ? 2.0f : 1.0f) * s));
++        if (label && *label)
++        {
++            ImFont *font = g_menuBold ? g_menuBold : ImGui::GetFont();
++            const float maxW = fb.x - fa.x - 4.0f * s, maxH = fb.y - fa.y - 2.0f * s;
++            float px = std::min(16.0f * s, maxH);
++            ImVec2 extent = font->CalcTextSizeA(px, FLT_MAX, 0.0f, label);
++            if (extent.x > maxW || extent.y > maxH)
++            {
++                px *= std::min(maxW / std::max(1.0f, extent.x), maxH / std::max(1.0f, extent.y));
++                extent = font->CalcTextSizeA(px, FLT_MAX, 0.0f, label);
++            }
++            // Each line centred on its own.
++            float ly = std::floor((fa.y + fb.y - extent.y) * 0.5f);
++            const char *line = label;
++            while (line)
++            {
++                const char *end = std::strchr(line, '\n');
++                const float lw = font->CalcTextSizeA(px, FLT_MAX, 0.0f, line, end).x;
++                list->AddText(font, px, ImVec2(std::floor((fa.x + fb.x - lw) * 0.5f), ly), IM_COL32(240, 232, 226, 255), line, end);
++                ly += px;
++                line = end ? end + 1 : nullptr;
++            }
++        }
++        return hovered ? 1 : 0;
++    }
++
++    const Pcsx2GsUi g_ui = {5u,UiBeginWindow, UiEndWindow, UiBeginTabBar, UiEndTabBar, UiBeginTab, UiEndTab, UiText,
+                             UiTextWrapped, UiTextDisabled, UiTextColored, UiHeading, UiCheckbox, UiButton, UiSameLine,
+                             UiSeparator, UiSpacing, UiBeginChild, UiEndChild, UiPushId, UiPopId, UiCombo, UiRadio,
+                             UiSmallButton, UiSeparatorText, UiIndent, UiUnindent, UiSetNextWidth, UiBeginDisabled,
+                             UiEndDisabled, UiBeginPanel, UiTooltip, UiBeginScreen, UiBeginTabSelected, UiSelector,
+                             UiWideButton, UiNote, UiFocusNext, UiItemInHand, UiHelpTooltip, UiBeginColumns,
+-                            UiHelpColumn, UiSlider, UiSetOpacity};
++                            UiHelpColumn, UiSlider, UiSetOpacity, UiBeginCanvas, UiEndCanvas, UiDrawRect, UiDrawLine,
++                            UiDrawEllipse, UiDrawTriangle, UiDrawText, UiDrawKey, UiDrawImage, UiDrawPolygon};
+ 
+     // The menu's look ([doc-recomp] patch 0005: the colours of Dirge of Cerberus's settings window, launcher.cpp).
+     void ApplyMenuStyle()
+@@ -988,7 +1186,10 @@ bool ImGuiManager::Initialize()
+ void ImGuiManager::Shutdown(bool clear_state)
+ {
+     if (ImGui::GetCurrentContext())
++    {
++        DropImageTextures(); // [doc-recomp] patch 0007
+         ImGui::DestroyContext();
++    }
+ }
+ 
+ void ImGuiManager::WindowResized()
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h b/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h
+--- a/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h
++++ b/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h
+@@ -48,7 +48,7 @@ typedef struct Pcsx2GsPrivRegs
+     uint64_t siglblid;
+ } Pcsx2GsPrivRegs;
+ 
+-// In-game menu (version 4): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
++// In-game menu (version 5): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
+ // callback set with set_menu runs on the GS thread at every present and builds the menu with these calls (UTF-8
+ // strings; the bool results say "clicked" / "changed" / "open"). Mods will draw their panels with the same table.
+ typedef struct Pcsx2GsUi
+@@ -119,8 +119,38 @@ typedef struct Pcsx2GsUi
+     int (*slider)(const char *label, int *value, int min, int max, int step, const char *format);
+     // How solid the menu's backgrounds are, 0.2 (mostly see-through) to 1 (solid); text and frames stay solid.
+     void (*set_opacity)(float opacity);
++    // version 5 (doc-recomp patch 0007): pictures. begin_canvas reserves a width x height area in canvas units, scaled
++    // to fit the column's width (never above 1.6 x the text scale), and returns the pixels per unit; the draw_* calls
++    // that follow take canvas units (origin top left); end_canvas ends it. fill / line colours are RGBA with R in the
++    // low byte; alpha 0 = not drawn. corners: 0 = all rounded, else bits 1 top left, 2 top right, 4 bottom left,
++    // 8 bottom right.
++    float (*begin_canvas)(float width, float height);
++    void (*end_canvas)(void);
++    void (*draw_rect)(float x, float y, float w, float h, float rounding, uint32_t fill, uint32_t line, float thickness,
++                      uint32_t corners);
++    void (*draw_line)(float x1, float y1, float x2, float y2, uint32_t rgba, float thickness);
++    void (*draw_ellipse)(float cx, float cy, float rx, float ry, uint32_t fill, uint32_t line, float thickness);
++    void (*draw_triangle)(float x1, float y1, float x2, float y2, float x3, float y3, uint32_t fill, uint32_t line,
++                          float thickness);
++    // Text at (x, y), size in units; flags PCSX2GS_TEXT_*.
++    void (*draw_text)(float x, float y, float size, uint32_t rgba, uint32_t flags, const char *text);
++    // A key cap with its label centred and shrunk to fit ("\n" splits lines); flags PCSX2GS_KEY_*. Returns 1 while
++    // the mouse is over it.
++    int (*draw_key)(float x, float y, float w, float h, const char *label, uint32_t flags);
++    // A PNG image (path in UTF-8) stretched over x, y, w, h, tinted (0 = as it is); loaded once and kept. Returns 0
++    // when it could not be loaded (draw something else instead).
++    int (*draw_image)(const char *path, float x, float y, float w, float h, uint32_t tint);
++    // A closed polygon (count points, x and y pairs in canvas units; may be concave, must not cross itself).
++    void (*draw_polygon)(const float *xy, int count, uint32_t fill, uint32_t line, float thickness);
+ } Pcsx2GsUi;
+ 
++enum
++{
++    PCSX2GS_TEXT_CENTER = 1u << 0, PCSX2GS_TEXT_RIGHT = 1u << 1, PCSX2GS_TEXT_MIDDLE = 1u << 2, PCSX2GS_TEXT_BOLD = 1u << 3,
++    PCSX2GS_KEY_PORT = 1u << 0, // the port's own key (coral)
++    PCSX2GS_KEY_LIT = 1u << 1,  // picked out (gold rim)
++};
++
+ enum
+ {
+     PCSX2GS_PANEL_LEFT = 1u << 0,

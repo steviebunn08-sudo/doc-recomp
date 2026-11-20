@@ -50,7 +50,7 @@ typedef struct Pcsx2GsPrivRegs
     uint64_t siglblid;
 } Pcsx2GsPrivRegs;
 
-// In-game menu (version 4): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
+// In-game menu (version 5): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
 // callback set with set_menu runs on the GS thread at every present and builds the menu with these calls (UTF-8
 // strings; the bool results say "clicked" / "changed" / "open"). Mods will draw their panels with the same table.
 typedef struct Pcsx2GsUi
@@ -121,7 +121,37 @@ typedef struct Pcsx2GsUi
     int (*slider)(const char *label, int *value, int min, int max, int step, const char *format);
     // How solid the menu's backgrounds are, 0.2 (mostly see-through) to 1 (solid); text and frames stay solid.
     void (*set_opacity)(float opacity);
+    // version 5 (doc-recomp patch 0007): pictures. begin_canvas reserves a width x height area in canvas units, scaled
+    // to fit the column's width (never above 1.6 x the text scale), and returns the pixels per unit; the draw_* calls
+    // that follow take canvas units (origin top left); end_canvas ends it. fill / line colours are RGBA with R in the
+    // low byte; alpha 0 = not drawn. corners: 0 = all rounded, else bits 1 top left, 2 top right, 4 bottom left,
+    // 8 bottom right.
+    float (*begin_canvas)(float width, float height);
+    void (*end_canvas)(void);
+    void (*draw_rect)(float x, float y, float w, float h, float rounding, uint32_t fill, uint32_t line, float thickness,
+                      uint32_t corners);
+    void (*draw_line)(float x1, float y1, float x2, float y2, uint32_t rgba, float thickness);
+    void (*draw_ellipse)(float cx, float cy, float rx, float ry, uint32_t fill, uint32_t line, float thickness);
+    void (*draw_triangle)(float x1, float y1, float x2, float y2, float x3, float y3, uint32_t fill, uint32_t line,
+                          float thickness);
+    // Text at (x, y), size in units; flags PCSX2GS_TEXT_*.
+    void (*draw_text)(float x, float y, float size, uint32_t rgba, uint32_t flags, const char *text);
+    // A key cap with its label centred and shrunk to fit ("\n" splits lines); flags PCSX2GS_KEY_*. Returns 1 while
+    // the mouse is over it.
+    int (*draw_key)(float x, float y, float w, float h, const char *label, uint32_t flags);
+    // A PNG image (path in UTF-8) stretched over x, y, w, h, tinted (0 = as it is); loaded once and kept. Returns 0
+    // when it could not be loaded (draw something else instead).
+    int (*draw_image)(const char *path, float x, float y, float w, float h, uint32_t tint);
+    // A closed polygon (count points, x and y pairs in canvas units; may be concave, must not cross itself).
+    void (*draw_polygon)(const float *xy, int count, uint32_t fill, uint32_t line, float thickness);
 } Pcsx2GsUi;
+
+enum
+{
+    PCSX2GS_TEXT_CENTER = 1u << 0, PCSX2GS_TEXT_RIGHT = 1u << 1, PCSX2GS_TEXT_MIDDLE = 1u << 2, PCSX2GS_TEXT_BOLD = 1u << 3,
+    PCSX2GS_KEY_PORT = 1u << 0, // the port's own key (coral)
+    PCSX2GS_KEY_LIT = 1u << 1,  // picked out (gold rim)
+};
 
 enum
 {

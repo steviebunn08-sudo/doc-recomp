@@ -36,9 +36,11 @@ Each stage is "done" when it has a checkable result, not just code.
      The game freezes while it is open; Display / Graphics / Interface / Controls tabs; full screen with a help box,
      or a compact side panel with tooltips; menu opacity slider; restart and quit; stats banner on F1 (compact /
      detailed, Steam's layout). Still to add, from the playtester:
-     - **Controls tab (later, "as user-friendly as possible"):** a picture of the controller in use (Xbox, PS4, PS5,
-       keyboard and mouse) with its own glyphs, each button labelled with what it does, a Configure button under it
-       to change any input, and presets.
+     - **Controls tab pictures: done in stop 53** (2026-11-20, playtester: "good"): the keyboard (the game's own
+       keys with Keyboard and mouse on Auto, the PS2-pad keys with it Off), the mouse, and the controller plugged in
+       (Xbox, DualShock 4, DualSense, Switch Pro, PS2 when none), drawn from Kenney's CC0 Input Prompts silhouettes
+       and glyphs, each button labelled with what it does in the game. Still to add: a Configure button to change
+       any input, and presets; stick keys for the keyboard-as-pad (no key moves a stick yet).
      - **Live picture settings in the side panel (later):** upscaler, anti-aliasing, depth of field if we can manage
        it, and lighting that can be changed safely; the side panel is for seeing them change while you set them.
      - Opening the menu from a controller (a button combo); for now only Insert opens it.
@@ -142,7 +144,9 @@ Each stage is "done" when it has a checkable result, not just code.
      preset.
    - **Input auto-detect + matching prompts.** Detect the last-used device and
      swap button glyphs (keyboard / Xbox / PlayStation). Check first whether the
-     game already shows keyboard prompts when its USB keyboard is in use.
+     game already shows keyboard prompts when its USB keyboard is in use. Requested
+     again in stop 53 (2026-11-20) as the next stop; the controller detection
+     (`ps2tkMenuPadKind`) and Kenney's glyphs (`assets/input-prompts/`) are ready.
 
 9. **Public release** (only when Armored Wheels decides to go public). A GitHub
    Releases page plus a clear, step-by-step install guide (many recomps lack
