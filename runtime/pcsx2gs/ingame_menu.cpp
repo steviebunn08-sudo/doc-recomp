@@ -314,9 +314,9 @@ namespace
         "swapped. Swap shoot and reload: R2 shoots, R1 reloads.\n\nOr pick any button in the picture below to give it "
         "another action. Goes into the game's own settings (saved on the memory card with them). Changes at once.";
     const char *const kHelpKbmPreset =
-        "A layout for the keyboard and mouse. Default is the game's own. Modern shooter: right mouse zooms, F melee, "
+        "A layout for the keyboard and mouse. Default is the game's own. Modern shooter: right mouse zooms, "
         "C crouches, G magic, Tab main menu, X and the wheel press reset the camera, mouse Back melee and Forward "
-        "reload. Left-handed: I J K L move, keys on the right of the keyboard. Side buttons: the default with Melee "
+        "reload (R and F do nothing). Left-handed: I J K L move, keys on the right of the keyboard. Side buttons: the default with Melee "
         "on the mouse's Back button and Reload on Forward.\n\nOr pick any key or mouse button in the pictures below. Goes into the game's own settings "
         "(saved on the memory card with them). Changes at once.";
     const char *const kHelpPadKeysPreset =

@@ -231,7 +231,7 @@ mouse 0x4DFA08, found with a RAM dump and diff, `runtime/ram_dump.cpp`, `PS2TK_R
 settings block it applies when, for example, a save is loaded; the port writes both (`runtime/game_controls.cpp`).
 Rows above the pictures: **Controller layout** (Default, Modern shooter: R2 shoot, L2 zoom, R1 switch weapon, square
 reload, circle crouch, R3 melee; Southpaw: the sticks swapped; Swap shoot and reload), **Keyboard and mouse layout**
-(Default, Modern shooter: right mouse zoom, F / mouse Back melee, R / mouse Forward reload, C crouch, G magic, Tab
+(Default, Modern shooter: right mouse zoom, mouse Back melee, mouse Forward reload (R and F free), C crouch, G magic, Tab
 main menu; Left-handed: I J K L move; Side buttons: Melee on mouse Back, Reload on Forward), **Sticks** (normal /
 swapped) and **Zoom / scope** (toggle as the game does, or hold: letting go sends the game a second press). With
 Keyboard and mouse Off the keys are the keyboard-as-controller's (kept in `settings.ini` `key_*` lines). This port's
