@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-20 (stop 56: every key, mouse button and controller button in the Insert menu's Controls tab can be picked to change what it does, straight in the game's own settings, with layout presets, swapped sticks and Zoom held instead of toggled; stop 55: with Keyboard and mouse Off the keyboard can walk and aim as a PS2 controller, W A S D the left stick and the arrows the right stick; stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
+*Updated at each milestone. Last update: 2026-11-20 (stop 57: the game's own button prompts (tutorials, "skip", the item icons) show the glyphs of the controller or keyboard and mouse you used last, for the buttons and keys you bound, with the DualSense / DualShock 4 touchpad for Select; stop 56: every key, mouse button and controller button in the Insert menu's Controls tab can be picked to change what it does, straight in the game's own settings, with layout presets, swapped sticks and Zoom held instead of toggled; stop 55: with Keyboard and mouse Off the keyboard can walk and aim as a PS2 controller, W A S D the left stick and the arrows the right stick; stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -243,8 +243,23 @@ the settings, so the newest layout (picked in the tab, or stored by the game's C
 (`pad_game_tables=`, `pad_pending_*`) and put back whenever the game applies its settings; with the menu opened
 during boot the tab edits a stand-in (the game's defaults or that layout) that goes in when the game has its
 settings. The DualSense / DualShock 4 Select row shows the touchpad, drawn white from the silhouette's own touchpad
-hole. Known, for the glyph stop: a change made in the game's own Options > Config does not show in the tab (and an
-action with two buttons shows a blank slot there).
+hole.
+
+**The game's button prompts (stop 57):** every prompt the game draws (tutorial text, "skip", the item and map
+icons, R1 / L1, START / SELECT, the sticks) is a cell of one HUD texture, and the game always draws the default
+button (its tutorials say so). The port reads each cell as "the action this button does by default" and shows the
+button, key or mouse button the player has for that action now, in the glyphs of the device used last: Kenney's
+Xbox, PlayStation (DualShock 4 / DualSense) or Switch Pro glyphs, the drawn touchpad for Select on a DualSense or
+DualShock 4, and for the keyboard and mouse Kenney's mouse glyphs or white key caps (W A S D for moving, the mouse
+for aiming). The cells are drawn with GDI+ (`runtime/pcsx2gs/button_prompts.cpp`) into an overlay at 8 x the
+texture's size and pasted by PCSX2's GS into the texture it uses, the game's own or an HD pack's
+(`patches/pcsx2gs/0009`). The game itself has no keyboard glyphs, even with its USB keyboard. `PS2TK_PROMPTS=off`
+keeps the game's own glyphs. A second button given to an action in the tab gets an entry of its own (the game reads
+both; its Config shows the first instead of a blank), and leaving the game's Options > Config now keeps its layout
+instead of the tab's older one. Approved by the playtester in game ("99% of the time"). Known: the "skip" prompt over
+the story movies (IPU) keeps the game's glyph (another texture, not found yet); the Config screen and the tab are not
+yet seen to mirror each other in game; an opening movie that bounced once (playtest 2) was not reproduced and also
+happens without this stop's code.
 
 **Stats (F1):** F1 goes off -> compact -> detailed -> off (also in the menu, and `PS2TK_OSD=1` / `2`). Compact is a
 thin dark banner centred across the top, in the layout of Steam's performance overlay: frames per second, frame time,

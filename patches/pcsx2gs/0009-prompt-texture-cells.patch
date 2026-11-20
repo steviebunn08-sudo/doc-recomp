@@ -1,0 +1,334 @@
+Stop 57 (2026-11-20), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+Dirge of Cerberus's button prompts in the glyphs of the device in use: every prompt is a cell of one HUD texture.
+- Export pcsx2gs_doc_prompt_texture(tex0_hash, rgba, width, height, cells, count): the port's overlay image and the
+  cells to take from it (texture texels -> overlay pixels). Any thread; applied at the next frame on the GS thread.
+- GSTextureCache: the hash cache entry of that texture (the game's own upload, or an HD pack's replacement, also one
+  that arrives later through InjectHashCacheTexture) gets a copy, at least the overlay's size, with the cells pasted
+  in (StretchRect, no blending), swapped into the entry and the sources; the original is kept and put back when the
+  overlay is cleared. Palette textures of that hash are expanded to colours (paltex off) so the cells can be pasted.
+- PCSX2GS_API_VERSION stays 4 (a separate export, looked up with GetProcAddress).
+
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+@@ -667,6 +667,15 @@ extern "C" __declspec(dllexport) void pcsx2gs_doc_post_effects(uint32_t off)
+     g_docPostEffectsOff.store(off, std::memory_order_relaxed);
+ }
+ 
++// [doc-recomp] patch 0009 (stop 57): cells of one texture (by its data hash) redrawn from an overlay image (the game's
++// button prompts in the glyphs of the device in use). Any thread; applied on the GS thread (GSTextureCache.cpp).
++void DocPromptSet(uint64_t tex0_hash, const uint32_t* rgba, uint32_t width, uint32_t height, const float* cells, uint32_t count);
++extern "C" __declspec(dllexport) void pcsx2gs_doc_prompt_texture(uint64_t tex0_hash, const uint32_t* rgba, uint32_t width,
++    uint32_t height, const float* cells, uint32_t count)
++{
++    DocPromptSet(tex0_hash, rgba, width, height, cells, count);
++}
++
+ extern "C" __declspec(dllexport) void pcsx2gs_dod_prefetch_scene(uint32_t scene)
+ {
+     GSTextureReplacements::DodRequestScenePrefetch(scene);
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h b/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h
+--- a/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h
++++ b/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h
+@@ -238,6 +238,14 @@ typedef const Pcsx2GsApi *(*Pcsx2GsGetApiFn)(uint32_t version);
+ #define PCSX2GS_DOD_CAPTURE_AB 2u
+ typedef void (*Pcsx2GsDodCaptureFn)(const char *dir, uint32_t frames, uint32_t flags);
+ 
++// [doc-recomp] Separate export pcsx2gs_doc_prompt_texture (patch 0009): the texture whose data hash (PCSX2's TEX0
++// hash, the first part of a dump's name) is tex0_hash is drawn with count cells replaced from rgba (width x height,
++// R in the low byte, PS2 alpha: 0x80 = solid). cells holds count x 8 floats: x0 y0 x1 y1 in the texture's texels,
++// then x0 y0 x1 y1 in rgba's pixels. The rest comes from the texture the GS would use (the game's own or an HD
++// pack's). rgba = NULL or count = 0 puts the plain texture back. Any thread; the data is copied.
++typedef void (*Pcsx2GsDocPromptTextureFn)(uint64_t tex0_hash, const uint32_t *rgba, uint32_t width, uint32_t height,
++                                          const float *cells, uint32_t count);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+--- a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
++++ b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+@@ -14,6 +14,7 @@
+ 
+ #include "common/Console.h"
+ #include <cstdio> // [DoD] stderr notes
++#include <mutex> // [doc-recomp] patch 0009
+ #include <cstdlib>
+ #include <intrin.h>
+ extern "C" char __ImageBase;
+@@ -129,6 +130,7 @@ void GSTextureCache::RemoveAll(bool sources, bool targets, bool hash_cache)
+ 
+ 	if (hash_cache)
+ 	{
++		DocPromptDropAll(); // [doc-recomp] patch 0009: before the entries (some hold its textures) go
+ 		for (auto it : m_hash_cache)
+ 			g_gs_device->Recycle(it.second.texture);
+ 
+@@ -6101,6 +6103,7 @@ void GSTextureCache::IncAge()
+ 	}
+ 
+ 	AgeHashCache();
++	DocPromptFrame(); // [doc-recomp] patch 0009: after the ageing, so a dropped entry is noticed before a new lookup
+ 
+ 	// As of 04/15/2024 this is s et to 60 (just 1 second of targets), which should be fine now as it doesn't destroy targets which haven't been covered.
+ 	//
+@@ -7083,6 +7086,11 @@ GSTextureCache::Source* GSTextureCache::CreateMergedSource(GIFRegTEX0 TEX0, GIFR
+ // This really needs a better home...
+ extern bool FMVstarted;
+ 
++namespace
++{
++	bool DocPromptWanted(u64 hash); // [doc-recomp] patch 0009, below
++}
++
+ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region)
+ {
+ 	// don't bother hashing if we're not dumping or replacing.
+@@ -7097,6 +7105,14 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
+ 	// if dumping/replacing is on, we compute the clut hash regardless, since replacements aren't indexed
+ 	HashCacheKey key{HashCacheKey::Create(TEX0, TEXA, (dump || replace || !paltex) ? clut : nullptr, lod, region)};
+ 
++	// [doc-recomp] patch 0009: the prompt texture is drawn as colours (its cells are pasted in), never as indices.
++	if (paltex && DocPromptWanted(key.TEX0Hash))
++	{
++		paltex = false;
++		can_cache = true;
++		key = HashCacheKey::Create(TEX0, TEXA, clut, lod, region);
++	}
++
+ 	// handle dumping first, this is mostly isolated.
+ 	if (dump)
+ 	{
+@@ -7151,6 +7167,7 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
+ 		// super easy, cache hit. remove paltex if it's a replacement texture.
+ 		GL_CACHE("TC: HC Hit: %" PRIx64 " %" PRIx64 " R-%ux%u", key.TEX0Hash, key.CLUTHash, key.region_width, key.region_height);
+ 		HashCacheEntry* entry = &it->second;
++		DocPromptFix(it->first, *entry); // [doc-recomp] patch 0009
+ 		paltex &= (entry->texture->GetFormat() == GSTexture::Format::UNorm8);
+ 		entry->refcount++;
+ 		return entry;
+@@ -7172,7 +7189,9 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
+ 			paltex = false;
+ 			const HashCacheEntry entry{replacement_tex, 1u, 0u, alpha_minmax, true, true};
+ 			m_hash_cache_replacement_memory_usage += entry.texture->GetMemUsage();
+-			return &m_hash_cache.emplace(key, entry).first->second;
++			const auto placed = m_hash_cache.emplace(key, entry).first;
++			DocPromptFix(placed->first, placed->second); // [doc-recomp] patch 0009
++			return &placed->second;
+ 		}
+ 		else if (
+ 			replacement_texture_pending ||
+@@ -7255,7 +7274,198 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
+ 	// insert into the cache cache, and we're done
+ 	const HashCacheEntry entry{tex, 1u, 0u, alpha_minmax, compute_alpha_minmax, false};
+ 	m_hash_cache_memory_usage += tex->GetMemUsage();
+-	return &m_hash_cache.emplace(key, entry).first->second;
++	const auto placed = m_hash_cache.emplace(key, entry).first;
++	DocPromptFix(placed->first, placed->second); // [doc-recomp] patch 0009
++	return &placed->second;
++}
++
++// [doc-recomp] patch 0009 (stop 57, Dirge of Cerberus): the game's button prompts are cells of one HUD texture. The port
++// (pcsx2gs_doc_prompt_texture) gives an overlay image with the device's glyphs and where each cell goes; the texture
++// the GS would use for it (the game's own upload, or an HD pack's replacement, also one that arrives later) is copied
++// into a new texture, at least the overlay's size, with those cells replaced, and swapped into the hash cache entry
++// and the sources using it. A new overlay re-composes it at the next frame; none puts the plain texture back.
++namespace
++{
++	struct DocPromptPending
++	{
++		u64 hash = 0;
++		std::vector<u32> rgba;
++		u32 width = 0, height = 0;
++		std::vector<float> cells;
++	};
++	std::mutex s_doc_prompt_mutex;
++	DocPromptPending s_doc_prompt_pending;  // under the mutex
++	std::atomic<u32> s_doc_prompt_set{0};  // bumped by each DocPromptSet
++	std::atomic<u64> s_doc_prompt_target{0}; // the hash asked for (read by LookupHashCache before it is applied)
++
++	// GS thread only.
++	u32 s_doc_prompt_applied = 0;
++	u64 s_doc_prompt_hash = 0;
++	GSTexture* s_doc_prompt_overlay = nullptr;
++	std::vector<float> s_doc_prompt_cells;
++	struct DocPromptSlot
++	{
++		GSTexture* original = nullptr;  // the texture the GS made or loaded (ours while composed is in the entry)
++		GSTexture* composed = nullptr;  // in the entry and the sources; nullptr = the original is there
++		bool original_replacement = false;
++		u32 version = 0;
++	};
++	std::unordered_map<GSTextureCache::HashCacheKey, DocPromptSlot, GSTextureCache::HashCacheKeyHash> s_doc_prompt_slots;
++
++	bool DocPromptWanted(u64 hash)
++	{
++		const u64 target = s_doc_prompt_target.load(std::memory_order_relaxed);
++		return target != 0 && target == hash;
++	}
++}
++
++void DocPromptSet(uint64_t tex0_hash, const uint32_t* rgba, uint32_t width, uint32_t height, const float* cells, uint32_t count)
++{
++	const bool on = rgba && width && height && cells && count && tex0_hash;
++	{
++		std::lock_guard<std::mutex> lock(s_doc_prompt_mutex);
++		s_doc_prompt_pending.hash = on ? tex0_hash : 0;
++		s_doc_prompt_pending.width = on ? width : 0;
++		s_doc_prompt_pending.height = on ? height : 0;
++		s_doc_prompt_pending.rgba.assign(on ? rgba : nullptr, on ? rgba + static_cast<size_t>(width) * height : nullptr);
++		s_doc_prompt_pending.cells.assign(on ? cells : nullptr, on ? cells + static_cast<size_t>(count) * 8u : nullptr);
++	}
++	s_doc_prompt_target.store(on ? tex0_hash : 0, std::memory_order_relaxed);
++	s_doc_prompt_set.fetch_add(1, std::memory_order_release);
++}
++
++bool GSTextureCache::DocPromptFix(const HashCacheKey& key, HashCacheEntry& entry)
++{
++	auto sit = s_doc_prompt_slots.find(key);
++	const bool want = s_doc_prompt_overlay && key.TEX0Hash == s_doc_prompt_hash;
++	if (sit == s_doc_prompt_slots.end())
++	{
++		if (!want)
++			return false;
++		sit = s_doc_prompt_slots.emplace(key, DocPromptSlot{}).first;
++	}
++	DocPromptSlot& slot = sit->second;
++	auto account = [this](GSTexture* tex, bool replacement, s64 sign) {
++		const s64 bytes = sign * static_cast<s64>(tex->GetMemUsage());
++		(replacement ? m_hash_cache_replacement_memory_usage : m_hash_cache_memory_usage) += bytes;
++	};
++
++	// A new base: the first use, or the entry's texture was replaced (an HD pack's copy arrived; the old composed one
++	// was recycled by InjectHashCacheTexture). The old original is ours to drop then.
++	if (entry.texture != slot.composed && entry.texture != slot.original)
++	{
++		if (slot.original && slot.composed)
++			g_gs_device->Recycle(slot.original);
++		slot.original = entry.texture;
++		slot.original_replacement = entry.is_replacement;
++		slot.composed = nullptr;
++	}
++
++	if (want && (!slot.composed || slot.version != s_doc_prompt_applied))
++	{
++		const GSVector2i base = slot.original->GetSize();
++		const GSVector2i over = s_doc_prompt_overlay->GetSize();
++		const int w = std::max(base.x, over.x), h = std::max(base.y, over.y);
++		GSTexture* dt = g_gs_device->CreateRenderTarget(w, h, GSTexture::Format::Color, false, false);
++		if (!dt)
++			return false;
++		const GSVector4 full(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
++		g_gs_device->StretchRect(slot.original, GSVector4(0.0f, 0.0f, 1.0f, 1.0f), dt, full, ShaderConvert::COPY,
++			(base.x == w && base.y == h) ? Filter::Nearest : Filter::Biln);
++		// The texture's texels -> this texture's pixels; the overlay's pixels -> its 0..1 coordinates.
++		const float tw = static_cast<float>(1u << key.TEX0.TW), th = static_cast<float>(1u << key.TEX0.TH);
++		const float sx = static_cast<float>(w) / tw, sy = static_cast<float>(h) / th;
++		for (size_t i = 0; i + 8u <= s_doc_prompt_cells.size(); i += 8u)
++		{
++			const float* c = &s_doc_prompt_cells[i];
++			const GSVector4 d(c[0] * sx, c[1] * sy, c[2] * sx, c[3] * sy);
++			const GSVector4 s(c[4] / over.x, c[5] / over.y, c[6] / over.x, c[7] / over.y);
++			g_gs_device->StretchRect(s_doc_prompt_overlay, s, dt, d, ShaderConvert::COPY, Filter::Biln);
++		}
++		GSTexture* old = entry.texture;
++		m_src.SwapTexture(old, dt);
++		account(old, entry.is_replacement, -1);
++		if (old != slot.original)
++			g_gs_device->Recycle(old); // the previous composed one
++		account(dt, true, 1);
++		entry.texture = dt;
++		entry.is_replacement = true;
++		entry.alpha_minmax = {0u, std::max<u8>(entry.alpha_minmax.second, 128u)};
++		entry.valid_alpha_minmax = true;
++		slot.composed = dt;
++		slot.version = s_doc_prompt_applied;
++		static u32 s_composed = 0;
++		if (++s_composed <= 20u || (s_composed % 200u) == 0u)
++			std::fprintf(stderr, "[prompts] texture composed (%u so far): base %dx%d%s, %zu slots\n", s_composed, base.x, base.y,
++				slot.original_replacement ? " HD" : "", s_doc_prompt_slots.size());
++		return true;
++	}
++	if (!want && slot.composed)
++	{
++		m_src.SwapTexture(slot.composed, slot.original);
++		account(slot.composed, true, -1);
++		g_gs_device->Recycle(slot.composed);
++		account(slot.original, slot.original_replacement, 1);
++		entry.texture = slot.original;
++		entry.is_replacement = slot.original_replacement;
++		slot.composed = nullptr;
++	}
++	return false;
++}
++
++void GSTextureCache::DocPromptFrame()
++{
++	const u32 set = s_doc_prompt_set.load(std::memory_order_acquire);
++	if (set != s_doc_prompt_applied)
++	{
++		DocPromptPending p;
++		{
++			std::lock_guard<std::mutex> lock(s_doc_prompt_mutex);
++			p = s_doc_prompt_pending;
++		}
++		s_doc_prompt_applied = set;
++		if (s_doc_prompt_overlay)
++			g_gs_device->Recycle(s_doc_prompt_overlay);
++		s_doc_prompt_overlay = nullptr;
++		s_doc_prompt_hash = p.hash;
++		s_doc_prompt_cells = std::move(p.cells);
++		if (p.hash && !p.rgba.empty())
++		{
++			s_doc_prompt_overlay = g_gs_device->CreateTexture(static_cast<int>(p.width), static_cast<int>(p.height), 1,
++				GSTexture::Format::Color);
++			if (s_doc_prompt_overlay)
++				s_doc_prompt_overlay->Update(GSVector4i(0, 0, static_cast<int>(p.width), static_cast<int>(p.height)),
++					p.rgba.data(), static_cast<int>(p.width * 4u));
++			std::fprintf(stderr, "[prompts] overlay %ux%u, %zu cells for texture %016llx\n", p.width, p.height,
++				s_doc_prompt_cells.size() / 8u, static_cast<unsigned long long>(p.hash));
++		}
++	}
++	for (auto sit = s_doc_prompt_slots.begin(); sit != s_doc_prompt_slots.end();)
++	{
++		const auto it = m_hash_cache.find(sit->first);
++		if (it == m_hash_cache.end())
++		{
++			// The entry was dropped (its texture, composed or not, recycled with it); the original is ours if the
++			// composed one was in the entry.
++			if (sit->second.composed && sit->second.original)
++				g_gs_device->Recycle(sit->second.original);
++			sit = s_doc_prompt_slots.erase(sit);
++			continue;
++		}
++		DocPromptFix(it->first, it->second);
++		if (!sit->second.composed && !(s_doc_prompt_overlay && sit->first.TEX0Hash == s_doc_prompt_hash))
++			sit = s_doc_prompt_slots.erase(sit);
++		else
++			++sit;
++	}
++}
++
++void GSTextureCache::DocPromptDropAll()
++{
++	for (auto& [key, slot] : s_doc_prompt_slots)
++		if (slot.composed && slot.original)
++			g_gs_device->Recycle(slot.original);
++	s_doc_prompt_slots.clear();
+ }
+ 
+ GSTextureCache::HashCacheMap::iterator GSTextureCache::RemoveFromHashCache(HashCacheMap::iterator it)
+diff --git a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.h b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.h
+--- a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.h
++++ b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.h
+@@ -479,6 +479,10 @@ protected:
+ 	HashCacheEntry* LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region);
+ 	HashCacheMap::iterator RemoveFromHashCache(HashCacheMap::iterator it);
+ 	void AgeHashCache();
++	// [doc-recomp] patch 0009 (stop 57): a texture with cells redrawn from the port's overlay (the button prompts).
++	bool DocPromptFix(const HashCacheKey& key, HashCacheEntry& entry);
++	void DocPromptFrame();
++	void DocPromptDropAll();
+ 
+ 	static void PreloadTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, SourceRegion region, GSLocalMemory& mem, bool paltex, GSTexture* tex, u32 level, std::pair<u8, u8>* alpha_minmax);
+ 	static HashType HashTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, SourceRegion region);

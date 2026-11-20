@@ -34,6 +34,8 @@
 extern std::atomic<bool> g_ps2tkMenuOpen; // stall_watchdog.cpp: the Insert menu holds the game
 extern std::atomic<bool> g_ps2PadKeyboardOff; // ps2_pad.cpp (patch 0068)
 bool ps2tkKbmActive();
+extern std::atomic<int64_t> g_ps2tkKbmInputMs; // button_prompts.cpp (stop 57): the keyboard / mouse was used now
+int64_t ps2tkInputNowMs();
 
 namespace
 {
@@ -238,6 +240,8 @@ bool ps2tkKbmTakeMouse(int &dx, int &dy, int &wheel, uint32_t &buttons)
         buttons |= 8u;
     if (down(VK_XBUTTON2))
         buttons |= 16u;
+    if (buttons != 0u || wheel != 0 || std::abs(dx) + std::abs(dy) > 2)
+        g_ps2tkKbmInputMs.store(ps2tkInputNowMs(), std::memory_order_relaxed);
     return true;
 }
 
@@ -282,6 +286,8 @@ void ps2tkKbmKeyboardReport(uint8_t report[8], uint8_t &leds)
         add(0x44);
     if (!down(VK_F12) && down(VK_XBUTTON2))
         add(0x45);
+    if (n > 2 || mods != 0u)
+        g_ps2tkKbmInputMs.store(ps2tkInputNowMs(), std::memory_order_relaxed);
 }
 
 // The main (window) thread, every host frame (dod_pcsx2_gs.cpp hostTick): while the game has the keyboard and mouse,

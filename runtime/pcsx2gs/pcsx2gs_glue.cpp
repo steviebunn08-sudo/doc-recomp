@@ -149,6 +149,13 @@ namespace
                     static const uint64_t count = [] { const char *v = std::getenv("PS2TK_FIELD_KEY_COUNT"); const uint64_t n = v ? std::strtoull(v, nullptr, 10) : 0u; return n ? n : 300u; }();
                     std::fprintf(stderr, "[field-key] F8: next %llu fields into %s\n", static_cast<unsigned long long>(count), dir.c_str());
                     dodpcsx2::requestFieldShots(dir.c_str(), count);
+                    // Stop 57: PS2TK_FIELD_KEY_DRAWS=1 also saves the draw list and PCSX2's dump of each draw (with
+                    // the textures it reads) into <dir>/cap (which texture a prompt over a movie comes from).
+                    static const bool draws = std::getenv("PS2TK_FIELD_KEY_DRAWS") != nullptr;
+                    if (draws && CreateDirectoryA((dir + "/cap").c_str(), nullptr) &&
+                        CreateDirectoryA((dir + "/cap/draws").c_str(), nullptr))
+                        dodpcsx2::requestLineCapture((dir + "/cap").c_str(), false, false,
+                                                     "Dirge of Cerberus SLUS-21419 (F8 capture)");
                 }
             }
             f8Was = f8;

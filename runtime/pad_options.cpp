@@ -29,6 +29,8 @@ void ps2PadSetFilter(void (*filter)(uint16_t &pressed, uint8_t *sticks, bool gam
 uint16_t ps2tkGamePadBitsFor(int index); // game_controls.cpp
 int ps2tkGameActionZoom();
 int ps2tkMenuPadKind(char *name, int size); // ingame_menu_pad.cpp
+extern std::atomic<int64_t> g_ps2tkPadInputMs; // button_prompts.cpp (stop 57)
+int64_t ps2tkInputNowMs();
 std::vector<std::string> ps2tkPadKeyLines(); // pad_keys.cpp
 void ps2tkGameControlsLoadLine(const std::string &hex); // game_controls.cpp
 std::string ps2tkGameControlsLine();
@@ -102,6 +104,15 @@ namespace
     // 8 L2, 9 R2, 10 L1, 11 R1, 12-15 triangle circle cross square); sticks = right X, right Y, left X, left Y.
     void padFilter(uint16_t &pressed, uint8_t *sticks, bool gamepad)
     {
+        // Stop 57: the controller was used now (button_prompts.cpp shows its glyphs).
+        if (gamepad)
+        {
+            bool used = pressed != 0u;
+            for (int i = 0; i < 4 && !used; ++i)
+                used = sticks[i] < 0x80 - 0x30 || sticks[i] > 0x80 + 0x30;
+            if (used)
+                g_ps2tkPadInputMs.store(ps2tkInputNowMs(), std::memory_order_relaxed);
+        }
         if (gamepad && touchpadDown())
             pressed |= 1u;
         if (g_sticksSwapped.load(std::memory_order_relaxed))

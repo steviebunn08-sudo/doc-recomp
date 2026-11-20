@@ -128,6 +128,35 @@ namespace
         }
         return aNone;
     }
+    // Stop 57: a playing entry with two or more buttons becomes one entry per button (same action; the game reads them
+    // all), so the game's own Config shows the first instead of a blank. Layouts from stop 56 had such masks.
+    bool splitMasks(uint8_t *r)
+    {
+        bool split = false;
+        uint32_t n = get32(r, kPadCount);
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            const uint32_t a = kPad + i * 6u;
+            uint16_t mask = get16(r, a);
+            if (r[a + 2] != 0u || actionIndex(r[a + 4], r[a + 3]) <= 0 || (mask & (mask - 1u)) == 0u)
+                continue;
+            const uint16_t first = static_cast<uint16_t>(mask & (~mask + 1u));
+            put16(r, a, first);
+            for (uint16_t rest = static_cast<uint16_t>(mask & ~first); rest != 0u && n < kPadMax;)
+            {
+                const uint16_t bit = static_cast<uint16_t>(rest & (~rest + 1u));
+                rest = static_cast<uint16_t>(rest & ~bit);
+                const uint32_t b = kPad + n * 6u;
+                std::memcpy(r + b, r + a, 6);
+                put16(r, b, bit);
+                ++n;
+            }
+            put32(r, kPadCount, n);
+            split = true;
+        }
+        return split;
+    }
+
     void padSet(uint8_t *r, int bit, int index)
     {
         const uint32_t n = get32(r, kPadCount);
@@ -139,7 +168,16 @@ namespace
         }
         if (index <= aNone || index >= kActionCount || kActions[index].keyboardOnly)
             return;
-        int e = padEntry(r, index);
+        // Stop 57: one button per entry. The game reads an action from every entry it has (any button of the mask), but
+        // its own Config shows an entry's mask as one button and a blank for two, so a second button gets an entry of
+        // its own (an emptied one of the same action first).
+        int e = -1;
+        for (uint32_t i = 0; i < n && e < 0; ++i)
+        {
+            const uint32_t a = kPad + i * 6u;
+            if (r[a + 2] == 0u && actionIndex(r[a + 4], r[a + 3]) == index && get16(r, a) == 0u)
+                e = static_cast<int>(i);
+        }
         if (e < 0 && n < kPadMax)
         {
             const uint32_t a = kPad + n * 6u;
@@ -149,6 +187,8 @@ namespace
             put32(r, kPadCount, n + 1u);
             e = static_cast<int>(n);
         }
+        if (e < 0)
+            e = padEntry(r, index); // the table is full: share the action's entry as before
         if (e >= 0)
         {
             const uint32_t a = kPad + static_cast<uint32_t>(e) * 6u;
@@ -242,6 +282,9 @@ namespace
     constexpr uint32_t kApplyBlock = 0x3D0FE8u, kStoreBlock = 0x3D1040u;
     PS2Runtime::RecompiledFunction g_apply = nullptr, g_store = nullptr;
     std::atomic<uint32_t> g_block{0u}; // the block's address (0 = not seen yet)
+    // Stop 57: the game's Options > Config works on this block (stop 56 logs: stored into on entering, applied on
+    // leaving; the boot block is 0xA07680, a loaded save's 0x4B6300).
+    constexpr uint32_t kConfigBlock = 0x233208u;
     // Playtest 2: a preset picked before the game has its settings in memory (the menu opened at boot) waits here and
     // is applied right after the game applies its block.
     int g_pendingPad = -1, g_pendingKbm = -1;
@@ -298,6 +341,7 @@ namespace
     }
     void changed(uint8_t *r)
     {
+        splitMasks(r);
         takeSnapshot(r);
         writeBlock(r);
         g_iniDirty.store(true);
@@ -437,7 +481,18 @@ namespace
             saved.clear();
         }
         g_apply(rdram, ctx, runtime);
-        if ((g_pendingPad >= 0 || g_pendingKbm >= 0) && ready(rdram))
+        if (g_block.load() == kConfigBlock && ready(rdram))
+        {
+            // Stop 57: leaving the game's Options > Config applies its working copy: that layout is the newest now (the
+            // tab shows it, settings.ini keeps it), instead of the tab's older one being put back over it.
+            splitMasks(rdram);
+            takeSnapshot(rdram);
+            writeBlock(rdram);
+            g_iniDirty.store(true);
+            g_pendingPad = g_pendingKbm = -1;
+            std::fprintf(stderr, "[controls] the game's Config applied its layout (block 0x%x): kept\n", g_block.load());
+        }
+        else if ((g_pendingPad >= 0 || g_pendingKbm >= 0) && ready(rdram))
         {
             if (g_tab.have)
                 putSnapshot(rdram);
@@ -452,6 +507,11 @@ namespace
         else if (g_tab.have && ready(rdram))
         {
             putSnapshot(rdram);
+            if (splitMasks(rdram))
+            {
+                takeSnapshot(rdram);
+                g_iniDirty.store(true);
+            }
             writeBlock(rdram);
             std::fprintf(stderr, "[controls] the game applied its settings block 0x%x: the Controls tab's layout put back\n",
                          g_block.load());
@@ -553,6 +613,31 @@ namespace
 }
 
 bool ps2tkGameControlsReady() { return ready(ram()); }
+// Stop 57: changes whenever any of the three tables changes (the button prompts are drawn again then). Any thread.
+uint32_t ps2tkGameControlsStamp()
+{
+    const uint8_t *r = ram();
+    if (!ready(r))
+        return 0u;
+    // During movies and cutscenes the game cuts the controller table to its two menu entries (0x256710) and puts it
+    // back afterwards: not a change of bindings (rebuilding the prompts at a movie's first fields made it jump).
+    static std::atomic<uint32_t> last{0u};
+    if (get32(r, kPadCount) <= 2u)
+        return last.load();
+    uint32_t h = 2166136261u;
+    const auto add = [&](uint32_t a, uint32_t n) {
+        for (uint32_t i = 0; i < n; ++i)
+            h = (h ^ r[a + i]) * 16777619u;
+    };
+    add(kPadCount, 4u);
+    add(kPad, get32(r, kPadCount) * 6u);
+    add(kKeyCount, 4u);
+    add(kKey, get32(r, kKeyCount) * 4u);
+    add(kMouseCount, 4u);
+    add(kMouse, get32(r, kMouseCount) * 3u);
+    last.store(h | 1u);
+    return h | 1u;
+}
 int ps2tkGameActionCount() { return kActionCount; }
 const char *ps2tkGameActionCap(int index) { return index >= 0 && index < kActionCount ? kActions[index].cap : ""; }
 const char *ps2tkGameActionName(int index) { return index >= 0 && index < kActionCount ? kActions[index].name : ""; }

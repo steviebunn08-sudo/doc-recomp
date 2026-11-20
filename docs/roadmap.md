@@ -155,10 +155,15 @@ Each stage is "done" when it has a checkable result, not just code.
      game already shows keyboard prompts when its USB keyboard is in use. Requested
      again in stop 53 (2026-11-20) as the next stop; the controller detection
      (`ps2tkMenuPadKind`) and Kenney's glyphs (`assets/input-prompts/`) are ready.
-     Still open after stop 56, the playtester's pick for the next stop. Stop 56 found the game's binding tables
-     (game_controls.cpp), so prompts can show the button the player bound. Known: an action given a second button
-     in the Controls tab shows a blank slot in the game's own Config (it shows one button per action); the
-     playtester left that for this stop, as its glyphs are replaced anyway.
+     **Done in stop 57 (2026-11-20):** the HUD texture's prompt cells show the last-used device's glyphs for the
+     player's own bindings (button_prompts.cpp, patches/pcsx2gs/0009); approved ("99% of the time"). Left: the
+     "skip" prompt over the story movies (IPU) keeps the game's glyph; the game's Config and the Controls tab are
+     not yet seen to mirror each other in game.
+   - **Stick dead zone slider (next stop, playtester's ask 2026-11-20).** A dead zone setting for the sticks in the
+     Insert menu's Controls tab (and settings.ini), applied in the port's pad filter (pad_options.cpp).
+   - **Opening movie bounce (seen once, playtest 2 of stop 57).** The opening movie's fields were presented ~60 ms
+     late for the rest of it in some runs, with and without stop 57's code; whether that is the bounce the
+     playtester saw is not shown yet (an F8 capture while it bounces would tell).
 
 9. **Public release** (only when Armored Wheels decides to go public). A GitHub
    Releases page plus a clear, step-by-step install guide (many recomps lack
