@@ -1,0 +1,41 @@
+ps2-recomp-toolkit patch 0070 (Dirge of Cerberus stop 56, 2026-11-20; ours, written by Claude, an AI). GPL-3.0.
+A port's last word on each pad read: ps2PadSetFilter(fn) gets the pressed buttons (PS2 order, set bit = pressed),
+the four stick bytes and whether a gamepad was read, and may change them. DoC uses it for its Controls tab's
+southpaw (sticks swapped), the DualSense touchpad as Select and zoom held instead of toggled.
+
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -34,6 +34,19 @@ void ps2PadSetKeyboardMap(const int buttons[16][2], const int sticks[8][2])
+     std::memcpy(g_padKeySticks, sticks, sizeof(g_padKeySticks));
+ }
+ 
++// Patch 0070 (doc-recomp stop 56): a port's last word on each pad read. The filter gets the buttons (PS2 order, a
++// set bit = pressed: bit 0 select, 3 start, 4 up ... 15 square), the four stick bytes (right X, right Y, left X,
++// left Y) and whether a gamepad was read, and may change them (stick swap, extra buttons, held / toggled actions).
++namespace
++{
++    std::atomic<void (*)(uint16_t &, uint8_t *, bool)> g_padFilter{nullptr};
++}
++
++void ps2PadSetFilter(void (*filter)(uint16_t &pressed, uint8_t *sticks, bool gamepad))
++{
++    g_padFilter.store(filter);
++}
++
+ namespace
+ {
+     constexpr uint8_t kPadAnalogMarker = 0x73;
+@@ -273,6 +286,12 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+     }
+ 
+     btns &= ~scriptedInput(data);
++    if (auto filter = g_padFilter.load(std::memory_order_relaxed))
++    {
++        uint16_t pressed = static_cast<uint16_t>(~btns);
++        filter(pressed, data + 4, useGamepad);
++        btns = static_cast<uint16_t>(~pressed);
++    }
+     data[2] = static_cast<uint8_t>(btns & 0xFF);
+     data[3] = static_cast<uint8_t>(btns >> 8);
+     return true;

@@ -162,6 +162,21 @@ namespace
     }
 }
 
+// Stop 56: the USB usage this file sends for a Windows key code (0 = none), for the zoom hold (usb_hid.cpp).
+int ps2tkKbmUsageForVk(int vk)
+{
+    if (vk >= 'A' && vk <= 'Z')
+        return 0x04 + (vk - 'A');
+    if (vk >= '1' && vk <= '9')
+        return 0x1E + (vk - '1');
+    if (vk == '0')
+        return 0x27;
+    for (const KeyMap &k : kKeys)
+        if (k.vk == vk)
+            return k.usage;
+    return 0;
+}
+
 // Plugged into the game now (on, or auto once used). Any thread.
 bool ps2tkKbmActive()
 {

@@ -50,7 +50,7 @@ typedef struct Pcsx2GsPrivRegs
     uint64_t siglblid;
 } Pcsx2GsPrivRegs;
 
-// In-game menu (version 5): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
+// In-game menu (version 6): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
 // callback set with set_menu runs on the GS thread at every present and builds the menu with these calls (UTF-8
 // strings; the bool results say "clicked" / "changed" / "open"). Mods will draw their panels with the same table.
 typedef struct Pcsx2GsUi
@@ -144,6 +144,14 @@ typedef struct Pcsx2GsUi
     int (*draw_image)(const char *path, float x, float y, float w, float h, uint32_t tint);
     // A closed polygon (count points, x and y pairs in canvas units; may be concave, must not cross itself).
     void (*draw_polygon)(const float *xy, int count, uint32_t fill, uint32_t line, float thickness);
+    // version 6 (doc-recomp patch 0008): picking parts of a picture. canvas_hotspot puts an invisible button over a
+    // canvas rectangle (in a canvas; id unique in it): the mouse, arrow keys and D-pad move between hotspots, a click /
+    // Enter / accept picks it; a gold frame (rounding in units) shows the one in hand. Returns bit 0 in hand, bit 1
+    // picked. open_popup opens the drop-down id; popup_list draws it (call every frame): the items with current
+    // marked; returns the index picked (it closes), -1 while open, -2 when not open (Esc / back / a click outside).
+    int (*canvas_hotspot)(const char *id, float x, float y, float w, float h, float rounding);
+    void (*open_popup)(const char *id);
+    int (*popup_list)(const char *id, const char *title, const char *const *items, int count, int current);
 } Pcsx2GsUi;
 
 enum

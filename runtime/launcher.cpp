@@ -182,7 +182,8 @@ namespace
         std::string upscaleModel = "fast"; // stop 50: fast (realesr-animevideov3, the default: playtester saw no difference) / detail (realesrgan-plus, ~18x slower)
         std::string iso;                    // the disc image (UTF-8 path); one on the command line is shown first
         std::string textures;               // an HD texture pack folder (PCSX2's layout), empty = none
-        std::vector<std::string> keyLines;  // stop 55: key_* lines (pad_keys.cpp reads them), written back as they are
+        std::vector<std::string> keyLines;  // stop 55: key_* lines (pad_keys.cpp reads them), written back as they are;
+                                            // stop 56: and pad_* (pad_options.cpp), both written by the Insert menu
     };
 
     std::filesystem::path settingsPath() { return exeDir() / "settings.ini"; }
@@ -216,7 +217,7 @@ namespace
             else if (k == "upscale_model") s.upscaleModel = v == "detail" ? "detail" : "fast";
             else if (k == "iso") s.iso = v;
             else if (k == "textures") s.textures = v;
-            else if (k.rfind("key_", 0) == 0) s.keyLines.push_back(line);
+            else if (k.rfind("key_", 0) == 0 || k.rfind("pad_", 0) == 0) s.keyLines.push_back(line); // stop 56: pad_*
         }
         return s;
     }
@@ -1138,6 +1139,8 @@ void ps2tkLauncherForgetSettings()
 
 // Stop 49: settings.ini for the in-game (Insert) menu, ingame_menu.cpp. Everything the settings window does not show
 // (the disc, show at start, a hand-picked pack folder) is kept as it is.
+std::vector<std::string> ps2tkControlLines(); // pad_options.cpp (stop 56)
+
 Ps2tkMenuSettings ps2tkMenuSettingsLoad()
 {
     const Settings s = load();
@@ -1194,5 +1197,6 @@ void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &m)
         s.textures = "none";
     else if (s.textures == "none")
         s.textures.clear(); // found by itself again
+    s.keyLines = ps2tkControlLines(); // stop 56: the Controls tab's keys and options as they are now
     save(s);
 }

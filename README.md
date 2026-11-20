@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-20 (stop 55: with Keyboard and mouse Off the keyboard can walk and aim as a PS2 controller, W A S D the left stick and the arrows the right stick; stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
+*Updated at each milestone. Last update: 2026-11-20 (stop 56: every key, mouse button and controller button in the Insert menu's Controls tab can be picked to change what it does, straight in the game's own settings, with layout presets, swapped sticks and Zoom held instead of toggled; stop 55: with Keyboard and mouse Off the keyboard can walk and aim as a PS2 controller, W A S D the left stick and the arrows the right stick; stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -221,6 +221,25 @@ setting Reload and Melee to F11 and F12 (the mouse's side buttons) in the game's
 The tab takes the whole width (no help box). With Keyboard and mouse **Off** it shows the keyboard-as-controller keys
 of stop 55 (W A S D walk, arrows aim, I J K L the D-pad).
 Approved by the playtester in game, 2026-11-20.
+
+**Changing the controls (stop 56):** in the Controls tab, hover a key, a mouse button or a controller button (the
+mouse, the arrow keys or the D-pad; a gold frame, and a gold ring on the controller's button), then click it or press
+Enter / A: a drop-down lists what it can do. The choice goes straight into **the game's own settings** (its Options >
+Config shows it, it goes onto the memory card when the game saves its settings, and a change made in the game's
+Config shows in the tab). The game keeps them in three tables in its memory (controller 0x4DF840, keyboard 0x4DFA70,
+mouse 0x4DFA08, found with a RAM dump and diff, `runtime/ram_dump.cpp`, `PS2TK_RAM_DUMP=<dir>` then Ctrl+F9) and in a
+settings block it applies when, for example, a save is loaded; the port writes both (`runtime/game_controls.cpp`).
+Rows above the pictures: **Controller layout** (Default, Modern shooter: R2 shoot, L2 zoom, R1 switch weapon, square
+reload, circle crouch, R3 melee; Southpaw: the sticks swapped; Swap shoot and reload), **Keyboard and mouse layout**
+(Default, Modern shooter: right mouse zoom, F / mouse Back melee, R / mouse Forward reload, C crouch, G magic, Tab
+main menu; Left-handed: I J K L move; Side buttons: Melee on mouse Back, Reload on Forward), **Sticks** (normal /
+swapped) and **Zoom / scope** (toggle as the game does, or hold: letting go sends the game a second press). With
+Keyboard and mouse Off the keys are the keyboard-as-controller's (kept in `settings.ini` `key_*` lines). This port's
+own options (`runtime/pad_options.cpp`, `settings.ini` `pad_sticks=swapped`, `pad_zoom=hold`, PS2Recomp patch 0070):
+the sticks, the zoom hold, and a DualSense's or DualShock 4's touchpad click as Select. The hotspots and drop-down
+are UI table version 6 (`patches/pcsx2gs/0008`). Approved by the playtester in game, 2026-11-20 ("our new control
+scheme works"); not yet seen in game: Zoom held, the touchpad, which way the wheel goes, a preset picked before the
+game has loaded its settings.
 
 **Stats (F1):** F1 goes off -> compact -> detailed -> off (also in the menu, and `PS2TK_OSD=1` / `2`). Compact is a
 thin dark banner centred across the top, in the layout of Steam's performance overlay: frames per second, frame time,
@@ -654,6 +673,8 @@ which CMake applies to the submodule at configure time:
 - `0069-pad-keyboard-map.patch` (ours, stop 55): the keyboard-as-controller keys become a table the port sets
   (`ps2PadSetKeyboardMap`), with L3 / R3 and keys for both sticks (full push while held, opposite keys cancel); the
   defaults are the old layout without stick keys. Stick keys idea from PS2Recomp-Fixer by **She39** (`key_lstick_*`).
+- `0070-pad-filter.patch` (ours, stop 56): `ps2PadSetFilter`, a port's last word on each pad read (buttons and
+  sticks); DoC uses it for swapped sticks, the touchpad as Select and Zoom held instead of toggled.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

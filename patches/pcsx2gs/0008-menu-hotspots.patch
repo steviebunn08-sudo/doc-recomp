@@ -1,0 +1,137 @@
+Stop 56 (2026-11-20), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+The Controls tab's pictures become controls: each key and button can be picked to choose what it does in the game.
+- The UI table gains version 6: canvas_hotspot (an invisible button over a canvas rectangle, reached with the mouse,
+  the arrow keys or the D-pad through ImGui's navigation, with a gold frame on the one in hand), open_popup and
+  popup_list (a drop-down list of choices, the current one marked and focused when it opens).
+- PCSX2GS_API_VERSION stays 4: the new calls are only at the end of the UI table (the port checks its version).
+
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp
+@@ -517,6 +517,7 @@ namespace
+     ImVec2 g_canvasOrigin{};
+     float g_canvasScale = 1.0f;
+     bool g_canvasOpen = false;
++    ImVec2 g_canvasAfter{}; // [doc-recomp] patch 0008
+     ImVec2 CanvasPoint(float x, float y) { return ImVec2(g_canvasOrigin.x + x * g_canvasScale, g_canvasOrigin.y + y * g_canvasScale); }
+     ImDrawList *CanvasList() { return ImGui::GetWindowDrawList(); }
+     ImDrawFlags CornerFlags(uint32_t corners)
+@@ -543,6 +544,7 @@ namespace
+         g_canvasOrigin.x += std::floor((avail - width * g_canvasScale) * 0.5f);
+         g_canvasOpen = true;
+         ImGui::Dummy(ImVec2(avail, height * g_canvasScale));
++        g_canvasAfter = ImGui::GetCursorScreenPos(); // [doc-recomp] patch 0008: hotspots put the cursor back here
+         return g_canvasScale;
+     }
+     void UiEndCanvas() { g_canvasOpen = false; }
+@@ -705,14 +707,81 @@ namespace
+         return hovered ? 1 : 0;
+     }
+ 
+-    const Pcsx2GsUi g_ui = {5u,UiBeginWindow, UiEndWindow, UiBeginTabBar, UiEndTabBar, UiBeginTab, UiEndTab, UiText,
++    // [doc-recomp] patch 0008 (UI table version 6): parts of a picture that can be picked, and a drop-down list.
++    // A hotspot is an invisible button over a canvas rectangle: the mouse, the arrow keys and the D-pad move between
++    // hotspots (ImGui's navigation finds the nearest one in that direction), a click, Enter or the accept button picks
++    // it. The gold frame shows the one in hand.
++    ImVec2 g_popupAnchor{};
++    int UiCanvasHotspot(const char *id, float x, float y, float w, float h, float rounding)
++    {
++        if (!g_canvasOpen || !id)
++            return 0;
++        const ImVec2 a = CanvasPoint(x, y), b = CanvasPoint(x + w, y + h);
++        ImGui::SetCursorScreenPos(a);
++        const bool pressed = ImGui::InvisibleButton(id, ImVec2(std::max(1.0f, b.x - a.x), std::max(1.0f, b.y - a.y)));
++        const bool inHand = ItemInHand();
++        if (inHand)
++            CanvasList()->AddRect(ImVec2(a.x - 2.0f, a.y - 2.0f), ImVec2(b.x + 2.0f, b.y + 2.0f), kGold,
++                                  rounding * g_canvasScale + 2.0f, 2.5f);
++        ImGui::SetCursorScreenPos(g_canvasAfter);
++        if (pressed)
++            g_popupAnchor = ImVec2(a.x, b.y + 4.0f);
++        return (inHand ? 1 : 0) | (pressed ? 2 : 0);
++    }
++    void UiOpenPopup(const char *id)
++    {
++        if (id)
++            ImGui::OpenPopup(id);
++    }
++    // The list opened with open_popup(id): returns the index picked (the popup closes), -1 while it stays open,
++    // -2 when it is not open (closed with Esc / the back button / a click outside).
++    int UiPopupList(const char *id, const char *title, const char *const *items, int count, int current)
++    {
++        if (!id || !ImGui::IsPopupOpen(id))
++            return -2;
++        const ImVec2 display = ImGui::GetIO().DisplaySize;
++        ImGui::SetNextWindowPos(ImVec2(std::min(g_popupAnchor.x, display.x - 20.0f * ImGui::GetFontSize()),
++                                       std::min(g_popupAnchor.y, display.y * 0.5f)), ImGuiCond_Appearing);
++        ImGui::SetNextWindowSizeConstraints(ImVec2(ImGui::GetFontSize() * 12.0f, 0.0f),
++                                            ImVec2(FLT_MAX, display.y * 0.45f));
++        if (!ImGui::BeginPopup(id))
++            return -2;
++        if (title && *title)
++        {
++            ImGui::PushStyleColor(ImGuiCol_Text, kGold);
++            ImGui::TextUnformatted(title);
++            ImGui::PopStyleColor();
++            ImGui::Separator();
++        }
++        int picked = -1;
++        for (int i = 0; i < count; ++i)
++        {
++            ImGui::PushID(i);
++            const bool selected = i == current;
++            if (ImGui::Selectable(items[i] ? items[i] : "", selected))
++                picked = i;
++            if (selected && ImGui::IsWindowAppearing())
++            {
++                ImGui::SetItemDefaultFocus();
++                ImGui::SetScrollHereY(0.5f);
++            }
++            ImGui::PopID();
++        }
++        if (picked >= 0)
++            ImGui::CloseCurrentPopup();
++        ImGui::EndPopup();
++        return picked;
++    }
++
++    const Pcsx2GsUi g_ui = {6u,UiBeginWindow, UiEndWindow, UiBeginTabBar, UiEndTabBar, UiBeginTab, UiEndTab, UiText,
+                             UiTextWrapped, UiTextDisabled, UiTextColored, UiHeading, UiCheckbox, UiButton, UiSameLine,
+                             UiSeparator, UiSpacing, UiBeginChild, UiEndChild, UiPushId, UiPopId, UiCombo, UiRadio,
+                             UiSmallButton, UiSeparatorText, UiIndent, UiUnindent, UiSetNextWidth, UiBeginDisabled,
+                             UiEndDisabled, UiBeginPanel, UiTooltip, UiBeginScreen, UiBeginTabSelected, UiSelector,
+                             UiWideButton, UiNote, UiFocusNext, UiItemInHand, UiHelpTooltip, UiBeginColumns,
+                             UiHelpColumn, UiSlider, UiSetOpacity, UiBeginCanvas, UiEndCanvas, UiDrawRect, UiDrawLine,
+-                            UiDrawEllipse, UiDrawTriangle, UiDrawText, UiDrawKey, UiDrawImage, UiDrawPolygon};
++                            UiDrawEllipse, UiDrawTriangle, UiDrawText, UiDrawKey, UiDrawImage, UiDrawPolygon,
++                            UiCanvasHotspot, UiOpenPopup, UiPopupList};
+ 
+     // The menu's look ([doc-recomp] patch 0005: the colours of Dirge of Cerberus's settings window, launcher.cpp).
+     void ApplyMenuStyle()
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h b/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h
+--- a/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h
++++ b/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h
+@@ -48,7 +48,7 @@ typedef struct Pcsx2GsPrivRegs
+     uint64_t siglblid;
+ } Pcsx2GsPrivRegs;
+ 
+-// In-game menu (version 5): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
++// In-game menu (version 6): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
+ // callback set with set_menu runs on the GS thread at every present and builds the menu with these calls (UTF-8
+ // strings; the bool results say "clicked" / "changed" / "open"). Mods will draw their panels with the same table.
+ typedef struct Pcsx2GsUi
+@@ -142,6 +142,14 @@ typedef struct Pcsx2GsUi
+     int (*draw_image)(const char *path, float x, float y, float w, float h, uint32_t tint);
+     // A closed polygon (count points, x and y pairs in canvas units; may be concave, must not cross itself).
+     void (*draw_polygon)(const float *xy, int count, uint32_t fill, uint32_t line, float thickness);
++    // version 6 (doc-recomp patch 0008): picking parts of a picture. canvas_hotspot puts an invisible button over a
++    // canvas rectangle (in a canvas; id unique in it): the mouse, arrow keys and D-pad move between hotspots, a click /
++    // Enter / accept picks it; a gold frame (rounding in units) shows the one in hand. Returns bit 0 in hand, bit 1
++    // picked. open_popup opens the drop-down id; popup_list draws it (call every frame): the items with current
++    // marked; returns the index picked (it closes), -1 while open, -2 when not open (Esc / back / a click outside).
++    int (*canvas_hotspot)(const char *id, float x, float y, float w, float h, float rounding);
++    void (*open_popup)(const char *id);
++    int (*popup_list)(const char *id, const char *title, const char *const *items, int count, int current);
+ } Pcsx2GsUi;
+ 
+ enum

@@ -1,0 +1,171 @@
+// Stop 56: this port's own controller options (the Insert menu's Controls tab), for what the game's settings can't do:
+//   Sticks: normal / swapped (southpaw: walk with the right stick, aim with the left).
+//   Zoom: toggle (the game's own: press to look through the scope, press again to stop) / hold (look while the
+//     button or key is held: letting go sends the game a second press). Works for the controller, the keyboard and
+//     the mouse, whichever the game's settings put Zoom on.
+//   A DualSense's or DualShock 4's touchpad click is Select (playtester's ask; GLFW's gamepad layout has no touchpad,
+//   so it is read from the pad's own button list, button 13 on both).
+// PS2Recomp patch 0070 (ps2PadSetFilter) hands each pad read to padFilter below; usb_hid.cpp asks ps2tkZoomHold for
+// the keyboard and mouse. settings.ini: pad_sticks=normal|swapped, pad_zoom=toggle|hold.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <vector>
+
+void ps2PadSetFilter(void (*filter)(uint16_t &pressed, uint8_t *sticks, bool gamepad)); // ps2_pad.cpp (patch 0070)
+uint16_t ps2tkGamePadBitsFor(int index); // game_controls.cpp
+int ps2tkGameActionZoom();
+int ps2tkMenuPadKind(char *name, int size); // ingame_menu_pad.cpp
+std::vector<std::string> ps2tkPadKeyLines(); // pad_keys.cpp
+extern "C" const unsigned char *glfwGetJoystickButtons(int jid, int *count); // GLFW, inside raylib
+
+namespace
+{
+    std::atomic<bool> g_sticksSwapped{false};
+    std::atomic<bool> g_zoomHold{false};
+
+    // Hold: when the zoom input is let go, the game is sent a gap, then one more press (each long enough for a 30 fps
+    // frame to see it), so its toggle turns the scope off again. Pressing again first cancels the press to come.
+    struct Hold
+    {
+        bool was = false;
+        int phase = 0; // 1 gap, 2 the second press
+        std::chrono::steady_clock::time_point at;
+    };
+    constexpr auto kTap = std::chrono::milliseconds(70);
+    bool step(Hold &h, bool held)
+    {
+        if (!g_zoomHold.load(std::memory_order_relaxed))
+        {
+            h = Hold{};
+            return held;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (held)
+        {
+            h.phase = 0;
+            h.was = true;
+            return true;
+        }
+        if (h.was)
+        {
+            h.was = false;
+            h.phase = 1;
+            h.at = now;
+            return false;
+        }
+        if (h.phase == 1 && now - h.at >= kTap)
+        {
+            h.phase = 2;
+            h.at = now;
+        }
+        if (h.phase == 2)
+        {
+            if (now - h.at < kTap)
+                return true;
+            h.phase = 0;
+        }
+        return false;
+    }
+    Hold g_holds[3]; // controller, keyboard, mouse
+    std::mutex g_holdMutex;
+
+    bool touchpadDown()
+    {
+        char name[96];
+        const int kind = ps2tkMenuPadKind(name, sizeof(name)); // 2 DualShock, 3 DualSense
+        if (kind != 2 && kind != 3)
+            return false;
+        int count = 0;
+        const unsigned char *buttons = glfwGetJoystickButtons(0, &count);
+        return buttons && count > 13 && buttons[13] != 0;
+    }
+
+    // A pad read (patch 0070): pressed = PS2 order (bit 0 select, 1 L3, 2 R3, 3 start, 4-7 up right down left,
+    // 8 L2, 9 R2, 10 L1, 11 R1, 12-15 triangle circle cross square); sticks = right X, right Y, left X, left Y.
+    void padFilter(uint16_t &pressed, uint8_t *sticks, bool gamepad)
+    {
+        if (gamepad && touchpadDown())
+            pressed |= 1u;
+        if (g_sticksSwapped.load(std::memory_order_relaxed))
+        {
+            std::swap(sticks[0], sticks[2]);
+            std::swap(sticks[1], sticks[3]);
+        }
+        // The game's button bits are the PS2 pad's two bytes swapped.
+        const uint16_t game = ps2tkGamePadBitsFor(ps2tkGameActionZoom());
+        const uint16_t zoom = static_cast<uint16_t>((game >> 8) | (game << 8));
+        if (zoom != 0u)
+        {
+            std::lock_guard<std::mutex> lock(g_holdMutex);
+            const bool out = step(g_holds[0], (pressed & zoom) != 0u);
+            if (out)
+                pressed = static_cast<uint16_t>(pressed | (zoom & static_cast<uint16_t>(~zoom + 1u))); // its lowest bit
+            else
+                pressed = static_cast<uint16_t>(pressed & ~zoom);
+        }
+    }
+
+    std::filesystem::path settingsFile()
+    {
+        wchar_t path[MAX_PATH * 4];
+        const DWORD n = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+        return std::filesystem::path(std::wstring(path, n)).parent_path() / "settings.ini";
+    }
+
+    struct Init
+    {
+        Init()
+        {
+            std::ifstream in(settingsFile());
+            std::string line;
+            while (std::getline(in, line))
+            {
+                if (!line.empty() && line.back() == '\r')
+                    line.pop_back();
+                if (line == "pad_sticks=swapped")
+                    g_sticksSwapped.store(true);
+                else if (line == "pad_zoom=hold")
+                    g_zoomHold.store(true);
+            }
+            ps2PadSetFilter(&padFilter);
+        }
+    } g_init;
+}
+
+bool ps2tkSticksSwapped() { return g_sticksSwapped.load(); }
+void ps2tkSticksSwappedSet(bool on) { g_sticksSwapped.store(on); }
+bool ps2tkZoomHoldOn() { return g_zoomHold.load(); }
+void ps2tkZoomHoldSet(bool on) { g_zoomHold.store(on); }
+
+// usb_hid.cpp, once a frame: source 1 keyboard, 2 mouse; held = the zoom key / button is down. Returns whether the game
+// should see it down.
+bool ps2tkZoomHold(int source, bool held)
+{
+    std::lock_guard<std::mutex> lock(g_holdMutex);
+    return step(g_holds[source == 2 ? 2 : 1], held);
+}
+
+// The port's control lines for settings.ini (launcher.cpp writes them back): the keyboard-as-controller keys
+// (pad_keys.cpp) and the options above, where they differ from the defaults.
+std::vector<std::string> ps2tkControlLines()
+{
+    std::vector<std::string> lines = ps2tkPadKeyLines();
+    if (g_sticksSwapped.load())
+        lines.push_back("pad_sticks=swapped");
+    if (g_zoomHold.load())
+        lines.push_back("pad_zoom=hold");
+    return lines;
+}

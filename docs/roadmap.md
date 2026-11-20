@@ -39,8 +39,10 @@ Each stage is "done" when it has a checkable result, not just code.
      - **Controls tab pictures: done in stop 53** (2026-11-20, playtester: "good"): the keyboard (the game's own
        keys with Keyboard and mouse on Auto, the PS2-pad keys with it Off), the mouse, and the controller plugged in
        (Xbox, DualShock 4, DualSense, Switch Pro, PS2 when none), drawn from Kenney's CC0 Input Prompts silhouettes
-       and glyphs, each button labelled with what it does in the game. Still to add: a Configure button to change
-       any input, and presets. **Stick keys for the keyboard-as-pad: done in stop 55** (2026-11-20, playtester: "It works"):
+       and glyphs, each button labelled with what it does in the game. **Changing any input and presets: done in
+       stop 56** (2026-11-20, playtester: "our new control scheme works"): each key, mouse button and controller
+       button can be picked for a drop-down, straight into the game's own settings; controller and keyboard / mouse
+       presets, swapped sticks, Zoom toggle / hold, DualSense touchpad as Select. **Stick keys for the keyboard-as-pad: done in stop 55** (2026-11-20, playtester: "It works"):
        W A S D left stick, arrows right stick, I J K L the D-pad, F / R L3 / R3, `settings.ini` `key_*` lines.
      - **Live picture settings in the side panel (later):** upscaler, anti-aliasing, depth of field if we can manage
        it, and lighting that can be changed safely; the side panel is for seeing them change while you set them.
@@ -106,6 +108,9 @@ Each stage is "done" when it has a checkable result, not just code.
      already has its own path for them.
    - **Sprint for Vincent (optional, requested 2026-11-05).** He has no sprint in the original game. Add one if it
      proves feasible; not yet investigated. Low priority.
+   - **Limit Break aims with the camera (optional, requested 2026-11-20).** In Limit Break form the targeting follows
+     the way Vincent faces, which has always bugged the playtester. It should follow the aim instead, which is the
+     camera: the right stick or the mouse. Not yet investigated; on the fringe, like the sprint.
    - **Keyboard + mouse.** The PS2 game already supports a USB keyboard and
      mouse, so emulate those IOP USB devices from the PC's real input instead of
      remapping onto the pad: native mouse aim comes for free. **Today the USB stack does not run:** the game's
@@ -150,7 +155,10 @@ Each stage is "done" when it has a checkable result, not just code.
      game already shows keyboard prompts when its USB keyboard is in use. Requested
      again in stop 53 (2026-11-20) as the next stop; the controller detection
      (`ps2tkMenuPadKind`) and Kenney's glyphs (`assets/input-prompts/`) are ready.
-     Still open after stop 55 (stops 54 and 55 did the playtester's other controller asks first).
+     Still open after stop 56, the playtester's pick for the next stop. Stop 56 found the game's binding tables
+     (game_controls.cpp), so prompts can show the button the player bound. Known: an action given a second button
+     in the Controls tab shows a blank slot in the game's own Config (it shows one button per action); the
+     playtester left that for this stop, as its glyphs are replaced anyway.
 
 9. **Public release** (only when Armored Wheels decides to go public). A GitHub
    Releases page plus a clear, step-by-step install guide (many recomps lack

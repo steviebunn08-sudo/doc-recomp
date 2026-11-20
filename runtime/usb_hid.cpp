@@ -38,6 +38,15 @@ bool ps2tkKbmActive();
 int ps2tkKbmMode();
 bool ps2tkKbmTakeMouse(int &dx, int &dy, int &wheel, uint32_t &buttons);
 void ps2tkKbmKeyboardReport(uint8_t report[8], uint8_t &leds);
+void ps2tkRamDumpTick(const uint8_t *rdram); // ram_dump.cpp (stop 56, PS2TK_RAM_DUMP)
+// Stop 56: the game's settings in its RAM (game_controls.cpp), zoom held instead of toggled (pad_options.cpp).
+extern std::atomic<uint8_t *> g_ps2tkRdram;
+int ps2tkGameActionZoom();
+int ps2tkGameKeysFor(int index, int *vks, int max);
+int ps2tkGameMouseBitsFor(int index);
+bool ps2tkZoomHold(int source, bool held);
+int ps2tkKbmUsageForVk(int vk);
+void ps2tkGameControlsInstall(PS2Runtime &runtime);
 
 namespace
 {
@@ -76,6 +85,12 @@ namespace
         int dx = 0, dy = 0, wheel = 0;
         uint32_t buttons = 0u;
         ps2tkKbmTakeMouse(dx, dy, wheel, buttons);
+        // Stop 56: Zoom on a mouse button, held instead of toggled (pad_options.cpp).
+        if (const uint32_t zoom = static_cast<uint32_t>(ps2tkGameMouseBitsFor(ps2tkGameActionZoom())))
+        {
+            const uint32_t low = zoom & (~zoom + 1u);
+            buttons = ps2tkZoomHold(2, (buttons & zoom) != 0u) ? (buttons | low) : (buttons & ~zoom);
+        }
         put32(reply + 0x0, 1u);
         put16(reply + 0x4, dx);
         put16(reply + 0x6, dy);
@@ -96,6 +111,40 @@ namespace
         uint8_t report[8] = {};
         uint8_t leds = 0u;
         ps2tkKbmKeyboardReport(report, leds);
+        // Stop 56: Zoom on a key, held instead of toggled (pad_options.cpp): the first zoom key's usage is taken out of
+        // the report or put in.
+        int zoomKeys[4];
+        const int zoomCount = ps2tkGameKeysFor(ps2tkGameActionZoom(), zoomKeys, 4);
+        if (zoomCount > 0)
+        {
+            bool held = false;
+            int first = 0;
+            for (int z = 0; z < zoomCount; ++z)
+            {
+                const int usage = ps2tkKbmUsageForVk(zoomKeys[z]);
+                first = first ? first : usage;
+                for (int i = 2; i < 8; ++i)
+                    if (usage && report[i] == usage)
+                    {
+                        held = true;
+                        report[i] = 0u;
+                    }
+            }
+            if (ps2tkZoomHold(1, held) && first)
+                for (int i = 2; i < 8; ++i)
+                    if (report[i] == 0u)
+                    {
+                        report[i] = static_cast<uint8_t>(first);
+                        break;
+                    }
+            // Keep the usages packed at the front, as a keyboard sends them.
+            int out = 2;
+            for (int i = 2; i < 8; ++i)
+                if (report[i])
+                    report[out++] = report[i];
+            while (out < 8)
+                report[out++] = 0u;
+        }
         std::memcpy(reply, report, 8);
         reply[0x29] = 8u;
         reply[0x2A] = leds;
@@ -111,6 +160,11 @@ namespace
     void callRpc(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t client = getRegU32(ctx, 4) & 0x01FFFFFFu;
+        if (client == kMouseClient)
+        {
+            g_ps2tkRdram.store(rdram, std::memory_order_relaxed);
+            ps2tkRamDumpTick(rdram); // once a frame
+        }
         if (client != kMouseClient && client != kKeyboardClient)
         {
             g_callRpc(rdram, ctx, runtime);
@@ -170,6 +224,7 @@ void ps2tkUsbHidInstall(PS2Runtime &runtime)
         return;
     g_callRpc = runtime.lookupFunction(kCallRpcWrapper);
     runtime.replaceFunction(kCallRpcWrapper, callRpc);
+    ps2tkGameControlsInstall(runtime); // stop 56: the game's settings block
     std::fprintf(stderr, "[kbm] keyboard and mouse: the game's own USB support, %s\n",
                  ps2tkKbmMode() == 0 ? "off" : (ps2tkKbmMode() == 1 ? "auto (plugged in at the first key or click)" : "on"));
 }

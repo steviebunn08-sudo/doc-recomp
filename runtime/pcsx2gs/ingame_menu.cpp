@@ -55,6 +55,24 @@ void ps2tkHdMovieCounts(int &saved, int &hd);
 struct Pcsx2GsUi;
 void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int padKind, const char *padName); // stop 53
 int ps2tkMenuPadKind(char *name, int size); // ingame_menu_pad.cpp (stop 53)
+bool ps2tkControlsPopupOpen();             // controls_diagram.cpp (stop 56)
+bool ps2tkControlsTakeChanged();
+bool ps2tkGameControlsReady();             // game_controls.cpp (stop 56): the game's own settings, in its memory
+int ps2tkGamePadPresetCount();
+const char *ps2tkGamePadPresetName(int i);
+bool ps2tkGamePadPresetSticks(int i);
+void ps2tkGamePadPresetApply(int i);
+int ps2tkGamePadPresetNow(bool sticksSwapped);
+int ps2tkGameKbmPresetCount();
+const char *ps2tkGameKbmPresetName(int i);
+void ps2tkGameKbmPresetApply(int i);
+int ps2tkGameKbmPresetNow();
+bool ps2tkSticksSwapped();                 // pad_options.cpp (stop 56)
+void ps2tkSticksSwappedSet(bool on);
+bool ps2tkZoomHoldOn();
+void ps2tkZoomHoldSet(bool on);
+void ps2tkPadKeysReset();                  // pad_keys.cpp
+std::vector<std::string> ps2tkPadKeyLines();
 
 namespace
 {
@@ -211,7 +229,7 @@ namespace
         "The keyboard works as a PS2 controller; any Xbox, PlayStation or other controller works as the PS2 pad.\n\n"
         "With Keyboard and mouse on Auto, the game's own keys and mouse buttons are set in its Options > Config. "
         "The pictures follow the controller plugged in.\n\nComing later: the game's own button prompts in the glyphs of "
-        "the controller or keyboard you are using, changing any input, and presets.";
+        "the controller or keyboard you are using.";
 
     void drawDisplay(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
     {
@@ -290,6 +308,92 @@ namespace
         "\n\nOff: the keyboard works as a PS2 controller (when no controller is plugged in) and the game sees no "
         "keyboard or mouse.\n\nInsert, F1 and F8 stay this port's own keys. Changes at once.";
 
+    const char *const kHelpPadPreset =
+        "A layout for the controller's buttons. Default is the game's own. Modern shooter: R2 shoots, L2 zooms, R1 "
+        "switches weapon, square reloads, circle crouches, R3 melee. Southpaw: the default buttons with the sticks "
+        "swapped. Swap shoot and reload: R2 shoots, R1 reloads.\n\nOr pick any button in the picture below to give it "
+        "another action. Goes into the game's own settings (saved on the memory card with them). Changes at once.";
+    const char *const kHelpKbmPreset =
+        "A layout for the keyboard and mouse. Default is the game's own. Modern shooter: right mouse zooms, F melee, "
+        "C crouches, G magic, Tab main menu, X and the wheel press reset the camera, mouse Back melee and Forward "
+        "reload. Left-handed: I J K L move, keys on the right of the keyboard. Side buttons: the default with Melee "
+        "on the mouse's Back button and Reload on Forward.\n\nOr pick any key or mouse button in the pictures below. Goes into the game's own settings "
+        "(saved on the memory card with them). Changes at once.";
+    const char *const kHelpPadKeysPreset =
+        "Default puts back this port's keyboard-as-controller keys (W A S D left stick, arrows right stick, I J K L "
+        "the D-pad and so on). Pick any key in the picture below to change it (kept in settings.ini).";
+    const char *const kHelpSticks =
+        "Swapped (southpaw): walk with the right stick and aim with the left. This port's own setting (the game has "
+        "none); kept in settings.ini. Changes at once.";
+    const char *const kHelpZoom =
+        "Toggle (the game's own): press Zoom to look through the scope, press again to stop.\n\nHold: look through the "
+        "scope while the button, key or mouse button is held; letting go stops (the port sends the game a second "
+        "press). Works on whatever Zoom is set to. Kept in settings.ini. Changes at once.";
+
+    // Stop 56: presets, the sticks and the zoom (the pictures below change single keys and buttons).
+    void drawControlPresets(const Pcsx2GsUi *ui)
+    {
+        const bool live = ps2tkGameControlsReady();
+        const auto presetRow = [&](const char *label, int count, const char *(*name)(int), int now, const char *help) {
+            // The presets, and "Custom" while the layout matches none of them.
+            std::vector<const char *> items;
+            for (int i = 0; i < count; ++i)
+                items.push_back(name(i));
+            if (now < 0)
+                items.push_back("Custom");
+            int value = now < 0 ? count : now;
+            if (g_focusRow == g_row++)
+            {
+                ui->focus_next();
+                g_focusRow = -1;
+            }
+            const bool changed = ui->selector(label, &value, items.data(), static_cast<int>(items.size())) != 0;
+            inHand(ui, label, help);
+            return changed && value < count ? value : -1;
+        };
+        {
+            const int pad = presetRow("Controller layout", ps2tkGamePadPresetCount(), ps2tkGamePadPresetName,
+                                      ps2tkGamePadPresetNow(ps2tkSticksSwapped()), kHelpPadPreset);
+            if (pad >= 0)
+            {
+                ps2tkGamePadPresetApply(pad);
+                ps2tkSticksSwappedSet(ps2tkGamePadPresetSticks(pad));
+                g_dirty = true;
+                std::fprintf(stderr, "[controls] controller layout: %s\n", ps2tkGamePadPresetName(pad));
+            }
+        }
+        if (g_values.kbm != 0)
+        {
+            const int kbm = presetRow("Keyboard and mouse layout", ps2tkGameKbmPresetCount(), ps2tkGameKbmPresetName,
+                                      ps2tkGameKbmPresetNow(), kHelpKbmPreset);
+            if (kbm >= 0)
+            {
+                ps2tkGameKbmPresetApply(kbm);
+                std::fprintf(stderr, "[controls] keyboard and mouse layout: %s\n", ps2tkGameKbmPresetName(kbm));
+            }
+        }
+        else if (g_values.kbm == 0)
+        {
+            static const char *(*const name)(int) = [](int) -> const char * { return "Default"; };
+            const int keys = presetRow("Keyboard layout", 1, name, ps2tkPadKeyLines().empty() ? 0 : -1, kHelpPadKeysPreset);
+            if (keys == 0)
+            {
+                ps2tkPadKeysReset();
+                g_dirty = true;
+            }
+        }
+        bool sticks = ps2tkSticksSwapped();
+        if (chooseBool(ui, "Sticks", sticks, "Normal (walk left, aim right)", "Swapped (southpaw)", kHelpSticks))
+            ps2tkSticksSwappedSet(sticks);
+        bool hold = ps2tkZoomHoldOn();
+        if (chooseBool(ui, "Zoom / scope", hold, "Toggle (press again to stop)", "Hold (look while held)", kHelpZoom))
+            ps2tkZoomHoldSet(hold);
+        if (!live)
+            ui->note("The game has not loaded its settings yet: a layout picked now is applied as soon as it does. Single "
+                     "keys and buttons can be changed in the pictures once it has (from the title screen on).");
+        ui->spacing();
+    }
+
     void drawControls(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
     {
         bool kbm = v.kbm != 0;
@@ -299,6 +403,8 @@ namespace
             applyLive(v);
         }
         ui->spacing();
+        if (ui->version >= 6u)
+            drawControlPresets(ui);
         if (ui->version >= 5u)
         {
             // Stop 53: pictures (controls_diagram.cpp), the whole width of the tab (no help box beside them).
@@ -309,6 +415,8 @@ namespace
                                  "game sees no keyboard or mouse.");
             ui->spacing();
             ps2tkDrawControlsDiagram(ui, v.kbm != 0, g_compactNow, g_padKind, g_padName);
+            if (ps2tkControlsTakeChanged())
+                g_dirty = true;
             return;
         }
         if (v.kbm)
@@ -590,15 +698,26 @@ bool ps2tkMenuVsync(const GSRegisters &regs)
         const int padKind = ps2tkMenuPadKind(padName, sizeof(padName)); // the Controls tab's picture follows it
         const uint32_t padHit = pad & ~padWas;
         padWas = pad;
-        // The pad's back button closes the menu here, so ImGui does not see it.
-        dodpcsx2::menuInput(keys, pad & ~(PCSX2GS_PAD_BACK | PCSX2GS_PAD_L1 | PCSX2GS_PAD_R1 | (1u << 8) | (1u << 9)), 0.0f);
+        // The pad's back button closes the menu here, so ImGui does not see it. Stop 56: while one of the Controls
+        // tab's drop-downs is open, Esc and the back button go to it (they close it) and the tabs stay as they are.
+        bool popup;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            popup = ps2tkControlsPopupOpen() && g_tab == kTabControls;
+        }
+        if (popup && front && held(VK_ESCAPE))
+            keys |= PCSX2GS_KEY_ESCAPE;
+        dodpcsx2::menuInput(keys, pad & ~((popup ? 0u : PCSX2GS_PAD_BACK) | PCSX2GS_PAD_L1 | PCSX2GS_PAD_R1 | (1u << 8) | (1u << 9)), 0.0f);
 
-        bool close = edge(VK_INSERT, front) | edge(VK_ESCAPE, front) |
-                     ((padHit & (PCSX2GS_PAD_BACK | (1u << 8) | (1u << 9))) != 0u);
+        const bool insertHit = edge(VK_INSERT, front), escHit = edge(VK_ESCAPE, front);
+        bool close = insertHit || (!popup && (escHit || (padHit & PCSX2GS_PAD_BACK) != 0u)) ||
+                     ((padHit & ((1u << 8) | (1u << 9))) != 0u);
         int tabStep = 0;
-        if (edge('Q', front) | edge(VK_PRIOR, front) | ((padHit & PCSX2GS_PAD_L1) != 0u))
+        const bool tabLeft = edge('Q', front) | edge(VK_PRIOR, front) | ((padHit & PCSX2GS_PAD_L1) != 0u);
+        const bool tabRight = edge('E', front) | edge(VK_NEXT, front) | ((padHit & PCSX2GS_PAD_R1) != 0u);
+        if (tabLeft && !popup)
             tabStep = -1;
-        if (edge('E', front) | edge(VK_NEXT, front) | ((padHit & PCSX2GS_PAD_R1) != 0u))
+        if (tabRight && !popup)
             tabStep = 1;
         {
             std::lock_guard<std::mutex> lock(g_mutex);

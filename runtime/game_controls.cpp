@@ -1,0 +1,587 @@
+// Stop 56: the game's own control settings, read and changed by the Insert menu's Controls tab.
+//
+// Dirge of Cerberus keeps three tables in EE RAM, its Options > Config's settings (found with a RAM dump, ram_dump.cpp,
+// and the generated code; the save routine 0x256358 copies all three into the save data, so they go onto the memory
+// card with the game's settings, and loading a save puts its own back):
+//   controller 0x4DF840, 6-byte entries, count u32 at 0x4DF9C0 (37 at the start, room for 64):
+//     +0 u16 buttons (the game's order, pressed = 1: bit 0 L2, 1 R2, 2 L1, 3 R1, 4 triangle, 5 circle, 6 cross,
+//     7 square, 8 select, 9 L3, 10 R3, 11 start, 12 up, 13 right, 14 down, 15 left: the PS2 pad's two bytes swapped),
+//     +2 u8 0xFF = in menus (0 = while playing), +3 u8 sub-action, +4 u8 action (lookup 0x254F70).
+//   keyboard 0x4DFA70, 4-byte entries [Windows key code, action, flags, sub-action], count u32 at 0x4DFB70 (52; 64).
+//   mouse 0x4DFA08, 3-byte entries [buttons (1 left, 2 right, 4 middle, 0x40 / 0x80 the wheel), sub-action, action],
+//     count u32 at 0x4DFA50 (18; room for 24).
+// Actions (while playing): 09 shoot, 0a reload, 0c melee, 0d jump, 0e / 0f switch weapon (next / back), 10 crouch,
+// 11 zoom, 12 reset camera, 13 sub 1 main menu, 13 sub 8 map, 24 pause, 1d use item, 1e pick item, 1f magic,
+// 16-19 move (keyboard), 2a-2d weapons 1-4 (keyboard). Menu entries (0xFF, actions 00-08, 25, 27, 28) and the
+// others (1a walk, 22, 23, 25, 29) are left as they are.
+//
+// Changed only while the Insert menu holds the game (the GS thread draws the menu, the game thread waits), so the
+// game never reads a table half written.
+//
+// The game's settings block (playtest 1: changes made at the title were lost when a save was loaded): the game keeps
+// its settings in a block it saves on the card, and 0x3D0FE8 (block in a0) rebuilds the three tables from it
+// (0x255FE8; byte 0 = 0: its defaults, 0x255F08), for example when a save is loaded; 0x3D1040 stores the tables into it
+// (0x256358, byte 0 = 1), when its Config is left. Both are wrapped here: they tell us where the block is, and the
+// newest layout wins: one changed in the Controls tab is written into the block at once (so the game saves it), and if
+// the game then applies an older block, the tab's layout is put back (the game's own Config, stored later, wins
+// over it again).
+#include "ps2_runtime.h"
+#include "ps2_runtime_macros.h"
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <algorithm>
+#include <initializer_list>
+
+std::atomic<uint8_t *> g_ps2tkRdram{nullptr}; // set by usb_hid.cpp's SIF call wrapper (the game's thread)
+
+namespace
+{
+    constexpr uint32_t kPad = 0x4DF840u, kPadCount = 0x4DF9C0u, kPadMax = 64u;
+    constexpr uint32_t kKey = 0x4DFA70u, kKeyCount = 0x4DFB70u, kKeyMax = 64u;
+    constexpr uint32_t kMouse = 0x4DFA08u, kMouseCount = 0x4DFA50u, kMouseMax = 24u;
+
+    struct Action { const char *name; uint8_t action, sub; bool keyboardOnly; const char *cap; }; // cap: on a key cap
+    // Index 0 = nothing. The order of the drop-down lists.
+    const Action kActions[] = {
+        {"Nothing", 0, 0, false, ""},
+        {"Shoot", 0x09, 0, false, "Shoot"},
+        {"Reload", 0x0A, 0, false, "Reload"},
+        {"Melee / lower weapon", 0x0C, 0, false, "Melee"},
+        {"Jump / action", 0x0D, 0, false, "Jump\naction"},
+        {"Crouch / stand", 0x10, 0, false, "Crouch\nstand"},
+        {"Zoom / scope", 0x11, 0, false, "Zoom"},
+        {"Magic", 0x1F, 0, false, "Magic"},
+        {"Switch weapon", 0x0E, 0, false, "Switch\nweapon"},
+        {"Switch weapon back", 0x0F, 0, false, "Weapon\nback"},
+        {"Reset camera", 0x12, 0, false, "Reset\ncamera"},
+        {"Main menu", 0x13, 1, false, "Main\nmenu"},
+        {"Map", 0x13, 8, false, "Map"},
+        {"Pick item", 0x1E, 0, false, "Pick\nitem"},
+        {"Use item", 0x1D, 0, false, "Use\nitem"},
+        {"Pause", 0x24, 0, false, "Pause"},
+        {"Forward", 0x16, 0, true, "Forward"},
+        {"Back", 0x17, 0, true, "Back"},
+        {"Left", 0x18, 0, true, "Left"},
+        {"Right", 0x19, 0, true, "Right"},
+        {"Weapon 1", 0x2A, 0, true, "Weapon 1"},
+        {"Weapon 2", 0x2B, 0, true, "Weapon 2"},
+        {"Weapon 3", 0x2C, 0, true, "Weapon 3"},
+        {"Weapon 4", 0x2D, 0, true, "Weapon 4"},
+    };
+    constexpr int kActionCount = static_cast<int>(sizeof(kActions) / sizeof(kActions[0]));
+    enum : int { aNone, aShoot, aReload, aMelee, aJump, aCrouch, aZoom, aMagic, aSwitch, aSwitchBack, aCamera, aMenu,
+                 aMap, aPick, aUse, aPause, aForward, aBack, aLeft, aRight, aWeapon1, aWeapon2, aWeapon3, aWeapon4 };
+
+    uint8_t *ram() { return g_ps2tkRdram.load(std::memory_order_relaxed); }
+    uint32_t get32(const uint8_t *r, uint32_t a) { uint32_t v; std::memcpy(&v, r + a, 4); return v; }
+    void put32(uint8_t *r, uint32_t a, uint32_t v) { std::memcpy(r + a, &v, 4); }
+    uint16_t get16(const uint8_t *r, uint32_t a) { uint16_t v; std::memcpy(&v, r + a, 2); return v; }
+    void put16(uint8_t *r, uint32_t a, uint16_t v) { std::memcpy(r + a, &v, 2); }
+
+    // The list index of a playing action (action, sub), or -1 for one this list leaves alone.
+    int actionIndex(uint8_t action, uint8_t sub)
+    {
+        for (int i = 1; i < kActionCount; ++i)
+            if (kActions[i].action == action && (kActions[i].action != 0x13 || kActions[i].sub == sub))
+                return i;
+        return -1;
+    }
+
+    bool ready(const uint8_t *r)
+    {
+        if (!r)
+            return false;
+        const uint32_t p = get32(r, kPadCount), k = get32(r, kKeyCount), m = get32(r, kMouseCount);
+        return p >= 1u && p <= kPadMax && k >= 1u && k <= kKeyMax && m >= 1u && m <= kMouseMax;
+    }
+
+    // ---- Controller ----
+    int padEntry(const uint8_t *r, int index) // the playing entry of an action, -1 none
+    {
+        const uint32_t n = get32(r, kPadCount);
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            const uint32_t a = kPad + i * 6u;
+            if (r[a + 2] == 0u && actionIndex(r[a + 4], r[a + 3]) == index)
+                return static_cast<int>(i);
+        }
+        return -1;
+    }
+    int padAction(const uint8_t *r, int bit)
+    {
+        const uint32_t n = get32(r, kPadCount);
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            const uint32_t a = kPad + i * 6u;
+            const int index = actionIndex(r[a + 4], r[a + 3]);
+            if (r[a + 2] == 0u && index > 0 && (get16(r, a) & (1u << bit)))
+                return index;
+        }
+        return aNone;
+    }
+    void padSet(uint8_t *r, int bit, int index)
+    {
+        const uint32_t n = get32(r, kPadCount);
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            const uint32_t a = kPad + i * 6u;
+            if (r[a + 2] == 0u && actionIndex(r[a + 4], r[a + 3]) > 0)
+                put16(r, a, static_cast<uint16_t>(get16(r, a) & ~(1u << bit)));
+        }
+        if (index <= aNone || index >= kActionCount || kActions[index].keyboardOnly)
+            return;
+        int e = padEntry(r, index);
+        if (e < 0 && n < kPadMax)
+        {
+            const uint32_t a = kPad + n * 6u;
+            std::memset(r + a, 0, 6);
+            r[a + 3] = kActions[index].sub;
+            r[a + 4] = kActions[index].action;
+            put32(r, kPadCount, n + 1u);
+            e = static_cast<int>(n);
+        }
+        if (e >= 0)
+        {
+            const uint32_t a = kPad + static_cast<uint32_t>(e) * 6u;
+            put16(r, a, static_cast<uint16_t>(get16(r, a) | (1u << bit)));
+        }
+    }
+
+    // ---- Keyboard ----
+    void keyRemove(uint8_t *r, uint32_t i)
+    {
+        const uint32_t n = get32(r, kKeyCount);
+        std::memmove(r + kKey + i * 4u, r + kKey + (i + 1u) * 4u, (n - i - 1u) * 4u);
+        std::memset(r + kKey + (n - 1u) * 4u, 0, 4);
+        put32(r, kKeyCount, n - 1u);
+    }
+    int keyAction(const uint8_t *r, int vk)
+    {
+        const uint32_t n = get32(r, kKeyCount);
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            const uint8_t *e = r + kKey + i * 4u;
+            const int index = actionIndex(e[1], e[3]);
+            if (e[0] == vk && e[2] == 0u && index > 0)
+                return index;
+        }
+        return aNone;
+    }
+    void keySet(uint8_t *r, int vk, int index)
+    {
+        for (uint32_t i = 0; i < get32(r, kKeyCount);)
+        {
+            const uint8_t *e = r + kKey + i * 4u;
+            if (e[0] == vk && e[2] == 0u && actionIndex(e[1], e[3]) > 0)
+                keyRemove(r, i);
+            else
+                ++i;
+        }
+        const uint32_t n = get32(r, kKeyCount);
+        if (index <= aNone || index >= kActionCount || n >= kKeyMax)
+            return;
+        uint8_t *e = r + kKey + n * 4u;
+        e[0] = static_cast<uint8_t>(vk);
+        e[1] = kActions[index].action;
+        e[2] = 0u;
+        e[3] = kActions[index].sub;
+        put32(r, kKeyCount, n + 1u);
+    }
+
+    // ---- Mouse ----
+    int mouseAction(const uint8_t *r, int bits)
+    {
+        const uint32_t n = get32(r, kMouseCount);
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            const uint8_t *e = r + kMouse + i * 3u;
+            const int index = actionIndex(e[2], e[1]);
+            if (index > 0 && (e[0] & bits))
+                return index;
+        }
+        return aNone;
+    }
+    void mouseSet(uint8_t *r, int bits, int index)
+    {
+        const uint32_t n = get32(r, kMouseCount);
+        int target = -1;
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            uint8_t *e = r + kMouse + i * 3u;
+            const int at = actionIndex(e[2], e[1]);
+            if (at > 0)
+                e[0] = static_cast<uint8_t>(e[0] & ~bits);
+            if (at == index && target < 0)
+                target = static_cast<int>(i);
+        }
+        if (index <= aNone || index >= kActionCount)
+            return;
+        if (target < 0 && n < kMouseMax)
+        {
+            uint8_t *e = r + kMouse + n * 3u;
+            e[0] = 0u;
+            e[1] = kActions[index].sub;
+            e[2] = kActions[index].action;
+            put32(r, kMouseCount, n + 1u);
+            target = static_cast<int>(n);
+        }
+        if (target >= 0)
+            r[kMouse + static_cast<uint32_t>(target) * 3u] |= static_cast<uint8_t>(bits);
+    }
+
+    // ---- The game's settings block ----
+    constexpr uint32_t kApplyBlock = 0x3D0FE8u, kStoreBlock = 0x3D1040u;
+    PS2Runtime::RecompiledFunction g_apply = nullptr, g_store = nullptr;
+    std::atomic<uint32_t> g_block{0u}; // the block's address (0 = not seen yet)
+    // Playtest 2: a preset picked before the game has its settings in memory (the menu opened at boot) waits here and
+    // is applied right after the game applies its block.
+    int g_pendingPad = -1, g_pendingKbm = -1;
+    void applyPadPreset(uint8_t *r, int i);
+    void applyKbmPreset(uint8_t *r, int i);
+    // The tab's layout (the three tables and their counts), kept while it is the newest.
+    struct Snapshot
+    {
+        bool have = false;
+        uint8_t pad[kPadMax * 6], mouse[kMouseMax * 3], key[kKeyMax * 4];
+        uint32_t padCount, mouseCount, keyCount;
+    } g_tab;
+
+    void takeSnapshot(const uint8_t *r)
+    {
+        std::memcpy(g_tab.pad, r + kPad, sizeof(g_tab.pad));
+        std::memcpy(g_tab.mouse, r + kMouse, sizeof(g_tab.mouse));
+        std::memcpy(g_tab.key, r + kKey, sizeof(g_tab.key));
+        g_tab.padCount = get32(r, kPadCount);
+        g_tab.mouseCount = get32(r, kMouseCount);
+        g_tab.keyCount = get32(r, kKeyCount);
+        g_tab.have = true;
+    }
+    void putSnapshot(uint8_t *r)
+    {
+        std::memcpy(r + kPad, g_tab.pad, sizeof(g_tab.pad));
+        std::memcpy(r + kMouse, g_tab.mouse, sizeof(g_tab.mouse));
+        std::memcpy(r + kKey, g_tab.key, sizeof(g_tab.key));
+        put32(r, kPadCount, g_tab.padCount);
+        put32(r, kMouseCount, g_tab.mouseCount);
+        put32(r, kKeyCount, g_tab.keyCount);
+    }
+    // As 0x256358 does for the three tables: each list and the entry after it (the end mark) into the block.
+    void writeBlock(uint8_t *r)
+    {
+        const uint32_t b = g_block.load() & 0x01FFFFFFu;
+        if (!b)
+            return;
+        const uint32_t p = get32(r, kPadCount), m = get32(r, kMouseCount), k = get32(r, kKeyCount);
+        std::memcpy(r + b + 0x7Eu, r + kPad, std::min(p + 1u, kPadMax) * 6u);
+        std::memcpy(r + b + 0x2FEu, r + kMouse, std::min(m + 1u, kMouseMax) * 3u);
+        std::memcpy(r + b + 0x1FEu, r + kKey, std::min(k + 1u, kKeyMax) * 4u);
+        r[b] = 1u;
+    }
+    // After a change in the tab.
+    void changed(uint8_t *r)
+    {
+        takeSnapshot(r);
+        writeBlock(r);
+    }
+
+    void applyHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        g_block.store(getRegU32(ctx, 4));
+        g_ps2tkRdram.store(rdram, std::memory_order_relaxed);
+        g_apply(rdram, ctx, runtime);
+        if ((g_pendingPad >= 0 || g_pendingKbm >= 0) && ready(rdram))
+        {
+            if (g_tab.have)
+                putSnapshot(rdram);
+            if (g_pendingPad >= 0)
+                applyPadPreset(rdram, g_pendingPad);
+            if (g_pendingKbm >= 0)
+                applyKbmPreset(rdram, g_pendingKbm);
+            std::fprintf(stderr, "[controls] the game applied its settings block 0x%x: the presets picked before it applied\n",
+                         g_block.load());
+            g_pendingPad = g_pendingKbm = -1;
+        }
+        else if (g_tab.have && ready(rdram))
+        {
+            putSnapshot(rdram);
+            writeBlock(rdram);
+            std::fprintf(stderr, "[controls] the game applied its settings block 0x%x: the Controls tab's layout put back\n",
+                         g_block.load());
+        }
+        else
+            std::fprintf(stderr, "[controls] the game applied its settings block 0x%x\n", g_block.load());
+    }
+    void storeHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        g_block.store(getRegU32(ctx, 4));
+            g_store(rdram, ctx, runtime);
+        g_tab.have = false; // the game's own Config is the newest now
+        std::fprintf(stderr, "[controls] the game stored its settings into block 0x%x\n", g_block.load());
+    }
+
+    // ---- Presets ----
+    // Controller: the action of each of the game's 16 button bits (L2 R2 L1 R1 tri circle cross square select L3 R3
+    // start up right down left).
+    struct PadPreset { const char *name; int actions[16]; bool sticksSwapped; };
+    const PadPreset kPadPresets[] = {
+        {"Default", {aSwitch, aReload, aMagic, aShoot, aMenu, aMelee, aJump, aCrouch, aNone, aCamera, aZoom, aPause, aMap,
+                     aUse, aNone, aPick}, false},
+        {"Modern shooter", {aZoom, aShoot, aMagic, aSwitch, aMenu, aCrouch, aJump, aReload, aNone, aCamera, aMelee, aPause,
+                            aMap, aUse, aSwitchBack, aPick}, false},
+        {"Southpaw", {aSwitch, aReload, aMagic, aShoot, aMenu, aMelee, aJump, aCrouch, aNone, aCamera, aZoom, aPause, aMap,
+                      aUse, aNone, aPick}, true},
+        {"Swap shoot and reload", {aSwitch, aShoot, aMagic, aReload, aMenu, aMelee, aJump, aCrouch, aNone, aCamera, aZoom,
+                                   aPause, aMap, aUse, aNone, aPick}, false},
+    };
+    constexpr int kPadPresetCount = static_cast<int>(sizeof(kPadPresets) / sizeof(kPadPresets[0]));
+
+    // Keyboard and mouse: keys (Windows key codes) with their actions, then the mouse's left, right, middle, wheel up,
+    // wheel down (the side buttons are keys: F11 Back, F12 Forward).
+    struct KeyBind { int vk, action; };
+    struct KbmPreset { const char *name; KeyBind keys[24]; int mouse[5]; };
+    const KbmPreset kKbmPresets[] = {
+        {"Default", {{'W', aForward}, {'S', aBack}, {'A', aLeft}, {'D', aRight}, {0x0D, aShoot}, {'R', aReload},
+                     {'B', aMelee}, {0x20, aJump}, {'N', aSwitch}, {'X', aCrouch}, {'Z', aZoom}, {0x09, aCamera},
+                     {'V', aMenu}, {'M', aMap}, {0x13, aPause}, {'E', aUse}, {'Q', aPick}, {'F', aMagic},
+                     {'1', aWeapon1}, {'2', aWeapon2}, {'3', aWeapon3}, {'4', aWeapon4}},
+         {aShoot, aMelee, aMenu, aSwitch, aSwitchBack}},
+        {"Modern shooter", {{'W', aForward}, {'S', aBack}, {'A', aLeft}, {'D', aRight}, {0x0D, aShoot}, {'R', aReload},
+                            {'F', aMelee}, {0x20, aJump}, {'N', aSwitch}, {'C', aCrouch}, {'Z', aZoom}, {'X', aCamera},
+                            {0x09, aMenu}, {'M', aMap}, {0x13, aPause}, {'E', aUse}, {'Q', aPick}, {'G', aMagic},
+                            {'1', aWeapon1}, {'2', aWeapon2}, {'3', aWeapon3}, {'4', aWeapon4}, {0x7A, aMelee},
+                            {0x7B, aReload}},
+         {aShoot, aZoom, aCamera, aSwitch, aSwitchBack}},
+        {"Left-handed", {{'I', aForward}, {'K', aBack}, {'J', aLeft}, {'L', aRight}, {0x0D, aShoot}, {'P', aReload},
+                         {'B', aMelee}, {0x20, aJump}, {'N', aSwitch}, {'H', aCrouch}, {'Z', aZoom}, {0x09, aCamera},
+                         {'Y', aMenu}, {'M', aMap}, {0x13, aPause}, {'O', aUse}, {'U', aPick}, {'G', aMagic},
+                         {'6', aWeapon1}, {'7', aWeapon2}, {'8', aWeapon3}, {'9', aWeapon4}},
+         {aShoot, aMelee, aMenu, aSwitch, aSwitchBack}},
+        {"Side buttons", {{'W', aForward}, {'S', aBack}, {'A', aLeft}, {'D', aRight}, {0x0D, aShoot}, {'R', aReload},
+                          {'B', aMelee}, {0x20, aJump}, {'N', aSwitch}, {'X', aCrouch}, {'Z', aZoom}, {0x09, aCamera},
+                          {'V', aMenu}, {'M', aMap}, {0x13, aPause}, {'E', aUse}, {'Q', aPick}, {'F', aMagic},
+                          {'1', aWeapon1}, {'2', aWeapon2}, {'3', aWeapon3}, {'4', aWeapon4}, {0x7A, aMelee},
+                          {0x7B, aReload}},
+         {aShoot, aMelee, aMenu, aSwitch, aSwitchBack}},
+    };
+    constexpr int kKbmPresetCount = static_cast<int>(sizeof(kKbmPresets) / sizeof(kKbmPresets[0]));
+    const int kMouseBits[5] = {1, 2, 4, 0x40, 0x80};
+
+    bool kbmMatches(const uint8_t *r, const KbmPreset &p)
+    {
+        for (int m = 0; m < 5; ++m)
+            if (mouseAction(r, kMouseBits[m]) != p.mouse[m])
+                return false;
+        // Every playing key entry must be in the preset, and every preset key bound so.
+        int bound = 0;
+        const uint32_t n = get32(r, kKeyCount);
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            const uint8_t *e = r + kKey + i * 4u;
+            const int index = actionIndex(e[1], e[3]);
+            if (e[2] != 0u || index <= 0)
+                continue;
+            bool found = false;
+            for (const KeyBind &k : p.keys)
+                found = found || (k.vk && k.vk == e[0] && k.action == index);
+            if (!found)
+                return false;
+            ++bound;
+        }
+        int want = 0;
+        for (const KeyBind &k : p.keys)
+            want += k.vk ? 1 : 0;
+        return bound == want;
+    }
+}
+
+bool ps2tkGameControlsReady() { return ready(ram()); }
+int ps2tkGameActionCount() { return kActionCount; }
+const char *ps2tkGameActionCap(int index) { return index >= 0 && index < kActionCount ? kActions[index].cap : ""; }
+const char *ps2tkGameActionName(int index) { return index >= 0 && index < kActionCount ? kActions[index].name : ""; }
+bool ps2tkGameActionKeyboardOnly(int index) { return index >= 0 && index < kActionCount && kActions[index].keyboardOnly; }
+int ps2tkGameActionZoom() { return aZoom; }
+
+// bit = the game's button bit (see above). 0 = nothing (or not ready).
+int ps2tkGamePadAction(int bit)
+{
+    const uint8_t *r = ram();
+    return ready(r) && bit >= 0 && bit < 16 ? padAction(r, bit) : aNone;
+}
+void ps2tkGamePadSet(int bit, int index)
+{
+    if (uint8_t *r = ram(); ready(r) && bit >= 0 && bit < 16)
+    {
+        padSet(r, bit, index);
+        changed(r);
+    }
+}
+// The game's button bits bound to an action (zoom held, pad_options.cpp).
+uint16_t ps2tkGamePadBitsFor(int index)
+{
+    const uint8_t *r = ram();
+    if (!ready(r))
+        return 0u;
+    uint16_t bits = 0u;
+    for (int b = 0; b < 16; ++b)
+        if (padAction(r, b) == index)
+            bits = static_cast<uint16_t>(bits | (1u << b));
+    return bits;
+}
+
+// vk = Windows key code (letters / digits as capitals).
+int ps2tkGameKeyAction(int vk)
+{
+    const uint8_t *r = ram();
+    return ready(r) ? keyAction(r, vk) : aNone;
+}
+void ps2tkGameKeySet(int vk, int index)
+{
+    if (uint8_t *r = ram(); ready(r) && vk > 0 && vk < 256)
+    {
+        keySet(r, vk, index);
+        changed(r);
+    }
+}
+// The keys bound to an action (up to max), returns how many.
+int ps2tkGameKeysFor(int index, int *vks, int max)
+{
+    const uint8_t *r = ram();
+    if (!ready(r))
+        return 0;
+    int count = 0;
+    const uint32_t n = get32(r, kKeyCount);
+    for (uint32_t i = 0; i < n && count < max; ++i)
+    {
+        const uint8_t *e = r + kKey + i * 4u;
+        if (e[2] == 0u && actionIndex(e[1], e[3]) == index)
+            vks[count++] = e[0];
+    }
+    return count;
+}
+
+// bits = 1 left, 2 right, 4 middle, 0x40 / 0x80 the wheel.
+int ps2tkGameMouseAction(int bits)
+{
+    const uint8_t *r = ram();
+    return ready(r) ? mouseAction(r, bits) : aNone;
+}
+void ps2tkGameMouseSet(int bits, int index)
+{
+    if (uint8_t *r = ram(); ready(r))
+    {
+        mouseSet(r, bits, index);
+        changed(r);
+    }
+}
+int ps2tkGameMouseBitsFor(int index)
+{
+    const uint8_t *r = ram();
+    if (!ready(r))
+        return 0;
+    int bits = 0;
+    for (const int b : {1, 2, 4})
+        if (mouseAction(r, b) == index)
+            bits |= b;
+    return bits;
+}
+
+int ps2tkGamePadPresetCount() { return kPadPresetCount; }
+const char *ps2tkGamePadPresetName(int i) { return i >= 0 && i < kPadPresetCount ? kPadPresets[i].name : "Custom"; }
+bool ps2tkGamePadPresetSticks(int i) { return i >= 0 && i < kPadPresetCount && kPadPresets[i].sticksSwapped; }
+void ps2tkGamePadPresetApply(int i)
+{
+    uint8_t *r = ram();
+    if (i < 0 || i >= kPadPresetCount)
+        return;
+    if (!ready(r))
+    {
+        g_pendingPad = i;
+        return;
+    }
+    applyPadPreset(r, i);
+}
+namespace
+{
+void applyPadPreset(uint8_t *r, int i)
+{
+    for (int b = 0; b < 16; ++b)
+        padSet(r, b, kPadPresets[i].actions[b]);
+    changed(r);
+}
+}
+// The preset the buttons and sticks match now, -1 = custom.
+int ps2tkGamePadPresetNow(bool sticksSwapped)
+{
+    const uint8_t *r = ram();
+    if (!ready(r))
+        return g_pendingPad >= 0 ? g_pendingPad : 0;
+    for (int i = 0; i < kPadPresetCount; ++i)
+    {
+        bool same = kPadPresets[i].sticksSwapped == sticksSwapped;
+        for (int b = 0; b < 16 && same; ++b)
+            same = padAction(r, b) == kPadPresets[i].actions[b];
+        if (same)
+            return i;
+    }
+    return -1;
+}
+
+int ps2tkGameKbmPresetCount() { return kKbmPresetCount; }
+const char *ps2tkGameKbmPresetName(int i) { return i >= 0 && i < kKbmPresetCount ? kKbmPresets[i].name : "Custom"; }
+void ps2tkGameKbmPresetApply(int i)
+{
+    uint8_t *r = ram();
+    if (i < 0 || i >= kKbmPresetCount)
+        return;
+    if (!ready(r))
+    {
+        g_pendingKbm = i;
+        return;
+    }
+    applyKbmPreset(r, i);
+}
+namespace
+{
+void applyKbmPreset(uint8_t *r, int i)
+{
+    for (uint32_t e = 0; e < get32(r, kKeyCount);)
+    {
+        const uint8_t *k = r + kKey + e * 4u;
+        if (k[2] == 0u && actionIndex(k[1], k[3]) > 0)
+            keyRemove(r, e);
+        else
+            ++e;
+    }
+    for (const KeyBind &k : kKbmPresets[i].keys)
+        if (k.vk)
+            keySet(r, k.vk, k.action);
+    for (int m = 0; m < 5; ++m)
+        mouseSet(r, kMouseBits[m], kKbmPresets[i].mouse[m]);
+    changed(r);
+}
+}
+int ps2tkGameKbmPresetNow()
+{
+    const uint8_t *r = ram();
+    if (!ready(r))
+        return g_pendingKbm >= 0 ? g_pendingKbm : 0;
+    for (int i = 0; i < kKbmPresetCount; ++i)
+        if (kbmMatches(r, kKbmPresets[i]))
+            return i;
+    return -1;
+}
+
+// Before the game runs (usb_hid.cpp's install): wraps the game's settings block apply / store (see the top).
+void ps2tkGameControlsInstall(PS2Runtime &runtime)
+{
+    if (runtime.hasFunction(kApplyBlock) && runtime.hasFunction(kStoreBlock))
+    {
+        g_apply = runtime.lookupFunction(kApplyBlock);
+        g_store = runtime.lookupFunction(kStoreBlock);
+        runtime.replaceFunction(kApplyBlock, applyHook);
+        runtime.replaceFunction(kStoreBlock, storeHook);
+    }
+}

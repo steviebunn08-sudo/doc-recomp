@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 void ps2PadSetKeyboardMap(const int buttons[16][2], const int sticks[8][2]); // ps2_pad.cpp (patch 0069)
 
@@ -80,14 +81,54 @@ namespace
         return std::filesystem::path(std::wstring(path, n)).parent_path() / "settings.ini";
     }
 
+    const int kDefaults[24][2] = {{'I', 0}, {'K', 0}, {'J', 0}, {'L', 0}, {'X', kSpace}, {'C', kEsc}, {'Z', kKp0},
+                                  {'V', kKp0 + 1}, {'Q', 0}, {'E', 0}, {kLShift, 0}, {kRShift, 0}, {kEnter, 0},
+                                  {kTab, 0}, {'F', 0}, {'R', 0},
+                                  {'W', 0}, {'S', 0}, {'A', 0}, {'D', 0}, {kUp, 0}, {kDown, 0}, {kLeft, 0}, {kRight, 0}};
+    int g_keys[24][2]; // stop 56: kept, so the Insert menu's Controls tab can show and change them
+
+    void send()
+    {
+        int buttons[16][2], sticks[8][2];
+        std::memcpy(buttons, g_keys, sizeof(buttons));
+        std::memcpy(sticks, g_keys[16], sizeof(sticks));
+        ps2PadSetKeyboardMap(buttons, sticks);
+    }
+
+    // A key moved somewhere leaves wherever it was, so one key never drives two things.
+    void unbind(int code)
+    {
+        for (auto &slot : g_keys)
+            for (int &o : slot)
+                if (code && o == code)
+                    o = 0;
+    }
+
+    // The name settings.ini uses for a key code (keyCode's reverse).
+    std::string keyName(int code)
+    {
+        if ((code >= 'A' && code <= 'Z') || (code >= '0' && code <= '9'))
+            return std::string(1, static_cast<char>(code));
+        static const struct { int code; const char *name; } kNamed[] = {
+            {kSpace, "Space"}, {kEsc, "Esc"}, {kEnter, "Enter"}, {kTab, "Tab"}, {kBackspace, "Backspace"},
+            {kDelete, "Delete"}, {kRight, "Right"}, {kLeft, "Left"}, {kDown, "Down"}, {kUp, "Up"}, {kPgUp, "PgUp"},
+            {kPgDn, "PgDn"}, {kHome, "Home"}, {kEnd, "End"}, {kLShift, "LShift"}, {kRShift, "RShift"},
+            {kLCtrl, "LCtrl"}, {kRCtrl, "RCtrl"}, {kLAlt, "LAlt"}, {kRAlt, "RAlt"}};
+        for (const auto &k : kNamed)
+            if (k.code == code)
+                return k.name;
+        if (code >= kF1 && code < kF1 + 12)
+            return "F" + std::to_string(code - kF1 + 1);
+        if (code >= kKp0 && code <= kKp0 + 9)
+            return "KP" + std::to_string(code - kKp0);
+        return std::to_string(code);
+    }
+
     struct PadKeys
     {
         PadKeys()
         {
-            int keys[24][2] = {{'I', 0}, {'K', 0}, {'J', 0}, {'L', 0}, {'X', kSpace}, {'C', kEsc}, {'Z', kKp0},
-                               {'V', kKp0 + 1}, {'Q', 0}, {'E', 0}, {kLShift, 0}, {kRShift, 0}, {kEnter, 0},
-                               {kTab, 0}, {'F', 0}, {'R', 0},
-                               {'W', 0}, {'S', 0}, {'A', 0}, {'D', 0}, {kUp, 0}, {kDown, 0}, {kLeft, 0}, {kRight, 0}};
+            std::memcpy(g_keys, kDefaults, sizeof(g_keys));
             std::ifstream in(settingsFile());
             std::string line;
             int changed = 0;
@@ -119,22 +160,62 @@ namespace
                     std::fprintf(stderr, "[pad-keys] settings.ini: \"%s\" ignored (unknown button or key)\n", line.c_str());
                     continue;
                 }
-                // A key moved here leaves wherever it was, so one key never drives two things.
                 for (int c : codes)
-                    for (auto &other : keys)
-                        for (int &o : other)
-                            if (c && o == c)
-                                o = 0;
-                keys[slot][0] = codes[0];
-                keys[slot][1] = codes[1];
+                    unbind(c);
+                g_keys[slot][0] = codes[0];
+                g_keys[slot][1] = codes[1];
                 ++changed;
             }
-            int buttons[16][2], sticks[8][2];
-            std::memcpy(buttons, keys, sizeof(buttons));
-            std::memcpy(sticks, keys[16], sizeof(sticks));
-            ps2PadSetKeyboardMap(buttons, sticks);
+            send();
             if (changed)
                 std::fprintf(stderr, "[pad-keys] %d key setting(s) from settings.ini\n", changed);
         }
     } g_padKeys;
+}
+
+// Stop 56 (the Controls tab, Keyboard and mouse Off): the controller button a key (raylib code) presses: 0-15 buttons
+// (up down left right cross circle square triangle l1 r1 l2 r2 start select l3 r3), 16-23 stick directions, -1 none.
+int ps2tkPadKeySlot(int code)
+{
+    for (int i = 0; i < 24; ++i)
+        if (code && (g_keys[i][0] == code || g_keys[i][1] == code))
+            return i;
+    return -1;
+}
+// Puts a key on a button or stick direction (-1 = nothing), at once. A button with two keys already loses its second.
+void ps2tkPadKeySet(int code, int slot)
+{
+    if (code <= 0 || code == kInsert || code == kF1 || code == kF8 || code == kF9)
+        return;
+    unbind(code);
+    if (slot >= 0 && slot < 24)
+    {
+        int *keys = g_keys[slot];
+        if (!keys[0])
+            keys[0] = code;
+        else
+            keys[1] = code;
+    }
+    send();
+}
+void ps2tkPadKeysReset()
+{
+    std::memcpy(g_keys, kDefaults, sizeof(g_keys));
+    send();
+}
+// settings.ini lines for the keys that differ from the defaults.
+std::vector<std::string> ps2tkPadKeyLines()
+{
+    std::vector<std::string> lines;
+    for (int i = 0; i < 24; ++i)
+    {
+        if (g_keys[i][0] == kDefaults[i][0] && g_keys[i][1] == kDefaults[i][1])
+            continue;
+        std::string v;
+        for (int code : g_keys[i])
+            if (code)
+                v += (v.empty() ? "" : ",") + keyName(code);
+        lines.push_back(std::string("key_") + kNames[i] + "=" + (v.empty() ? "none" : v));
+    }
+    return lines;
 }

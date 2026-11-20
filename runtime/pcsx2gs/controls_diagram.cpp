@@ -12,6 +12,11 @@
 // R R3, X / Space cross, C / Esc circle, Z square, V triangle, Q L1, E R1, Left / Right Shift L2 / R2, Enter Start,
 // Tab Select; settings.ini key_* lines change them, the picture shows the defaults). Both:
 // this port's keys (Insert, F1, F8 with PS2TK_FIELD_KEY) and the controller.
+//
+// Stop 56: with a version 6 UI table (patch 0008) every key, mouse button and controller button is a hotspot: picked,
+// it opens a drop-down of actions that goes straight into the game's own settings (game_controls.cpp) or, for the
+// keyboard-as-controller and the sticks, this port's (pad_keys.cpp, pad_options.cpp). The pictures show the game's
+// bindings as they are now.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -23,9 +28,27 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
+
+// Stop 56: what the game's settings hold (game_controls.cpp) and this port's own (pad_keys.cpp, pad_options.cpp).
+bool ps2tkGameControlsReady();
+int ps2tkGameActionCount();
+const char *ps2tkGameActionName(int index);
+const char *ps2tkGameActionCap(int index);
+bool ps2tkGameActionKeyboardOnly(int index);
+int ps2tkGamePadAction(int bit);
+void ps2tkGamePadSet(int bit, int index);
+int ps2tkGameKeyAction(int vk);
+void ps2tkGameKeySet(int vk, int index);
+int ps2tkGameMouseAction(int bits);
+void ps2tkGameMouseSet(int bits, int index);
+int ps2tkPadKeySlot(int code);
+void ps2tkPadKeySet(int code, int slot);
+bool ps2tkSticksSwapped();
+void ps2tkSticksSwappedSet(bool on);
 
 namespace
 {
@@ -50,7 +73,7 @@ namespace
 
     // Kenney's Input Prompts (CC0, www.kenney.nl; assets/input-prompts, copied to resources\input-prompts next to the
     // exe): draws <name>.png at x, y, size x size. False when the image is missing (draw something else instead).
-    bool image(const Pcsx2GsUi *ui, const char *name, float x, float y, float size)
+    bool image(const Pcsx2GsUi *ui, const char *name, float x, float y, float size, bool flipY = false)
     {
         static const std::string dir = [] {
             wchar_t exe[MAX_PATH] = {};
@@ -66,7 +89,9 @@ namespace
         if (!name || !*name)
             return false;
         const std::string path = dir + name + ".png";
-        return ui->draw_image(path.c_str(), x, y, size, size, 0u) != 0;
+        // flipY: upside down (stop 56, D-pad down from Kenney's D-pad up; a negative height flips the image).
+        return flipY ? ui->draw_image(path.c_str(), x, y + size, size, -size, 0u) != 0
+                     : ui->draw_image(path.c_str(), x, y, size, size, 0u) != 0;
     }
 
     // A PS2 face button glyph centred on (cx, cy), r units from centre to edge.
@@ -160,52 +185,281 @@ namespace
         {"Tab", "Select", false},
     };
 
-    void drawKeyboard(const Pcsx2GsUi *ui, float x0, float y0, float u, const KeyUse *uses, int useCount)
+    // ---- Stop 56: picking a key or button and choosing what it does ------------------------------------------
+    // Each key, mouse button and controller button is a hotspot (UI table version 6, patch 0008). Picking one opens a
+    // drop-down of what it can do; the choice goes straight into the game's own settings (game_controls.cpp) or, for
+    // what the game can't set, this port's (pad_keys.cpp keys, pad_options.cpp sticks).
+    enum PopKind { kPopNone, kPopPadButton, kPopStick, kPopGameKey, kPopPadKey, kPopMouse };
+    constexpr const char *kPopupId = "##controls_choice";
+    struct Popup
+    {
+        int kind = kPopNone;
+        int target = 0; // the button bit, key code, mouse bits or stick side
+        std::string title;
+        std::vector<std::string> items;
+        std::vector<int> values;
+        int current = 0;
+    } g_pop;
+    bool g_popupOpen = false;
+    bool g_portChanged = false; // a port setting changed: settings.ini to be written
+    bool g_live = false;        // this frame: the game's settings can be read (its tables are in RAM)
+    bool g_interactive = false; // this frame: hotspots (a version 6 UI table)
+
+    // The game's button bits: 0 L2, 1 R2, 2 L1, 3 R1, 4 triangle, 5 circle, 6 cross, 7 square, 8 select, 9 L3, 10 R3,
+    // 11 start, 12 up, 13 right, 14 down, 15 left. Its defaults, for the pictures before the game has started.
+    enum { bL2, bR2, bL1, bR1, bTriangle, bCircle, bCross, bSquare, bSelect, bL3, bR3, bStart, bUp, bRight, bDown, bLeft };
+    int padActionOf(int bit)
+    {
+        static const int kDefault[16] = {8, 2, 7, 1, 11, 3, 4, 5, 0, 10, 6, 15, 12, 14, 0, 13};
+        return g_live ? ps2tkGamePadAction(bit) : kDefault[bit];
+    }
+
+    // Opens the drop-down for one thing (fills it from what it does now).
+    void openPopup(const Pcsx2GsUi *ui, int kind, int target, const std::string &title)
+    {
+        g_pop = Popup{};
+        g_pop.kind = kind;
+        g_pop.target = target;
+        g_pop.title = title;
+        int now = 0;
+        if (kind == kPopPadKey)
+        {
+            // The PS2 controller button (or stick direction) the key presses, with what the game does with it.
+            static const int kSlotBits[16] = {bUp, bDown, bLeft, bRight, bCross, bCircle, bSquare, bTriangle, bL1, bR1,
+                                              bL2, bR2, bStart, bSelect, bL3, bR3};
+            static const char *const kSlotNames[24] = {
+                "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Cross", "Circle", "Square", "Triangle", "L1",
+                "R1", "L2", "R2", "Start", "Select", "L3", "R3", "Left stick up", "Left stick down", "Left stick left",
+                "Left stick right", "Right stick up", "Right stick down", "Right stick left", "Right stick right"};
+            const bool swapped = ps2tkSticksSwapped();
+            g_pop.items.push_back("Nothing");
+            g_pop.values.push_back(-1);
+            const int slot = ps2tkPadKeySlot(target);
+            for (int i = 0; i < 24; ++i)
+            {
+                std::string what;
+                if (i < 16)
+                    what = ps2tkGameActionName(padActionOf(kSlotBits[i]));
+                else
+                    what = ((i < 20) != swapped) ? "walk / run" : "camera / aim";
+                g_pop.items.push_back(std::string(kSlotNames[i]) + "   (" + what + ")");
+                g_pop.values.push_back(i);
+                if (i == slot)
+                    now = static_cast<int>(g_pop.items.size()) - 1;
+            }
+        }
+        else if (kind == kPopStick)
+        {
+            g_pop.items = {"Walk / run", "Camera / aim"};
+            g_pop.values = {0, 1};
+            now = ((target == 0) != ps2tkSticksSwapped()) ? 0 : 1;
+        }
+        else
+        {
+            const int action = kind == kPopPadButton ? padActionOf(target)
+                             : kind == kPopGameKey ? ps2tkGameKeyAction(target) : ps2tkGameMouseAction(target);
+            for (int i = 0; i < ps2tkGameActionCount(); ++i)
+            {
+                if (kind != kPopGameKey && ps2tkGameActionKeyboardOnly(i))
+                    continue;
+                g_pop.items.push_back(ps2tkGameActionName(i));
+                g_pop.values.push_back(i);
+                if (i == action)
+                    now = static_cast<int>(g_pop.items.size()) - 1;
+            }
+        }
+        g_pop.current = now;
+        ui->open_popup(kPopupId);
+        g_popupOpen = true;
+    }
+
+    // Draws the open drop-down (once a frame, after the pictures) and applies the choice.
+    void drawPopup(const Pcsx2GsUi *ui)
+    {
+        if (g_pop.kind == kPopNone)
+        {
+            g_popupOpen = false;
+            return;
+        }
+        std::vector<const char *> items;
+        for (const std::string &s : g_pop.items)
+            items.push_back(s.c_str());
+        const int picked = ui->popup_list(kPopupId, g_pop.title.c_str(), items.data(), static_cast<int>(items.size()),
+                                          g_pop.current);
+        if (picked >= 0 && picked < static_cast<int>(g_pop.values.size()))
+        {
+            const int v = g_pop.values[static_cast<size_t>(picked)];
+            switch (g_pop.kind)
+            {
+            case kPopPadButton: ps2tkGamePadSet(g_pop.target, v); break;
+            case kPopGameKey: ps2tkGameKeySet(g_pop.target, v); break;
+            case kPopMouse: ps2tkGameMouseSet(g_pop.target, v); break;
+            case kPopPadKey: ps2tkPadKeySet(g_pop.target, v); g_portChanged = true; break;
+            case kPopStick:
+                ps2tkSticksSwappedSet((g_pop.target == 0) != (v == 0));
+                g_portChanged = true;
+                break;
+            }
+            std::fprintf(stderr, "[controls] %s -> %s\n", g_pop.title.c_str(), g_pop.items[static_cast<size_t>(picked)].c_str());
+        }
+        if (picked != -1)
+            g_pop = Popup{};
+        g_popupOpen = g_pop.kind != kPopNone;
+    }
+
+    // A hotspot; true when it was picked (then the drop-down opens). inHand = the mouse or the focus is on it.
+    bool hotspot(const Pcsx2GsUi *ui, const char *id, float x, float y, float w, float h, float rounding, bool *inHand = nullptr)
+    {
+        if (!g_interactive)
+        {
+            if (inHand)
+                *inHand = false;
+            return false;
+        }
+        const int r = ui->canvas_hotspot(id, x, y, w, h, rounding);
+        if (inHand)
+            *inHand = (r & 1) != 0;
+        return (r & 2) != 0;
+    }
+
+    // Key names on the picture -> Windows key codes (the game's keyboard settings; 0 = not one the game's settings
+    // can take here: modifiers, the arrows (aim), punctuation, this port's own keys) and raylib key codes (the
+    // keyboard as a PS2 controller).
+    int gameVk(const char *n)
+    {
+        if (!n[1] && ((n[0] >= 'A' && n[0] <= 'Z') || (n[0] >= '0' && n[0] <= '9')))
+            return n[0];
+        static const struct { const char *name; int vk; } kVk[] = {
+            {"Esc", 0x1B}, {"Tab", 0x09}, {"Enter", 0x0D}, {"Space", 0x20}, {"Backspace", 0x08}, {"Caps", 0x14},
+            {"PgUp", 0x21}, {"PgDn", 0x22}, {"End", 0x23}, {"Home", 0x24}, {"Delete", 0x2E}, {"Pause", 0x13},
+            {"F2", 0x71}, {"F3", 0x72}, {"F4", 0x73}, {"F5", 0x74}, {"F6", 0x75}, {"F7", 0x76}, {"F10", 0x79},
+            {"F11", 0x7A}, {"F12", 0x7B}};
+        for (const auto &k : kVk)
+            if (!std::strcmp(k.name, n))
+                return k.vk;
+        return 0;
+    }
+    int rayKey(const char *n)
+    {
+        if (!n[1] && ((n[0] >= 'A' && n[0] <= 'Z') || (n[0] >= '0' && n[0] <= '9')))
+            return n[0];
+        static const struct { const char *name; int code; } kRay[] = {
+            {"Esc", 256}, {"Enter", 257}, {"Tab", 258}, {"Backspace", 259}, {"Delete", 261}, {"Right", 262},
+            {"Left", 263}, {"Down", 264}, {"Up", 265}, {"PgUp", 266}, {"PgDn", 267}, {"Home", 268}, {"End", 269},
+            {"Caps", 280}, {"ScrLk", 281}, {"PrtSc", 283}, {"Pause", 284}, {"Shift", 340}, {"Ctrl", 341}, {"Alt", 342},
+            {"Win", 343}, {"RShift", 344}, {"RCtrl", 345}, {"AltGr", 346}, {"RWin", 347}, {"Menu", 348},
+            {"Space", 32}, {"`", 96}, {"-", 45}, {"=", 61}, {"[", 91}, {"]", 93}, {"\\", 92}, {";", 59}, {"'", 39},
+            {",", 44}, {".", 46}, {"/", 47}, {"F2", 291}, {"F3", 292}, {"F4", 293}, {"F5", 294}, {"F6", 295},
+            {"F7", 296}, {"F10", 299}, {"F11", 300}, {"F12", 301}};
+        for (const auto &k : kRay)
+            if (!std::strcmp(k.name, n))
+                return k.code;
+        return 0;
+    }
+
+    // What a key does now, for its cap ("" = nothing), and whether it can be changed.
+    struct KeyNow { const char *label; bool port, fixed, change; };
+    KeyNow keyNow(const char *name, bool kbm, const KeyUse *uses, int useCount)
     {
         static const bool fieldKey = std::getenv("PS2TK_FIELD_KEY") != nullptr;
-        const KeyUse portKeys[] = {{"Insert", "This\nmenu", true}, {"F1", "Stats", true}, {"F8", "Frame\ncapture", true}};
+        static const KeyUse portKeys[] = {{"Insert", "This\nmenu", true}, {"F1", "Stats", true}, {"F8", "Frame\ncapture", true}};
+        for (const KeyUse &p : portKeys)
+            if (!std::strcmp(p.name, name) && (fieldKey || std::strcmp(p.name, "F8")))
+                return {p.action, true, true, false};
+        if (!std::strcmp(name, "Insert") || !std::strcmp(name, "F1") || !std::strcmp(name, "F8") || !std::strcmp(name, "F9"))
+            return {"", false, true, false};
+        if (kbm)
+        {
+            if (!std::strcmp(name, "Shift"))
+                return {"Hold\nto walk", false, true, false};
+            if (!std::strcmp(name, "Up") || !std::strcmp(name, "Down") || !std::strcmp(name, "Left") || !std::strcmp(name, "Right"))
+                return {"Aim", false, true, false};
+            const int vk = gameVk(name);
+            if (!vk)
+                return {"", false, true, false};
+            if (!g_live)
+            {
+                for (int i = 0; i < useCount; ++i)
+                    if (!std::strcmp(uses[i].name, name))
+                        return {uses[i].action, false, false, false};
+                return {"", false, false, false};
+            }
+            const int action = ps2tkGameKeyAction(vk);
+            if (action == 0 && (vk == 0x7A || vk == 0x7B))
+                return {vk == 0x7A ? "Mouse\nBack" : "Mouse\nFwd", false, false, true};
+            return {ps2tkGameActionCap(action), false, false, true};
+        }
+        // The keyboard as a PS2 controller: the game's action for the button the key presses.
+        const int code = rayKey(name);
+        if (!code)
+            return {"", false, true, false};
+        static const int kSlotBits[16] = {bUp, bDown, bLeft, bRight, bCross, bCircle, bSquare, bTriangle, bL1, bR1,
+                                          bL2, bR2, bStart, bSelect, bL3, bR3};
+        static const char *const kStick[2][4] = {{"Forward", "Back", "Left", "Right"}, {"Aim", "Aim", "Aim", "Aim"}};
+        const int slot = ps2tkPadKeySlot(code);
+        if (slot < 0)
+            return {"", false, false, true};
+        if (slot >= 16)
+        {
+            const bool right = (slot >= 20) != ps2tkSticksSwapped();
+            return {kStick[right ? 1 : 0][(slot - 16) % 4], false, false, true};
+        }
+        const int action = padActionOf(kSlotBits[slot]);
+        return {action ? ps2tkGameActionCap(action) : (slot == 13 ? "Select" : ""), false, false, true};
+    }
+
+    void drawKeyboard(const Pcsx2GsUi *ui, float x0, float y0, float u, bool kbm, const KeyUse *uses, int useCount)
+    {
         for (const KeyPos &k : kKeys)
         {
-            const KeyUse *use = nullptr;
-            for (int i = 0; i < useCount && !use; ++i)
-                if (!std::strcmp(uses[i].name, k.name))
-                    use = &uses[i];
-            for (const KeyUse &p : portKeys)
-                if (!use && !std::strcmp(p.name, k.name) && (fieldKey || std::strcmp(p.name, "F8")))
-                    use = &p;
+            const KeyNow use = keyNow(k.name, kbm, uses, useCount);
             const float x = x0 + k.col * u, y = y0 + (k.row > 0 ? k.row * u + u * 0.25f : 0.0f);
             const float w = k.width * u - 4.0f, h = u - 4.0f;
             // Names that read better spelled out on the cap.
             const char *name = !std::strcmp(k.name, "RShift") ? "Shift" : !std::strcmp(k.name, "RCtrl") ? "Ctrl"
                              : !std::strcmp(k.name, "RWin") ? "Win" : k.name;
-            if (!use)
-            {
-                ui->draw_rect(x, y, w, h, 4.0f, rgba(28, 24, 26, 200), kGhost, 1.0f, 0);
-                ui->draw_text(x + w * 0.5f, y + h * 0.5f, 11.0f, kGhost, PCSX2GS_TEXT_CENTER | PCSX2GS_TEXT_MIDDLE, name);
-                continue;
-            }
-            ui->draw_key(x, y, w, h, "", use->port ? PCSX2GS_KEY_PORT : 0u);
-            // The arrows get a triangle, the others their name (top left, as on a real key).
             const bool arrow = !std::strcmp(k.name, "Up") || !std::strcmp(k.name, "Down") || !std::strcmp(k.name, "Left") ||
                                !std::strcmp(k.name, "Right");
-            if (arrow)
+            if (!*use.label)
             {
-                const float ux = !std::strcmp(k.name, "Left") ? -1.0f : !std::strcmp(k.name, "Right") ? 1.0f : 0.0f;
-                const float uy = !std::strcmp(k.name, "Up") ? -1.0f : !std::strcmp(k.name, "Down") ? 1.0f : 0.0f;
-                const float mx = x + 10.0f, my = y + 10.0f, s = 5.0f;
-                ui->draw_triangle(mx + ux * s, my + uy * s, mx - ux * s * 0.6f - uy * s, my - uy * s * 0.6f + ux * s,
-                                  mx - ux * s * 0.6f + uy * s, my - uy * s * 0.6f - ux * s, kText, kNone, 0.0f);
+                ui->draw_rect(x, y, w, h, 4.0f, rgba(28, 24, 26, 200), kGhost, 1.0f, 0);
+                ui->draw_text(x + w * 0.5f, y + h * 0.5f, 11.0f, use.change ? kDim : kGhost,
+                              PCSX2GS_TEXT_CENTER | PCSX2GS_TEXT_MIDDLE, name);
             }
             else
-                ui->draw_text(x + 5.0f, y + 3.0f, 11.5f, kText, PCSX2GS_TEXT_BOLD, name);
-            const bool twoLines = std::strchr(use->action, '\n') != nullptr;
-            centredLines(ui, x + w * 0.5f, y + (twoLines ? h * 0.40f : h * 0.52f), 10.5f,
-                         use->port ? rgba(255, 226, 210) : kAction, 0u, use->action);
+            {
+                ui->draw_key(x, y, w, h, "", use.port ? PCSX2GS_KEY_PORT : 0u);
+                // The arrows get a triangle, the others their name (top left, as on a real key).
+                if (arrow)
+                {
+                    const float ux = !std::strcmp(k.name, "Left") ? -1.0f : !std::strcmp(k.name, "Right") ? 1.0f : 0.0f;
+                    const float uy = !std::strcmp(k.name, "Up") ? -1.0f : !std::strcmp(k.name, "Down") ? 1.0f : 0.0f;
+                    const float mx = x + 10.0f, my = y + 10.0f, s = 5.0f;
+                    ui->draw_triangle(mx + ux * s, my + uy * s, mx - ux * s * 0.6f - uy * s, my - uy * s * 0.6f + ux * s,
+                                      mx - ux * s * 0.6f + uy * s, my - uy * s * 0.6f - ux * s, kText, kNone, 0.0f);
+                }
+                else
+                    ui->draw_text(x + 5.0f, y + 3.0f, 11.5f, kText, PCSX2GS_TEXT_BOLD, name);
+                const bool twoLines = std::strchr(use.label, '\n') != nullptr;
+                centredLines(ui, x + w * 0.5f, y + (twoLines ? h * 0.40f : h * 0.52f), 10.5f,
+                             use.port ? rgba(255, 226, 210) : kAction, 0u, use.label);
+            }
+            if (!use.change)
+                continue;
+            char id[32];
+            std::snprintf(id, sizeof(id), "key_%s", k.name);
+            if (hotspot(ui, id, x, y, w, h, 4.0f))
+            {
+                char title[64];
+                std::snprintf(title, sizeof(title), kbm ? "%s key" : "%s key (as the controller)", name);
+                openPopup(ui, kbm ? kPopGameKey : kPopPadKey, kbm ? gameVk(k.name) : rayKey(k.name), title);
+            }
         }
     }
 
     // ---- The mouse --------------------------------------------------------------------------------------------
-    // The mouse at (x0, y0), its labels to its right (about 190 units).
+    // The mouse at (x0, y0), its labels to its right (about 230 units), one row per button.
+    constexpr float kMouseRow = 30.0f, kMouseHeight = 262.0f;
     void drawMouse(const Pcsx2GsUi *ui, float x0, float y0)
     {
         const float mx = x0 + 10.0f, my = y0 + 6.0f, mw = 92.0f, mh = 150.0f, half = mw * 0.5f, split = my + 62.0f;
@@ -219,24 +473,37 @@ namespace
         ui->draw_rect(mx - 6.0f, my + 76.0f, 10.0f, 20.0f, 4.0f, kLit, kEdge, 1.5f, 0);  // Forward (front)
         ui->draw_rect(mx - 6.0f, my + 100.0f, 10.0f, 20.0f, 4.0f, kLit, kEdge, 1.5f, 0); // Back
 
+        static const char *const kDefaults[] = {"Shoot", "Melee / lower weapon", "Switch weapon", "Switch weapon back",
+                                                "Main menu", "Nothing", "Nothing"};
         const float lx = mx + mw + 26.0f;
-        // A glyph (Kenney's) at lx, then what it does and the button's name.
-        auto callout = [&](float px, float py, float ty, const char *name, const char *what, const char *glyphName) {
+        // A row: the glyph (Kenney's) at lx, what it does and the button's name; picked = its drop-down.
+        // kind: 0 a mouse button (bits), 1 a side button (a key to the game: F11 / F12), 2 fixed.
+        auto row = [&](int i, float px, float py, const char *name, const char *glyphName, int kind, int target) {
+            const float ty = y0 + 12.0f + i * kMouseRow;
             ui->draw_line(px, py, lx - 6.0f, ty, kCallout, 1.2f);
             ui->draw_ellipse(px, py, 2.5f, 2.5f, kGold, kNone, 0.0f);
-            if (!what || !*what)
-                return;
+            const char *what = kind == 2 ? "Camera / aim"
+                             : !g_live ? kDefaults[i]
+                             : ps2tkGameActionName(kind == 0 ? ps2tkGameMouseAction(target) : ps2tkGameKeyAction(target));
             const float tx = image(ui, glyphName, lx, ty - 13.0f, 26.0f) ? lx + 32.0f : lx;
-            ui->draw_text(tx, ty - 7.0f, 12.0f, kAction, PCSX2GS_TEXT_BOLD | PCSX2GS_TEXT_MIDDLE, what);
+            ui->draw_text(tx, ty - 6.0f, 12.0f, std::strcmp(what, "Nothing") ? kAction : kDim,
+                          PCSX2GS_TEXT_BOLD | PCSX2GS_TEXT_MIDDLE, what);
             ui->draw_text(tx, ty + 8.0f, 10.5f, kDim, PCSX2GS_TEXT_MIDDLE, name);
+            if (kind == 2 || !g_live)
+                return;
+            char id[16];
+            std::snprintf(id, sizeof(id), "mouse_%d", i);
+            if (hotspot(ui, id, lx - 4.0f, ty - kMouseRow * 0.5f + 1.0f, 230.0f, kMouseRow - 2.0f, 4.0f))
+                openPopup(ui, kind == 0 ? kPopMouse : kPopGameKey, target, std::string("Mouse: ") + name);
         };
-        callout(mx + 20.0f, my + 26.0f, y0 + 12.0f, "Left button", "Shoot", "mouse_left");
-        callout(mx + mw - 20.0f, my + 32.0f, y0 + 50.0f, "Right button", "Melee / lower weapon", "mouse_right");
-        callout(mx + half, my + 24.0f, y0 + 88.0f, "Turn the wheel", "Switch weapon", "mouse_scroll_vertical");
-        callout(mx + half, my + 38.0f, y0 + 126.0f, "Press the wheel", "Main menu", "mouse_scroll");
-        callout(mx + half, my + mh - 30.0f, y0 + 164.0f, "Move the mouse", "Camera / aim", "mouse_move");
-        callout(mx - 6.0f, my + 86.0f, y0 + 202.0f, "Side buttons (F12 / F11)", "Not set: give them an action", "mouse_side");
-        callout(mx - 6.0f, my + 110.0f, y0 + 202.0f, "", "", nullptr);
+        row(0, mx + 20.0f, my + 26.0f, "Left button", "mouse_left", 0, 1);
+        row(1, mx + mw - 20.0f, my + 32.0f, "Right button", "mouse_right", 0, 2);
+        row(2, mx + half, my + 18.0f, "Wheel up", "mouse_scroll_vertical", 0, 0x40);
+        row(3, mx + half, my + 30.0f, "Wheel down", "mouse_scroll_vertical", 0, 0x80);
+        row(4, mx + half, my + 40.0f, "Press the wheel", "mouse_scroll", 0, 4);
+        row(5, mx - 6.0f, my + 86.0f, "Side button Forward (F12)", "mouse_side", 1, 0x7B);
+        row(6, mx - 6.0f, my + 110.0f, "Side button Back (F11)", "mouse_side", 1, 0x7A);
+        row(7, mx + half, my + mh - 30.0f, "Move the mouse", "mouse_move", 2, 0);
     }
 
     // ---- The controller ---------------------------------------------------------------------------------------
@@ -357,6 +624,10 @@ namespace
         const PadLayout &L = k == kPadXbox || k == kPadOther ? kLayoutXbox : k == kPadDualShock ? kLayoutPs4
                            : k == kPadDualSense ? kLayoutPs5 : k == kPadSwitch ? kLayoutSwitch : kLayoutPs2;
         const char *dpadGlyph = s.faceKind == 1 ? "xbox_dpad" : s.faceKind == 2 ? "switch_dpad" : "playstation_dpad";
+        const char *dpadPrefix = s.faceKind == 1 ? "xbox" : s.faceKind == 2 ? "switch" : "playstation";
+        static const char *const kSelectGlyph[] = {"playstation3_button_select", "xbox_button_view",
+                                                   "playstation4_button_share", "playstation5_button_create",
+                                                   "switch_button_minus", "xbox_button_view"};
         const float titleX = image(ui, s.glyphs[gIcon], 0.0f, -6.0f, 30.0f) ? 36.0f : 0.0f;
         ui->draw_text(titleX, 0.0f, 16.0f, kCoral, PCSX2GS_TEXT_BOLD, s.title);
         if (padName && *padName)
@@ -426,41 +697,68 @@ namespace
         image(ui, s.glyphs[gStickL], lsx - sg * 0.5f, lsy - sg * 0.5f, sg);
         image(ui, s.glyphs[gStickR], rsx - sg * 0.5f, rsy - sg * 0.5f, sg);
 
-        // Labels: the button's glyph next to the line, then what it does (bright) and the button's name (dim).
-        // Left labels end at lx, right ones start at rx.
+        // Rows: the button's glyph next to the line, then what it does (bright) and the button's name (dim). Left rows
+        // end at lx, right ones start at rx. Stop 56: each row can be picked (its drop-down), and the button it names
+        // gets a gold ring on the picture while the row is in hand.
         const float lx = ox + 6.0f * sc, rx = ox + 58.0f * sc;
-        auto label = [&](float px, float py, bool left, float ty, const char *what, const char *button, int g) {
-            const float tx = left ? lx : rx, gs = 28.0f;
-            ui->draw_line(px, py, left ? tx + 4.0f : tx - 4.0f, ty, kCallout, 1.0f);
-            ui->draw_ellipse(px, py, 2.4f, 2.4f, kGold, kNone, 0.0f);
+        const float top = 40.0f, step = 34.0f, rowW = 205.0f;
+        const bool swapped = ps2tkSticksSwapped();
+        // stick: 0 none, 1 left stick, 2 right stick (what it does: walk / aim, swapped or not); else bit = game button.
+        auto row = [&](int i, bool left, float px, float py, int bit, int stick, const char *button, const char *glyphName,
+                       bool flipGlyph) {
+            const float tx = left ? lx : rx, ty = top + step * i, gs = 28.0f;
+            const char *what = stick ? (((stick == 1) != swapped) ? "Walk / run" : "Camera / aim")
+                                     : ps2tkGameActionName(padActionOf(bit));
+            char id[16];
+            std::snprintf(id, sizeof(id), "pad_%d_%d", left ? 0 : 1, i);
+            bool inHand = false;
+            const bool picked = (stick || g_live) &&
+                                hotspot(ui, id, left ? tx - rowW : tx - 4.0f, ty - step * 0.5f + 1.0f, rowW + 4.0f,
+                                        step - 2.0f, 4.0f, &inHand);
+            ui->draw_line(px, py, left ? tx + 4.0f : tx - 4.0f, ty, inHand ? kGold : kCallout, inHand ? 1.8f : 1.0f);
+            ui->draw_ellipse(px, py, inHand ? 7.0f : 2.4f, inHand ? 7.0f : 2.4f, inHand ? kNone : kGold, inHand ? kGold : kNone,
+                             inHand ? 2.0f : 0.0f);
             const uint32_t align = left ? PCSX2GS_TEXT_RIGHT : 0u;
-            const bool drawn = image(ui, s.glyphs[g], left ? tx - gs : tx, ty - gs * 0.5f, gs);
+            // flipGlyph: D-pad down is Kenney's D-pad up drawn upside down (a negative height flips it).
+            const bool drawn = glyphName && *glyphName &&
+                               image(ui, glyphName, left ? tx - gs : tx, ty - gs * 0.5f, gs, flipGlyph);
             const float textX = drawn ? (left ? tx - gs - 6.0f : tx + gs + 6.0f) : tx;
-            ui->draw_text(textX, ty - 7.0f, 12.5f, kAction, align | PCSX2GS_TEXT_BOLD | PCSX2GS_TEXT_MIDDLE, what);
+            ui->draw_text(textX, ty - 7.0f, 12.5f, std::strcmp(what, "Nothing") ? kAction : kDim,
+                          align | PCSX2GS_TEXT_BOLD | PCSX2GS_TEXT_MIDDLE, what);
             ui->draw_text(textX, ty + 8.0f, 10.5f, kDim, align | PCSX2GS_TEXT_MIDDLE, button);
+            if (picked)
+                openPopup(ui, stick ? kPopStick : kPopPadButton, stick ? stick - 1 : bit, std::string("Controller: ") + button);
         };
-        char l3[48], r3[48], ends[96];
+        char l3[48], r3[48], ends[96], select[48], dUp[48], dDown[48], dLeft[48], dRight[48];
         std::snprintf(l3, sizeof(l3), "%s", s.l3[0] == 'L' ? "Press the left stick (L3)" : s.l3);
         std::snprintf(r3, sizeof(r3), "%s", s.r3[0] == 'R' ? "Press the right stick (R3)" : s.r3);
+        std::snprintf(select, sizeof(select), "%s%s", s.select, k == kPadDualSense || k == kPadDualShock ? " / touchpad" : "");
+        std::snprintf(dUp, sizeof(dUp), "D-pad up");
+        std::snprintf(dDown, sizeof(dDown), "D-pad down");
+        std::snprintf(dLeft, sizeof(dLeft), "D-pad left");
+        std::snprintf(dRight, sizeof(dRight), "D-pad right");
         std::snprintf(ends, sizeof(ends), "%s + %s together: end a Limit Break      Home button: this menu", s.l1, s.r1);
-        const float top = 40.0f, step = 36.0f;
+        const std::string up = std::string(dpadPrefix) + "_dpad_up", horizontal = std::string(dpadPrefix) + "_dpad_horizontal";
         const float shoulderL = ox + 17.0f * sc, shoulderR = ox + 47.0f * sc;
-        label(shoulderL - 2.5f * sc, triggerY[0], true, top, "Switch weapon", s.l2, gL2);
-        label(shoulderL - 3.5f * sc, bumperY[0], true, top + step, "Magic", s.l1, gL1);
-        label(dx, dy - dg * 0.4f, true, top + step * 2, "Map", "D-pad up", gDpadUp);
-        label(dx - dg * 0.4f, dy, true, top + step * 3, "Pick / use item", "D-pad left / right", gDpadH);
-        label(lsx - sg * 0.4f, lsy, true, top + step * 4, "Walk / run", "Left stick", gStickL);
-        label(lsx, lsy + sg * 0.4f, true, top + step * 5, "Reset camera", l3, gStickLPress);
-        label(shoulderR + 2.5f * sc, triggerY[1], false, top, "Reload", s.r2, gR2);
-        label(shoulderR + 3.5f * sc, bumperY[1], false, top + step, "Shoot", s.r1, gR1);
-        label(fx[0], fy[0], false, top + step * 2, "Main menu", s.face[0], gFace0);
-        label(fx[1], fy[1], false, top + step * 3, "Melee / lower weapon", s.face[1], gFace1);
-        label(fx[2], fy[2], false, top + step * 4, "Jump / action", s.face[2], gFace2);
-        label(fx[3], fy[3], false, top + step * 5, "Crouch / stand", s.face[3], gFace3);
-        label(startX, startY, false, top + step * 6, "Pause", s.start, gStart);
-        label(rsx + sg * 0.4f, rsy, false, top + step * 7, "Camera / aim", "Right stick", gStickR);
-        label(rsx, rsy + sg * 0.4f, false, top + step * 8, "Zoom / scope", r3, gStickRPress);
-        ui->draw_text(width * 0.5f, top + step * 8 + 62.0f, 11.5f, kDim, PCSX2GS_TEXT_CENTER | PCSX2GS_TEXT_MIDDLE, ends);
+        row(0, true, shoulderL - 2.5f * sc, triggerY[0], bL2, 0, s.l2, s.glyphs[gL2], false);
+        row(1, true, shoulderL - 3.5f * sc, bumperY[0], bL1, 0, s.l1, s.glyphs[gL1], false);
+        row(2, true, dx, dy - dg * 0.35f, bUp, 0, dUp, up.c_str(), false);
+        row(3, true, dx - dg * 0.35f, dy, bLeft, 0, dLeft, horizontal.c_str(), false);
+        row(4, true, dx + dg * 0.35f, dy, bRight, 0, dRight, horizontal.c_str(), false);
+        row(5, true, dx, dy + dg * 0.35f, bDown, 0, dDown, up.c_str(), true);
+        row(6, true, lsx - sg * 0.4f, lsy, 0, 1, "Left stick", s.glyphs[gStickL], false);
+        row(7, true, lsx, lsy + sg * 0.4f, bL3, 0, l3, s.glyphs[gStickLPress], false);
+        row(8, true, selX, selY, bSelect, 0, select, kSelectGlyph[k], false);
+        row(0, false, shoulderR + 2.5f * sc, triggerY[1], bR2, 0, s.r2, s.glyphs[gR2], false);
+        row(1, false, shoulderR + 3.5f * sc, bumperY[1], bR1, 0, s.r1, s.glyphs[gR1], false);
+        row(2, false, fx[0], fy[0], bTriangle, 0, s.face[0], s.glyphs[gFace0], false);
+        row(3, false, fx[1], fy[1], bCircle, 0, s.face[1], s.glyphs[gFace1], false);
+        row(4, false, fx[2], fy[2], bCross, 0, s.face[2], s.glyphs[gFace2], false);
+        row(5, false, fx[3], fy[3], bSquare, 0, s.face[3], s.glyphs[gFace3], false);
+        row(6, false, startX, startY, bStart, 0, s.start, s.glyphs[gStart], false);
+        row(7, false, rsx + sg * 0.4f, rsy, 0, 2, "Right stick", s.glyphs[gStickR], false);
+        row(8, false, rsx, rsy + sg * 0.4f, bR3, 0, r3, s.glyphs[gStickRPress], false);
+        ui->draw_text(width * 0.5f, top + step * 8 + 40.0f, 11.5f, kDim, PCSX2GS_TEXT_CENTER | PCSX2GS_TEXT_MIDDLE, ends);
     }
 
     void heading(const Pcsx2GsUi *ui, float x, float y, const char *text)
@@ -470,22 +768,27 @@ namespace
 }
 
 // Draws the Controls tab's pictures; kbm = Keyboard and mouse Auto, narrow = the compact side panel (the mouse goes
-// under the keyboard), padKind / padName = the controller plugged in (ps2tkMenuPadKind). Needs a UI table of version 5 (the caller checks).
+// under the keyboard), padKind / padName = the controller plugged in (ps2tkMenuPadKind). Needs a UI table of version 5
+// (the caller checks); with version 6 (patch 0008) each key and button can be picked to change what it does.
 void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int padKind, const char *padName)
 {
+    g_live = ps2tkGameControlsReady();
+    g_interactive = ui->version >= 6u;
     const float u = 46.0f; // one key width
-    const float kbW = kKeyboardCols * u, kbH = kKeyboardRows * u, mouseW = 330.0f, mouseH = 228.0f;
+    const float kbW = kKeyboardCols * u, kbH = kKeyboardRows * u, mouseW = 340.0f;
     const KeyUse *uses = kbm ? kGameKeys : kPadKeys;
     const int count = kbm ? static_cast<int>(sizeof(kGameKeys) / sizeof(kGameKeys[0]))
                           : static_cast<int>(sizeof(kPadKeys) / sizeof(kPadKeys[0]));
-    const char *title = kbm ? "Keyboard (the game's own keys; change them in its Options > Config)"
-                            : "Keyboard as a PS2 controller";
+    const char *title = kbm ? (g_interactive ? "Keyboard (the game's own keys: pick one to change it)"
+                                             : "Keyboard (the game's own keys; change them in its Options > Config)")
+                            : (g_interactive ? "Keyboard as a PS2 controller (pick a key to change it)"
+                                             : "Keyboard as a PS2 controller");
     if (kbm && !narrow)
     {
-        ui->begin_canvas(kbW + 30.0f + mouseW, kbH + 30.0f);
+        ui->begin_canvas(kbW + 30.0f + mouseW, std::max(kbH, kMouseHeight) + 30.0f);
         heading(ui, 0.0f, 0.0f, title);
         heading(ui, kbW + 30.0f, 0.0f, "Mouse");
-        drawKeyboard(ui, 0.0f, 30.0f, u, uses, count);
+        drawKeyboard(ui, 0.0f, 30.0f, u, kbm, uses, count);
         drawMouse(ui, kbW + 30.0f, 36.0f);
         ui->end_canvas();
     }
@@ -493,28 +796,50 @@ void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int pa
     {
         ui->begin_canvas(kbW, kbH + 30.0f);
         heading(ui, 0.0f, 0.0f, title);
-        drawKeyboard(ui, 0.0f, 30.0f, u, uses, count);
+        drawKeyboard(ui, 0.0f, 30.0f, u, kbm, uses, count);
         ui->end_canvas();
         if (kbm)
         {
             ui->spacing();
-            ui->begin_canvas(mouseW + 40.0f, mouseH + 30.0f);
+            ui->begin_canvas(mouseW + 40.0f, kMouseHeight + 30.0f);
             heading(ui, 0.0f, 0.0f, "Mouse");
             drawMouse(ui, 0.0f, 36.0f);
             ui->end_canvas();
         }
     }
-    if (kbm)
-        ui->note("Coral keys are this port's own. In the game's Options > Config, pick an action and press a key or "
-                 "mouse button to change it (the mouse's side buttons reach the game as F11 and F12; to have Reload and Melee "
-                 "on the mouse, we recommend setting them to F11 and F12). Left click + F, "
-                 "or Enter + F: end a Limit Break.");
+    if (!g_interactive)
+    {
+        if (kbm)
+            ui->note("Coral keys are this port's own. In the game's Options > Config, pick an action and press a key or "
+                     "mouse button to change it (the mouse's side buttons reach the game as F11 and F12). Left click + F, "
+                     "or Enter + F: end a Limit Break.");
+        else
+            ui->note("Coral keys are this port's own. The keyboard is a PS2 controller here: W A S D the left stick, the "
+                     "arrows the right stick, I J K L the D-pad (I map, J / L items). Any key can be changed in "
+                     "settings.ini, e.g. key_l3=G or key_cross=X,Space.");
+    }
+    else if (kbm)
+        ui->note(g_live ? "Coral keys are this port's own; faded keys do nothing yet. Changes go into the game's own "
+                          "settings (its Options > Config shows them too) and onto the memory card when the game saves "
+                          "its settings. The mouse's side buttons reach the game as F11 and F12."
+                        : "The game's own keys are shown once the game has started (its settings are read from its memory).");
     else
-        ui->note("Coral keys are this port's own. The keyboard is a PS2 controller here: W A S D the left stick, the "
-                 "arrows the right stick, I J K L the D-pad (I map, J / L items). The mouse does nothing with "
-                 "Keyboard and mouse off. Any key can be changed in settings.ini, e.g. key_l3=G or key_cross=X,Space.");
+        ui->note("Coral keys are this port's own; faded keys do nothing yet. Each key presses a PS2 controller button "
+                 "(kept in settings.ini).");
     ui->spacing();
     ui->begin_canvas(860.0f, 430.0f);
     drawController(ui, 860.0f, padKind, padName);
     ui->end_canvas();
+    if (g_interactive)
+        drawPopup(ui);
+}
+
+// Stop 56: for ingame_menu.cpp. A drop-down is open (Esc / the back button close it, not the menu); a port setting
+// changed (settings.ini to be written; taken once).
+bool ps2tkControlsPopupOpen() { return g_popupOpen; }
+bool ps2tkControlsTakeChanged()
+{
+    const bool changed = g_portChanged;
+    g_portChanged = false;
+    return changed;
 }
