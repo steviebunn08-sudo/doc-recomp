@@ -238,8 +238,8 @@ Keyboard and mouse Off the keys are the keyboard-as-controller's (kept in `setti
 own options (`runtime/pad_options.cpp`, `settings.ini` `pad_sticks=swapped`, `pad_zoom=hold`, PS2Recomp patch 0070):
 the sticks, the zoom hold, and a DualSense's or DualShock 4's touchpad click as Select. The hotspots and drop-down
 are UI table version 6 (`patches/pcsx2gs/0008`). Approved by the playtester in game, 2026-11-20 ("our new control
-scheme works"); not yet seen in game: Zoom held, the touchpad, which way the wheel goes, a preset picked before the
-game has loaded its settings.
+scheme works"; Zoom held and the mouse wheel confirmed too); not yet seen in game: the touchpad, a preset picked
+before the game has loaded its settings.
 
 **Stats (F1):** F1 goes off -> compact -> detailed -> off (also in the menu, and `PS2TK_OSD=1` / `2`). Compact is a
 thin dark banner centred across the top, in the layout of Steam's performance overlay: frames per second, frame time,
