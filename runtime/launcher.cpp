@@ -1,7 +1,7 @@
 // Stop 48: the settings window ("launcher", titled DoC Recomp: no game title or art, on purpose) shown before the game starts, and the monitor choice.
 //
-// A small native window: display mode, monitor, resolution, widescreen, the stats box, a placeholder for removing the
-// game's blur, and "show this window at every start". Play (Enter) starts the game, Quit (Esc) leaves. The choices are
+// A small native window: display mode, monitor, resolution, widescreen, the stats box, removing the game's blur
+// (stop 51), and "show this window at every start". Play (Enter) starts the game, Quit (Esc) leaves. The choices are
 // kept in settings.ini next to the exe and handed to the rest of the port as the usual PS2TK_* settings, so a setting
 // already in the environment (scripted runs, a shortcut) always wins and the window never overrides it.
 //
@@ -173,7 +173,7 @@ namespace
         std::string monitor;                // device name, empty = main screen
         std::string resolution = "fit";     // fit / 1080p / 1440p / 4k
         int osd = 0;                        // stats: 0 off, 1 compact banner, 2 detailed (stop 49)
-        bool removeBlur = false;            // placeholder (not yet working)
+        int removeBlur = 0;                 // stop 51: 0 off, 1 the depth-of-field blur, 2 that and the glow
         bool menuCompact = false;           // stop 49: the Insert menu as a side panel
         int menuOpacity = 65;               // stop 49: how solid the Insert menu's backgrounds are, 20..100 %
         bool saveMovies = false;            // stop 50: save each movie as it plays (movies_original next to the exe)
@@ -205,7 +205,7 @@ namespace
             else if (k == "monitor") s.monitor = v;
             else if (k == "resolution") s.resolution = v;
             else if (k == "osd") s.osd = v == "2" ? 2 : on ? 1 : 0;
-            else if (k == "remove_blur") s.removeBlur = on;
+            else if (k == "remove_blur") s.removeBlur = v == "2" ? 2 : on ? 1 : 0;
             else if (k == "menu_compact") s.menuCompact = on;
             else if (k == "menu_opacity") s.menuOpacity = std::clamp(std::atoi(v.c_str()), 20, 100);
             else if (k == "save_movies") s.saveMovies = on;
@@ -228,7 +228,7 @@ namespace
             << "resolution=" << s.resolution << "\n"
             << "widescreen=" << (s.widescreen ? 1 : 0) << "\n"
             << "osd=" << s.osd << "\n"
-            << "remove_blur=" << (s.removeBlur ? 1 : 0) << "\n"
+            << "remove_blur=" << s.removeBlur << "\n"
             << "menu_compact=" << (s.menuCompact ? 1 : 0) << "\n"
             << "menu_opacity=" << s.menuOpacity << "\n"
             << "save_movies=" << (s.saveMovies ? 1 : 0) << "\n"
@@ -265,6 +265,8 @@ namespace
             set("PS2TK_OSD", s.osd == 2 ? "2" : "1");
         if (s.saveMovies)
             set("PS2TK_SAVE_MOVIES", "on");
+        if (s.removeBlur)
+            set("PS2TK_REMOVE_BLUR", s.removeBlur == 2 ? "all" : "on");
         if (const std::string t = texturesInUse(s); !t.empty())
             set("PS2TK_GS_TEXTURES", t);
     }
@@ -673,7 +675,7 @@ namespace
         s.resolution = utf8(kResolutions[(res >= 0 && res < kResolutionCount) ? res : 0][0]);
         s.widescreen = ui.checked[kWidescreen];
         s.osd = ui.checked[kOsd] ? (s.osd == 2 ? 2 : 1) : 0; // the Insert menu chooses compact or detailed
-        s.removeBlur = ui.checked[kBlur];
+        s.removeBlur = !ui.checked[kBlur] ? 0 : (s.removeBlur ? s.removeBlur : 2); // both (playtester); keeps "depth blur" only from the Insert menu
         s.saveMovies = ui.checked[kSaveMovies];
         s.upscaleModel = SendDlgItemMessageW(ui.wnd, kUpscaleModel, CB_GETCURSEL, 0, 0) == 1 ? "fast" : "detail";
         s.showAtStart = ui.checked[kShowAtStart];
@@ -1011,7 +1013,7 @@ namespace
         check(kWidescreen, L"Widescreen (16:9)", s.widescreen, true);
         check(kOsd, L"Performance stats (F1 switches compact / detailed / off)", s.osd != 0, true);
         check(kSaveMovies, L"Save movies as they play (for HD movies; about 400 MB a minute)", s.saveMovies, true);
-        check(kBlur, L"Remove the game's blur (coming later)", s.removeBlur, false);
+        check(kBlur, L"Remove the game's blur and glow (the soft look of distant things and lights)", s.removeBlur != 0, true);
         y += px(4);
         check(kShowAtStart, L"Show this window at every start (hold Shift to see it again)", s.showAtStart, true);
 
@@ -1136,6 +1138,7 @@ Ps2tkMenuSettings ps2tkMenuSettingsLoad()
     m.compact = s.menuCompact;
     m.opacity = s.menuOpacity;
     m.saveMovies = s.saveMovies;
+    m.removeBlur = s.removeBlur;
     m.display = s.display == "window" ? 1 : 0;
     const std::vector<Monitor> list = monitors();
     for (size_t i = 0; i < list.size(); ++i)
@@ -1168,6 +1171,7 @@ void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &m)
     s.menuCompact = m.compact;
     s.menuOpacity = std::clamp(m.opacity, 20, 100);
     s.saveMovies = m.saveMovies;
+    s.removeBlur = std::clamp(m.removeBlur, 0, 2);
     s.display = m.display == 1 ? "window" : "borderless";
     const std::vector<Monitor> list = monitors();
     s.monitor = (m.screen > 0 && static_cast<size_t>(m.screen) < list.size()) ? utf8(list[static_cast<size_t>(m.screen)].device) : "";

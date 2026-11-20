@@ -1,0 +1,100 @@
+Stop 51 (2026-11-19), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+"Remove blur": Dirge of Cerberus's own full-screen post passes, skipped on request.
+- GSRendererHW::Draw returns early for the game's depth-of-field blend (a CT24 half-width copy of the frame drawn back
+  with source alpha and a GEQUAL depth test, Z not written: only far pixels go soft) and, separately, its glow (a CT32
+  half-width copy of the bright pixels added on with destination alpha). Found in a DOD_GS_CAPTURE of the Flames of
+  Kalm boss area (gameplay) and the log below in Reeve's cutscene: cutscenes blend the same copy by the focus
+  amount the game left in the frame's alpha, depth test ALWAYS. Each kind of half-width sprite pass is logged once
+  ([doc-blur] lines on stderr) to find further variants.
+- pcsx2gs_doc_post_effects(off): bit 0 skips the depth blur, bit 1 the glow; may be called from any thread.
+
+diff --git a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+index f274189..4a16694 100644
+--- a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
++++ b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+@@ -10,6 +10,7 @@
+ #include "GS/GSPerfMon.h"
+ #include "GS/GSUtil.h"
+ #include "Host.h"
++#include <atomic>
+ #include "common/Console.h"
+ #include "common/BitUtils.h"
+ #include "common/StringUtil.h"
+@@ -3049,6 +3050,43 @@ GSVector4 GSRendererHW::DoDSpriteTexels(const GSVertex& v0, const GSVertex& v1)
+ 	return GSVector4(v0.ST.S / q * tw, v0.ST.T / q * th, v1.ST.S / q * tw, v1.ST.T / q * th);
+ }
+ 
++// [doc-recomp] patch 0006 (stop 51): Dirge of Cerberus's own full-screen post passes, skipped on request
++// (pcsx2gs_doc_post_effects). Both are sprites from a half-width buffer (TBW = FBW / 2) onto the frame:
++// bit 0, depth of field: CT24 copy blended back with source alpha ((Cs-Cd)*As+Cd), depth test GEQUAL, Z not written,
++//   so only the far pixels take the soft copy;
++// bit 1, glow: CT32 copy of the bright pixels added on ((Cs-0)*Ad+Cd), depth test ALWAYS.
++std::atomic<u32> g_docPostEffectsOff{0};
++
++static bool DocIsSkippedPostEffect(u32 off, const GSDrawingContext* ctx, const GIFRegPRIM* prim, int primclass)
++{
++	if (primclass != GS_SPRITE_CLASS || !prim->TME || !prim->ABE || ctx->TEX0.TBW * 2 != ctx->FRAME.FBW || ctx->FRAME.FBW == 0)
++		return false;
++	const GIFRegALPHA& a = ctx->ALPHA;
++	const GIFRegTEST& t = ctx->TEST;
++	{
++		// Each kind of half-width sprite pass, logged once (to find the variants: cutscenes use other ones).
++		static std::vector<u64> seen;
++		const u64 sig = (a.U64 & 0xFF) | (u64(a.FIX) << 8) | (u64(t.U64 & 0x7FFFF) << 16) | (u64(ctx->TEX0.PSM) << 35) |
++		                (u64(ctx->FRAME.PSM) << 41) | (u64(ctx->ZBUF.ZMSK) << 47) | (u64(ctx->FRAME.FBW) << 48);
++		if (seen.size() < 64 && std::find(seen.begin(), seen.end(), sig) == seen.end())
++		{
++			seen.push_back(sig);
++			std::fprintf(stderr, "[doc-blur] half-width pass: ALPHA %02X FIX %02X TEST %05X TPSM %X FPSM %X FBW %u ZMSK %u TBP %X FBP %X\n",
++				static_cast<unsigned>(a.U64 & 0xFF), static_cast<unsigned>(a.FIX), static_cast<unsigned>(t.U64 & 0x7FFFF),
++				static_cast<unsigned>(ctx->TEX0.PSM), static_cast<unsigned>(ctx->FRAME.PSM), static_cast<unsigned>(ctx->FRAME.FBW),
++				static_cast<unsigned>(ctx->ZBUF.ZMSK), static_cast<unsigned>(ctx->TEX0.TBP0), static_cast<unsigned>(ctx->FRAME.Block()));
++		}
++	}
++	// Gameplay: source alpha with a GEQUAL depth test (ALPHA 44, TEST 51001); cutscenes: the focus amount the game
++	// left in the frame's alpha, depth test ALWAYS (ALPHA 54, TEST 31001).
++	if ((off & 1u) && ctx->TEX0.PSM == PSMCT24 && a.A == 0 && a.B == 1 && a.D == 1 && ctx->ZBUF.ZMSK &&
++		((a.C == 0 && t.ZTE && t.ZTST == ZTST_GEQUAL) || (a.C == 1 && t.ZTE && t.ZTST == ZTST_ALWAYS)))
++		return true;
++	if ((off & 2u) && ctx->TEX0.PSM == PSMCT32 && a.A == 0 && a.B == 2 && a.C == 1 && a.D == 1 && t.ZTE && t.ZTST == ZTST_ALWAYS)
++		return true;
++	return false;
++}
++
+ void GSRendererHW::Draw()
+ {
+     const auto cgSavedNativeScaling = GSConfig.UserHacks_NativeScaling;
+@@ -3066,6 +3104,9 @@ void GSRendererHW::Draw()
+ 	m_cached_ctx.FRAME = context->FRAME;
+ 	m_cached_ctx.ZBUF = context->ZBUF;
+ 
++	if (DocIsSkippedPostEffect(g_docPostEffectsOff.load(std::memory_order_relaxed), context, PRIM, m_vt.m_primclass))
++		return; // [doc-recomp] patch 0006
++
+ 	if (IsBadFrame())
+ 	{
+ 		GL_INS("HW: Warning skipping a draw call (%lld)", s_n);
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+@@ -1,4 +1,5 @@
+ // pcsx2gs.dll: the C interface of include/pcsx2gs_api.h over PCSX2's GS (docs/GS_PCSX2.md, phase 2).
++#include <atomic>
+ #include "pcsx2gs_api.h"
+ #include "pcsx2gs_host.h"
+ 
+@@ -658,6 +659,14 @@
+     g_docMovieHalfMixed = (which == 1u);
+ }
+ 
++// [doc-recomp] patch 0006 (stop 51): which of the game's post passes to skip (bit 0 depth of field, bit 1 glow);
++// read by GSRendererHW::Draw on the GS thread, so it may be set from any thread at any time.
++extern std::atomic<uint32_t> g_docPostEffectsOff;
++extern "C" __declspec(dllexport) void pcsx2gs_doc_post_effects(uint32_t off)
++{
++    g_docPostEffectsOff.store(off, std::memory_order_relaxed);
++}
++
+ extern "C" __declspec(dllexport) void pcsx2gs_dod_prefetch_scene(uint32_t scene)
+ {
+     GSTextureReplacements::DodRequestScenePrefetch(scene);

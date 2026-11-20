@@ -29,8 +29,8 @@ Each stage is "done" when it has a checkable result, not just code.
      (`PS2TK_OSD=1`, F9) becomes an option in the settings GUI of the release.
    - **Settings window: started in stop 48** (`runtime/launcher.cpp`, playtester-approved): display, screen
      (multi-monitor, e.g. a TV), resolution (incl. native), disc and HD texture pack (found in the setup folder, or
-     Browse), widescreen, stats box, a "remove blur" placeholder, show at every start (Shift brings it back). Colours
-     after the game's menus, no game art. Still to add: the other PC settings as they come (remove blur, controls,
+     Browse), widescreen, stats box, remove blur (stop 51), show at every start (Shift brings it back). Colours
+     after the game's menus, no game art. Still to add: the other PC settings as they come (controls,
      audio), checking the disc is SLUS-21419, and a gamepad-driven layout.
    - **In-game menu on Insert: done in stop 49** (Armored Wheels, 2026-11-18; playtester: "Everything looks good").
      The game freezes while it is open; Display / Graphics / Interface / Controls tabs; full screen with a help box,
@@ -42,9 +42,9 @@ Each stage is "done" when it has a checkable result, not just code.
      - **Live picture settings in the side panel (later):** upscaler, anti-aliasing, depth of field if we can manage
        it, and lighting that can be changed safely; the side panel is for seeing them change while you set them.
      - Opening the menu from a controller (a button combo); for now only Insert opens it.
-     - **Remove blur:** a lead from the stop 49 scan: Shadow of Rome Recompiled (Korvonordico, GPL-3.0) turned off
-       its game's full-screen filters with the idea of Gabominated's "Disable Post-Processing Effects" PCSX2 patch,
-       with Gabominated's permission; check whether Gabominated has one for SLUS-21419.
+     - **Remove blur: done in stop 51** (2026-11-19, playtester-approved): the game's own depth-of-field blur and
+       glow, skipped in PCSX2's GS (`patches/pcsx2gs/0006`); PCSX2's patches have no such patch for SLUS-21419 (only
+       Gabominated's widescreen one). Later: a strength slider, if wanted.
    - **Download as a small builder (Armored Wheels, 2026-11-18):** like the recent Zelda recomp projects, what
      players download is a small builder that asks where to set the game up and fetches the rest, so the first
      download stays small (with the Quiver Launcher and pre-alpha release items).
@@ -117,9 +117,8 @@ Each stage is "done" when it has a checkable result, not just code.
      game's own menus. Style points: theme the overlay and launcher to match
      the game's menus (colours/layout from screenshots; the game's font and UI
      art loaded at runtime from the user's ISO, never shipped).
-     **Options to include: "Remove the game's blur"** (Armored Wheels, 2026-11-18; may suit the HD texture pack
-     better): find whether it is the game's own blur pass (a game patch) or PCSX2's GameIndex post-processing setting
-     (`native_scaling=2`), and offer it as an on/off. **Widescreen, resolution (1080p / 1440p / 4K) and window /
+     **"Remove the game's blur"** (Armored Wheels, 2026-11-18): done in stop 51, the game's own pass (off / depth
+     blur / depth blur and glow). **Widescreen, resolution (1080p / 1440p / 4K) and window /
      borderless / exclusive** (stop 47 switches). **Options to include: "Movies off"** (Armored Wheels, 2026-11-06; for speedruns and anyone else who wants it), in
      both the launcher and the overlay (restart-only). It sets the existing `PS2TK_MOVIES=off`, which works today from
      the environment; neither front end exists yet. Before offering it, check it against the movies later in the game:

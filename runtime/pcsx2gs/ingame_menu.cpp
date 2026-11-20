@@ -37,6 +37,8 @@
 #include <vector>
 
 void ps2tkWidescreenSet(bool on); // widescreen.cpp
+void ps2tkRemoveBlurSet(int level); // dod_pcsx2_gs.cpp (stop 51)
+int ps2tkRemoveBlurLevel();
 bool ps2tkWidescreenActive();
 void ps2tkWidescreenField();
 extern std::atomic<int> g_ps2tkOsdWant;    // pcsx2gs_glue.cpp
@@ -103,6 +105,7 @@ namespace
         ps2tkWidescreenSet(v.widescreen);
         g_ps2tkOsdWant.store(v.osd);
         ps2tkHdMovieSaveSet(v.saveMovies);
+        ps2tkRemoveBlurSet(v.removeBlur);
     }
 
     bool restartPending(const Ps2tkMenuSettings &v)
@@ -182,7 +185,9 @@ namespace
         "any video upscaler) and the game plays the HD versions from \"movies_hd\" in their place.\n\nChanges from "
         "the next movie.";
     const char *const kHelpBlur =
-        "Turning off the game's own blur filter, for a sharper picture. Planned for a later version.";
+        "Turns off the game's own soft-focus effects for a sharper picture.\n\nDepth blur: the depth-of-field blur that "
+        "softens distant things. And glow: also the soft glow around bright lights.\n\nThe blur also hid some of the "
+        "PS2's rough edges in the distance. Changes at once.";
     const char *const kHelpStats =
         "Speed numbers at the top of the screen. Compact: frames per second, frame time, CPU use and sound gaps. "
         "Detailed adds a second row of numbers for testing.\n\nF1 switches between off, compact and detailed while "
@@ -241,12 +246,9 @@ namespace
             ui->note(line);
         }
         ui->spacing();
-        ui->begin_disabled(1);
-        static const char *const later[] = {"Coming later"};
-        int none = 0;
-        ui->selector("Remove blur", &none, later, 1);
-        ui->end_disabled();
-        inHand(ui, "Remove blur", kHelpBlur);
+        static const char *const blur[] = {"Off (the original look)", "Depth blur", "Depth blur and glow"};
+        if (choose(ui, "Remove blur", v.removeBlur, blur, 3, kHelpBlur))
+            applyLive(v);
     }
 
     void drawInterface(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
@@ -427,6 +429,7 @@ namespace
         loaded.widescreen = ps2tkWidescreenActive();
         loaded.osd = g_ps2tkOsdShown.load();
         loaded.saveMovies = ps2tkHdMovieSaving();
+        loaded.removeBlur = ps2tkRemoveBlurLevel();
         ps2tkHdMovieCounts(g_moviesSaved, g_moviesHd);
         g_values = loaded;
         g_tabRequest = g_tab;

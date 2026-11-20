@@ -11,7 +11,8 @@ subsystems. Plan, build steps and hook points: the toolkit's docs/pcsx2gs-plan.m
 `patches/pcsx2gs/` (applied by `scripts/fetch_pcsx2gs.ps1`): 0001 makes upscaled points grow down the screen in DX11
 (stop 43, the strip at the bottom of movies); 0002 weaves split-field movie pictures (stop 44); 0003 draws HD movie
 pictures (stop 46); 0004 flushes the pending draw at vsync while weaving (stop 48); 0005 is the in-game menu's look,
-layouts, help and slider (UI table version 4) and the stats banner `pcsx2gs_doc_osd_banner` (stop 49).
+layouts, help and slider (UI table version 4) and the stats banner `pcsx2gs_doc_osd_banner` (stop 49); 0006 skips the
+game's depth-of-field blur and glow on request (`pcsx2gs_doc_post_effects`, stop 51, "Remove blur").
 `ingame_menu.cpp` (ours, stop 49) is the Insert menu; `ingame_menu_pad.cpp` reads the controller for it through
 raylib.
 

@@ -64,6 +64,9 @@ namespace dodpcsx2
     bool rawSuppressed() { return t_suppress != 0; }
 }
 
+void ps2tkRemoveBlurSet(int level); // stop 51, below
+int ps2tkRemoveBlurLevel();
+
 #if DOD_HAS_PCSX2_GS
 
 // Inside dodpcsx2 so that these names cannot meet another file's in a unity build.
@@ -351,6 +354,7 @@ namespace dodpcsx2
                         std::memory_order_release);
         g_dodCapture.store(reinterpret_cast<Pcsx2GsDodCaptureFn>(GetProcAddress(module, "pcsx2gs_dod_capture")),
                            std::memory_order_release);
+        ::ps2tkRemoveBlurSet(::ps2tkRemoveBlurLevel()); // stop 51: the starting "Remove blur" choice
         if (!g_api || !g_gifPath)
         {
             std::fprintf(stderr, "[pcsx2-gs] pcsx2gs.dll lacks pcsx2gs_get_api v%u / pcsx2gs_gif_path; using the CPU raster\n",
@@ -1343,6 +1347,42 @@ namespace dodpcsx2
     }
 }
 
+// Stop 51: "Remove blur" (settings window, Insert menu, PS2TK_REMOVE_BLUR=off|on|all): the game's own full-screen
+// passes, skipped in PCSX2's GS (patches/pcsx2gs/0006): 0 none, 1 the depth-of-field blur, 2 that and the glow.
+namespace
+{
+    using PostEffectsFn = void(__cdecl *)(uint32_t off);
+    std::atomic<int> g_removeBlur{[]
+                                  {
+                                      const char *v = std::getenv("PS2TK_REMOVE_BLUR");
+                                      if (!v || !*v || !std::strcmp(v, "0") || !std::strcmp(v, "off"))
+                                          return 0;
+                                      return (!std::strcmp(v, "2") || !std::strcmp(v, "all")) ? 2 : 1;
+                                  }()};
+}
+
+void ps2tkRemoveBlurSet(int level)
+{
+    level = level < 0 ? 0 : (level > 2 ? 2 : level);
+    g_removeBlur.store(level);
+    static PostEffectsFn fn = nullptr; // looked up once the DLL is in (the bridge calls this again after loading it)
+    if (!fn)
+        if (HMODULE m = GetModuleHandleA("pcsx2gs.dll"))
+            fn = reinterpret_cast<PostEffectsFn>(GetProcAddress(m, "pcsx2gs_doc_post_effects"));
+    if (fn)
+        fn(level == 0 ? 0u : (level == 1 ? 1u : 3u));
+    static int logged = -1;
+    if (logged != level)
+        std::fprintf(stderr, "[pcsx2-gs] remove blur: %s%s\n", level == 0 ? "off" : (level == 1 ? "depth blur" : "depth blur and glow"),
+                     fn ? "" : " (pcsx2gs.dll lacks pcsx2gs_doc_post_effects)");
+    logged = level;
+}
+
+int ps2tkRemoveBlurLevel()
+{
+    return g_removeBlur.load();
+}
+
 #else // not Windows: the CPU raster only
 
 namespace dodpcsx2
@@ -1378,5 +1418,8 @@ namespace dodpcsx2
     bool setOsdBanner(const char *) { return false; }
     void menuInput(uint32_t, uint32_t, float) {}
 }
+
+void ps2tkRemoveBlurSet(int) {}
+int ps2tkRemoveBlurLevel() { return 0; }
 
 #endif

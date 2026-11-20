@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-18 (stop 49: in-game menu on Insert, stats banner on F1; before that, stop 48: settings window, movie edge seam and fullscreen fixed).*
+*Updated at each milestone. Last update: 2026-11-19 (stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -122,8 +122,7 @@ the upscale (640x448 x `PS2TK_GS_SCALE`) are scaled down to it. How it works: `r
 Since stop 48 a small window, titled **DoC Recomp**, opens before the game: display (borderless fullscreen or a
 window), **screen** (every monitor by the name Windows gives it, so the game can go on a TV), resolution (fit the
 screen, 1080p, 1440p, 4K, or the PS2's native 640x448 scaled up), the **game disc** and an **HD texture pack**
-(each with Browse; the pack also has Clear), widescreen, the stats box, a greyed-out "remove the game's blur" (coming
-later) and "show this window at every start". Play (Enter) starts, Quit (Esc) leaves. Its colours follow the game's
+(each with Browse; the pack also has Clear), widescreen, the stats box, "remove the game's blur" (since stop 51) and "show this window at every start". Play (Enter) starts, Quit (Esc) leaves. Its colours follow the game's
 menus; it uses Windows' own fonts and no game art. `runtime/launcher.cpp`.
 
 - The choices are kept in `settings.ini` next to the exe. A `PS2TK_*` setting already in the environment always wins.
@@ -136,6 +135,17 @@ menus; it uses Windows' own fonts and no game art. `runtime/launcher.cpp`.
 - `PS2TK_MONITOR=<n>` (1 = the main screen, then left to right, as the window lists them) or a Windows device name
   (`\\.\DISPLAY2`) picks the screen without the window.
 
+## Remove blur (stop 51)
+
+The game draws two full-screen effects over its 3D picture: a **depth-of-field blur** (the picture copied into a
+quarter-size buffer and blended back, in gameplay over the far pixels by a depth test, in cutscenes by a focus amount
+per pixel; this is the soft, slightly blocky look of distant things) and a **glow** (bright pixels copied, spread and
+added back). "Remove blur" skips them in PCSX2's GS (`patches/pcsx2gs/0006`): the settings window's box removes both (the
+playtester's choice); Insert > Graphics > Remove blur picks off, depth blur, or depth blur and glow, and changes at once.
+`settings.ini` `remove_blur=0/1/2`, `PS2TK_REMOVE_BLUR=off|on|all`. Off by default: the blur also hid some of the
+PS2's rough edges in the distance. Approved by the playtester in game (gameplay and Reeve's cutscene), 2026-11-19.
+The GS logs each kind of blur-like pass once (`[doc-blur]` lines) so a scene that stays soft can be traced.
+
 ## The in-game menu (Insert)
 
 Since stop 49, **Insert** opens a menu over the game, in the settings window's look (maroon, coral, a gold frame on
@@ -145,7 +155,7 @@ on where it stopped. It also works during movies. `runtime/pcsx2gs/ingame_menu.c
 (`patches/pcsx2gs/0005`).
 
 - **Tabs** (Q / E, Page Up / Page Down, or LB / RB): **Display** (fullscreen or window, screen, resolution),
-  **Graphics** (widescreen, HD textures, "remove blur" coming later), **Interface** (stats, compact mode, menu
+  **Graphics** (widescreen, HD textures, save movies, **Remove blur**: off, depth blur, or depth blur and glow, changed at once), **Interface** (stats, compact mode, menu
   opacity), **Controls** (the current keys; a controller picture with its own glyphs, remapping and presets come
   later).
 - **Changes at once:** widescreen 16:9 / 4:3, the stats, compact mode, menu opacity. **At the next start:** display,
