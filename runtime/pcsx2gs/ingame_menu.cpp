@@ -13,8 +13,8 @@
 // texture pack), as the settings window would save them.
 //
 // Keys: Insert or Esc closes it (or Back to the game), arrows move, Left / Right change a setting, Enter / Space
-// choose, Q / E (or Page Up / Page Down) switch tabs. Controller: D-pad or left stick, A / cross, LB / RB for tabs,
-// B / circle or Start closes. The keys that closed it are let go of before the game goes on, so Enter (Start) or Esc
+// choose, Q / E (or Page Up / Page Down) switch tabs. Controller: Home (PS / Xbox / Home button, stop 54) opens it, D-pad or left
+// stick, A / cross, LB / RB (L1 / R1) for tabs, B / circle, Start or Home closes. The keys that closed it are let go of before the game goes on, so Enter (Start) or Esc
 // never reach the game. PS2TK_MENU=off: no menu.
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -285,7 +285,8 @@ namespace
         "a key or click in the game; then the Windows pointer is hidden and kept in the window while the game is in "
         "front, so the mouse aims (Alt+Tab or this menu gives it back). Set the keys and the mouse speed in the game's "
         "own Options. The game's mouse has three buttons and the wheel, so the side buttons reach it as keys: "
-        "Back = F11, Forward = F12 (map them in the game's controls by pressing them). A controller always works."
+        "Back = F11, Forward = F12 (map them in the game's controls by pressing them; we recommend Reload and Melee on "
+        "F11 and F12, to have them on the mouse). A controller always works."
         "\n\nOff: the keyboard works as a PS2 controller (when no controller is plugged in) and the game sees no "
         "keyboard or mouse.\n\nInsert, F1 and F8 stay this port's own keys. Changes at once.";
 
@@ -324,7 +325,7 @@ namespace
             {"D-pad", "W A S D or arrow keys"}, {"Cross / Circle", "X or Space / C or Esc"},
             {"Square / Triangle", "Z / V"},     {"L1 / R1", "Q / E"},
             {"L2 / R2", "Left / Right Shift"},  {"Start / Select", "Enter / Tab"},
-            {"This menu", "Insert"},      {"Stats", "F1"},
+            {"This menu", "Insert (or a controller's Home)"}, {"Stats", "F1"},
         };
         for (const auto &row : rows)
         {
@@ -369,7 +370,12 @@ namespace
             ui->begin_screen("DoC Recomp###ps2tkscreen", nullptr);
         if (!v.compact)
             ui->heading("DoC Recomp");
-        ui->note("Insert or Esc: back to the game    Q / E: switch tabs    Left / Right: change");
+        // Stop 54: the shoulder buttons' names on the controller in use (ps2tkMenuPadKind: 1 Xbox, 4 Switch, 5 other).
+        const char *shoulders = g_padKind == 1 || g_padKind == 5 ? "LB / RB" : g_padKind == 4 ? "L / R" : "L1 / R1";
+        char keysNote[160];
+        std::snprintf(keysNote, sizeof(keysNote), "Insert, Esc or Home: back to the game    Q / E or %s: switch tabs    "
+                      "Left / Right: change", shoulders);
+        ui->note(keysNote);
         ui->spacing();
         // Help from last frame's button, else the tab's own; a row in hand this frame replaces it.
         const std::string buttonTitle = g_buttonTitle, buttonHelp = g_buttonHelp;
@@ -459,6 +465,28 @@ namespace
     }
     bool held(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
+    // Stop 54: the Xbox button on any XInput pad. XInput's documented XInputGetState leaves it out, so this is the
+    // unnamed export 100 of xinput1_4.dll (XInputGetStateEx, as SDL reads it), which reports it as bit 0x0400.
+    bool xinputHomeHeld()
+    {
+        using GetStateEx = DWORD(WINAPI *)(DWORD, void *);
+        static const GetStateEx getState = [] {
+            HMODULE dll = LoadLibraryW(L"xinput1_4.dll");
+            return dll ? reinterpret_cast<GetStateEx>(GetProcAddress(dll, reinterpret_cast<LPCSTR>(100))) : nullptr;
+        }();
+        if (!getState)
+            return false;
+        for (DWORD user = 0; user < 4; ++user)
+        {
+            struct { DWORD packet; WORD buttons; BYTE rest[64]; } state = {}; // XINPUT_STATE, with room to spare
+            if (getState(user, &state) == ERROR_SUCCESS && (state.buttons & 0x0400u))
+                return true;
+        }
+        return false;
+    }
+    // The pad bits with the Home button (bit 9) from XInput as well.
+    uint32_t padBits() { return ps2tkMenuPadBits() | (xinputHomeHeld() ? 1u << 9 : 0u); }
+
     // The keys the menu reads (and that must be let go of before the game goes on).
     const int kMenuKeys[] = {VK_INSERT, VK_ESCAPE, VK_RETURN, VK_SPACE, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT,
                              'Q', 'E', 'X', 'C', VK_PRIOR, VK_NEXT, VK_TAB};
@@ -517,7 +545,8 @@ bool ps2tkMenuVsync(const GSRegisters &regs)
     (void)noEscQuit;
     if (!enabled || !dodpcsx2::active())
         return false;
-    const bool insert = held(VK_INSERT) && ourWindowInFront();
+    // Insert, or the controller's Home button (stop 54; the game never reads it).
+    const bool insert = (held(VK_INSERT) || (padBits() & (1u << 9)) != 0u) && ourWindowInFront();
     const bool pressed = insert && !insertWas;
     insertWas = insert;
     if (!pressed)
@@ -533,7 +562,7 @@ bool ps2tkMenuVsync(const GSRegisters &regs)
     bool was[256] = {};
     for (int vk : kMenuKeys)
         was[vk] = true; // Insert is down now; the others count only once pressed in the menu
-    uint32_t padWas = ps2tkMenuPadBits();
+    uint32_t padWas = padBits();
     const auto edge = [&](int vk, bool front) {
         const bool now = front && held(vk);
         const bool hit = now && !was[vk];
@@ -556,15 +585,16 @@ bool ps2tkMenuVsync(const GSRegisters &regs)
             if (held(VK_SHIFT)) keys |= PCSX2GS_KEY_SHIFT;
             if (held(VK_CONTROL)) keys |= PCSX2GS_KEY_CTRL;
         }
-        const uint32_t pad = front ? ps2tkMenuPadBits() : 0u;
+        const uint32_t pad = front ? padBits() : 0u;
         char padName[96];
         const int padKind = ps2tkMenuPadKind(padName, sizeof(padName)); // the Controls tab's picture follows it
         const uint32_t padHit = pad & ~padWas;
         padWas = pad;
         // The pad's back button closes the menu here, so ImGui does not see it.
-        dodpcsx2::menuInput(keys, pad & ~(PCSX2GS_PAD_BACK | PCSX2GS_PAD_L1 | PCSX2GS_PAD_R1 | (1u << 8)), 0.0f);
+        dodpcsx2::menuInput(keys, pad & ~(PCSX2GS_PAD_BACK | PCSX2GS_PAD_L1 | PCSX2GS_PAD_R1 | (1u << 8) | (1u << 9)), 0.0f);
 
-        bool close = edge(VK_INSERT, front) | edge(VK_ESCAPE, front) | ((padHit & (PCSX2GS_PAD_BACK | (1u << 8))) != 0u);
+        bool close = edge(VK_INSERT, front) | edge(VK_ESCAPE, front) |
+                     ((padHit & (PCSX2GS_PAD_BACK | (1u << 8) | (1u << 9))) != 0u);
         int tabStep = 0;
         if (edge('Q', front) | edge(VK_PRIOR, front) | ((padHit & PCSX2GS_PAD_L1) != 0u))
             tabStep = -1;
@@ -598,7 +628,7 @@ bool ps2tkMenuVsync(const GSRegisters &regs)
     // Let go of every key and button first, so the one that closed the menu does not reach the game.
     for (int i = 0; i < 600; ++i) // at most 10 s
     {
-        bool any = ps2tkMenuPadBits() != 0u;
+        bool any = padBits() != 0u;
         for (int vk : kMenuKeys)
             any = any || held(vk);
         if (!any)

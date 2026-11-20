@@ -11,7 +11,8 @@ void ps2tkMenuNoExitKey()
     SetExitKey(KEY_NULL);
 }
 
-// PCSX2GS_PAD_* bits held on any controller, plus bit 8 = Start (closes the menu).
+// PCSX2GS_PAD_* bits held on any controller, plus bit 8 = Start (closes the menu) and bit 9 = Home (opens and
+// closes it; GLFW reads Xbox pads through XInput, which hides it, so ingame_menu.cpp asks XInput itself too).
 uint32_t ps2tkMenuPadBits()
 {
     uint32_t bits = 0u;
@@ -38,6 +39,8 @@ uint32_t ps2tkMenuPadBits()
             bits |= PCSX2GS_PAD_R1;
         if (down(GAMEPAD_BUTTON_MIDDLE_RIGHT))
             bits |= 1u << 8;
+        if (down(GAMEPAD_BUTTON_MIDDLE)) // stop 54: the Home button (PS, Xbox, Home), which the game never reads
+            bits |= 1u << 9;
     }
     return bits;
 }

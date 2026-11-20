@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-20 (stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
+*Updated at each milestone. Last update: 2026-11-20 (stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -186,8 +186,12 @@ on where it stopped. It also works during movies. `runtime/pcsx2gs/ingame_menu.c
 - **Menu opacity:** 20-100 % (65 % at first; 100 % is solid). Only the backgrounds fade; the text stays solid.
 - **Restart the game** (starts it again with the saved settings, straight into the game) and **Quit the game**: each
   needs a second press.
-- **Keys:** arrows move, Left / Right change, Enter / Space choose, mouse too. **Controller:** D-pad or left stick,
-  A / cross, LB / RB, B / circle or Start closes. Opening it from a controller is not set up yet.
+- **Keys:** arrows move, Left / Right change, Enter / Space choose, Q / E switch tabs, mouse too. **Controller:** the
+  **Home button** (PS, Xbox or Home; the game never reads it) opens and closes it (stop 54), D-pad or left stick,
+  A / cross, the shoulder buttons (LB / RB, L1 / R1, L / R) switch tabs, B / circle or Start closes. The hint line at
+  the top names the shoulder buttons of the controller in use. Xbox pads hide the Xbox button from the controller
+  library the game uses, so the port also asks XInput for it (`XInputGetStateEx`, as SDL does); if it opens the
+  Windows Game Bar too, that is Windows' "Open Game Bar using the Xbox button" setting.
 - Esc no longer closes the whole game (raylib's default quit key; Esc is also Circle on the keyboard).
 - `PS2TK_MENU=off`: no menu.
 
@@ -202,7 +206,11 @@ it and beside each action (the mouse's labels too). The port's own keys (Insert,
 F8 capture is on) are coral; keys the game does not use are faded. The pictures show the game's defaults, not keys
 changed in its Options > Config. They are drawn with new drawing calls in the menu's UI table (version 5: shapes,
 text, key caps, PNG images and filled polygons; `patches/pcsx2gs/0007`, `runtime/pcsx2gs/controls_diagram.cpp`); an
-older `pcsx2gs.dll` shows the old text list. The glyphs are in `assets/input-prompts/` (copied next to the exe as
+older `pcsx2gs.dll` shows the old text list. Stop 54: the controller's
+shoulder buttons are its own Kenney glyphs (LB / LT, L1 / L2, L / ZL), fitted to the silhouette's size above its top
+corners, each trigger upside down above its bumper (flat edge towards it) with Kenney's letters upright again
+(`tools/kenney_flip_triggers.py` makes the six `*_flipped.png`); with Keyboard and mouse on Auto the tab suggests
+setting Reload and Melee to F11 and F12 (the mouse's side buttons) in the game's Options > Config. The glyphs are in `assets/input-prompts/` (copied next to the exe as
 `resources\input-prompts`); the silhouettes are point lists made from Kenney's SVGs by
 `tools/kenney_controller_shapes.py` (`runtime/pcsx2gs/controller_shapes.h`).
 The tab takes the whole width (no help box). With Keyboard and mouse **Off** no key moves the sticks (W A S D and the
@@ -666,7 +674,8 @@ default keyboard and mouse keys, come from StrategyWiki's
 [Dirge of Cerberus controls page](https://strategywiki.org/wiki/Dirge_of_Cerberus:_Final_Fantasy_VII/Controls)
 (facts only, written in our own words). The controller silhouettes and the button and mouse glyphs on that tab are
 from [Kenney](https://www.kenney.nl)'s [Input Prompts](https://kenney.nl/assets/input-prompts) 1.5A (CC0; credit is
-not required but given; its licence is in `assets/input-prompts/License.txt`).
+not required but given; its licence is in `assets/input-prompts/License.txt`); the six `*_flipped.png` trigger glyphs
+are our upside-down copies of Kenney's, with his letters put back upright (stop 54).
 
 The exe is built with libraries from other projects: raylib 5.5 (Ramon Santamaria and contributors, zlib licence),
 Dear ImGui (Omar Cornut and contributors, MIT) and rlImGui (zlib), linked in by PS2Recomp. The DLLs next to the exe

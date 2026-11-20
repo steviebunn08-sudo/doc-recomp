@@ -43,7 +43,9 @@ Each stage is "done" when it has a checkable result, not just code.
        any input, and presets; stick keys for the keyboard-as-pad (no key moves a stick yet).
      - **Live picture settings in the side panel (later):** upscaler, anti-aliasing, depth of field if we can manage
        it, and lighting that can be changed safely; the side panel is for seeing them change while you set them.
-     - Opening the menu from a controller (a button combo); for now only Insert opens it.
+     - **Opening the menu from a controller: done in stop 54** (2026-11-20, playtester: "All good"): the Home
+       button (PS / Xbox / Home) opens and closes it; the shoulder buttons switch tabs (since stop 49, now named in
+       the hint line); the Controls tab's shoulder buttons are the controller's own glyphs.
      - **Remove blur: done in stop 51** (2026-11-19, playtester-approved): the game's own depth-of-field blur and
        glow, skipped in PCSX2's GS (`patches/pcsx2gs/0006`); PCSX2's patches have no such patch for SLUS-21419 (only
        Gabominated's widescreen one). Later: a strength slider, if wanted.
@@ -147,6 +149,7 @@ Each stage is "done" when it has a checkable result, not just code.
      game already shows keyboard prompts when its USB keyboard is in use. Requested
      again in stop 53 (2026-11-20) as the next stop; the controller detection
      (`ps2tkMenuPadKind`) and Kenney's glyphs (`assets/input-prompts/`) are ready.
+     Still open after stop 54 (which did the playtester's other controller asks first).
 
 9. **Public release** (only when Armored Wheels decides to go public). A GitHub
    Releases page plus a clear, step-by-step install guide (many recomps lack

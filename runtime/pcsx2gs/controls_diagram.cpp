@@ -320,6 +320,33 @@ namespace
                                      {19, 24}, {38, 32}, {28, 20}, {36, 20}};
 #undef PS2TK_SHAPE
 
+    // Stop 54: where the drawn part of Kenney's shoulder glyphs sits in their 128 x 128 images (measured from the PNGs;
+    // each is centred left to right): its top and bottom, and its width.
+    struct ShoulderBox
+    {
+        float top, bottom, width;
+    };
+    ShoulderBox shoulderBox(const char *name)
+    {
+        const std::string n = name ? name : "";
+        const auto ends = [&](const char *tail) {
+            const size_t t = std::strlen(tail);
+            return n.size() >= t && n.compare(n.size() - t, t, tail) == 0;
+        };
+        if (ends("_lb") || ends("_rb"))
+            return {32.0f, 96.0f, 96.0f};
+        if (ends("_lt") || ends("_rt"))
+            return {20.0f, 108.0f, 96.0f};
+        if (ends("trigger_l2") || ends("trigger_r2"))
+            return {16.0f, 112.0f, 96.0f};
+        if (ends("button_l") || ends("button_r"))
+            return {24.0f, 104.0f, 88.0f};
+        return {20.0f, 108.0f, 80.0f}; // PlayStation L1 / R1, Switch ZL / ZR
+    }
+    // In silhouette units: how wide the bumper and the trigger are drawn (playtester: 15% smaller than first tried),
+    // the gap between the trigger's flat edge and the bumper, and where the bumper's bottom is (a gap above the body).
+    constexpr float kBumperWidth = 7.65f, kTriggerWidth = 6.4f, kTriggerGap = 0.6f, kBumperBottom = 14.5f;
+
     void drawController(const Pcsx2GsUi *ui, float width, int kind, const char *padName)
     {
         const int k = kind >= 0 && kind <= kPadOther ? kind : 0;
@@ -332,17 +359,11 @@ namespace
         if (padName && *padName)
             ui->draw_text(width, 3.0f, 11.0f, kDim, PCSX2GS_TEXT_RIGHT, padName);
 
-        // The silhouette, 7 canvas units per silhouette unit, centred; its body spans about 8..56 x 15..48.
-        const float sc = 7.0f, ox = width * 0.5f - 32.0f * sc, oy = 60.0f - 15.0f * sc;
+        // The silhouette, 7 canvas units per silhouette unit, centred; its body spans about 8..56 x 15..48 (from y 135,
+        // stop 54, to leave room for the shoulder glyphs above it).
+        const float sc = 7.0f, ox = width * 0.5f - 32.0f * sc, oy = 135.0f - 15.0f * sc;
         auto P = [&](float x, float y, float &cx, float &cy) { cx = ox + x * sc, cy = oy + y * sc; };
         const uint32_t body = s.body, hole = rgba(22, 14, 14);
-        // Shoulder buttons (not in the silhouette): bumpers and triggers over its top corners.
-        for (int side = 0; side < 2; ++side)
-        {
-            const float x0 = side ? 64.0f - 22.0f : 12.0f;
-            ui->draw_rect(ox + (x0 + 1.0f) * sc, oy + 10.4f * sc, 8.0f * sc, 2.4f * sc, 1.2f * sc, kLit, kEdge, 1.5f, 3u);
-            ui->draw_rect(ox + x0 * sc, oy + 13.0f * sc, 10.0f * sc, 2.6f * sc, 1.0f * sc, rgba(150, 70, 56), kEdge, 1.5f, 3u);
-        }
         std::vector<float> pts(static_cast<size_t>(L.bodyCount) * 2);
         for (int i = 0; i < L.bodyCount * 2; i += 2)
             pts[i] = ox + L.body[i] * sc, pts[i + 1] = oy + L.body[i + 1] * sc;
@@ -356,6 +377,31 @@ namespace
                 pts[j] = ox + h[j] * sc, pts[j + 1] = oy + h[j + 1] * sc;
             ui->draw_polygon(pts.data(), n, hole, kNone, 0.0f);
             h += n * 2;
+        }
+        // Stop 54: the shoulder buttons are Kenney's glyphs of this controller (not in the silhouette), each fitted to
+        // the button's width above the body's top corners: the bumper, and the trigger upside down on top of it (its
+        // flat edge towards the bumper, playtester's choice), its letters upright.
+        float bumperY[2] = {}, triggerY[2] = {};
+        for (int side = 0; side < 2; ++side)
+        {
+            const float cx = ox + (side ? 47.0f : 17.0f) * sc;
+            const ShoulderBox bumper = shoulderBox(s.glyphs[side ? gR1 : gL1]);
+            const ShoulderBox trigger = shoulderBox(s.glyphs[side ? gR2 : gL2]);
+            const float bSize = kBumperWidth * sc * 128.0f / bumper.width; // the image, so its drawn part is that wide
+            const float tSize = kTriggerWidth * sc * 128.0f / trigger.width;
+            const float bBottom = oy + kBumperBottom * sc;
+            const float bTop = bBottom - (bumper.bottom - bumper.top) * bSize / 128.0f;
+            const float tBottom = bTop - kTriggerGap * sc;
+            const float tTop = tBottom - (trigger.bottom - trigger.top) * tSize / 128.0f;
+            // <name>_flipped.png (tools/kenney_flip_triggers.py): Kenney's glyph upside down with its own letters upright,
+            // so the drawn part's top and bottom swap ends: it ends at tBottom.
+            const std::string flipped = std::string(s.glyphs[side ? gR2 : gL2]) + "_flipped";
+            if (!image(ui, flipped.c_str(), cx - tSize * 0.5f, tBottom - (128.0f - trigger.top) * tSize / 128.0f, tSize))
+                ui->draw_rect(cx - kTriggerWidth * sc * 0.5f, tTop, kTriggerWidth * sc, tBottom - tTop, 6.0f, rgba(150, 70, 56), kEdge, 1.5f, 0);
+            if (!image(ui, s.glyphs[side ? gR1 : gL1], cx - bSize * 0.5f, bTop - bumper.top * bSize / 128.0f, bSize))
+                ui->draw_rect(cx - kBumperWidth * sc * 0.5f, bTop, kBumperWidth * sc, bBottom - bTop, 6.0f, kLit, kEdge, 1.5f, 0);
+            bumperY[side] = (bTop + bBottom) * 0.5f;
+            triggerY[side] = (tTop + tBottom) * 0.5f;
         }
         // Kenney's glyphs on the face buttons, the D-pad and the sticks (the drawn marks if the images are missing).
         float fx[4], fy[4];
@@ -390,20 +436,20 @@ namespace
             ui->draw_text(textX, ty - 7.0f, 12.5f, kAction, align | PCSX2GS_TEXT_BOLD | PCSX2GS_TEXT_MIDDLE, what);
             ui->draw_text(textX, ty + 8.0f, 10.5f, kDim, align | PCSX2GS_TEXT_MIDDLE, button);
         };
-        char l3[48], r3[48], ends[64];
+        char l3[48], r3[48], ends[96];
         std::snprintf(l3, sizeof(l3), "%s", s.l3[0] == 'L' ? "Press the left stick (L3)" : s.l3);
         std::snprintf(r3, sizeof(r3), "%s", s.r3[0] == 'R' ? "Press the right stick (R3)" : s.r3);
-        std::snprintf(ends, sizeof(ends), "%s + %s together: end a Limit Break", s.l1, s.r1);
+        std::snprintf(ends, sizeof(ends), "%s + %s together: end a Limit Break      Home button: this menu", s.l1, s.r1);
         const float top = 40.0f, step = 36.0f;
         const float shoulderL = ox + 17.0f * sc, shoulderR = ox + 47.0f * sc;
-        label(shoulderL - 3.0f * sc, oy + 11.6f * sc, true, top, "Switch weapon", s.l2, gL2);
-        label(shoulderL - 4.5f * sc, oy + 14.3f * sc, true, top + step, "Magic", s.l1, gL1);
+        label(shoulderL - 2.5f * sc, triggerY[0], true, top, "Switch weapon", s.l2, gL2);
+        label(shoulderL - 3.5f * sc, bumperY[0], true, top + step, "Magic", s.l1, gL1);
         label(dx, dy - dg * 0.4f, true, top + step * 2, "Map", "D-pad up", gDpadUp);
         label(dx - dg * 0.4f, dy, true, top + step * 3, "Pick / use item", "D-pad left / right", gDpadH);
         label(lsx - sg * 0.4f, lsy, true, top + step * 4, "Walk / run", "Left stick", gStickL);
         label(lsx, lsy + sg * 0.4f, true, top + step * 5, "Reset camera", l3, gStickLPress);
-        label(shoulderR + 3.0f * sc, oy + 11.6f * sc, false, top, "Reload", s.r2, gR2);
-        label(shoulderR + 4.5f * sc, oy + 14.3f * sc, false, top + step, "Shoot", s.r1, gR1);
+        label(shoulderR + 2.5f * sc, triggerY[1], false, top, "Reload", s.r2, gR2);
+        label(shoulderR + 3.5f * sc, bumperY[1], false, top + step, "Shoot", s.r1, gR1);
         label(fx[0], fy[0], false, top + step * 2, "Main menu", s.face[0], gFace0);
         label(fx[1], fy[1], false, top + step * 3, "Melee / lower weapon", s.face[1], gFace1);
         label(fx[2], fy[2], false, top + step * 4, "Jump / action", s.face[2], gFace2);
@@ -411,7 +457,7 @@ namespace
         label(startX, startY, false, top + step * 6, "Pause", s.start, gStart);
         label(rsx + sg * 0.4f, rsy, false, top + step * 7, "Camera / aim", "Right stick", gStickR);
         label(rsx, rsy + sg * 0.4f, false, top + step * 8, "Zoom / scope", r3, gStickRPress);
-        ui->draw_text(width * 0.5f, top + step * 8 + 34.0f, 11.5f, kDim, PCSX2GS_TEXT_CENTER | PCSX2GS_TEXT_MIDDLE, ends);
+        ui->draw_text(width * 0.5f, top + step * 8 + 62.0f, 11.5f, kDim, PCSX2GS_TEXT_CENTER | PCSX2GS_TEXT_MIDDLE, ends);
     }
 
     void heading(const Pcsx2GsUi *ui, float x, float y, const char *text)
@@ -457,13 +503,14 @@ void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int pa
     }
     if (kbm)
         ui->note("Coral keys are this port's own. In the game's Options > Config, pick an action and press a key or "
-                 "mouse button to change it (the mouse's side buttons reach the game as F11 and F12). Left click + F, "
+                 "mouse button to change it (the mouse's side buttons reach the game as F11 and F12; to have Reload and Melee "
+                 "on the mouse, we recommend setting them to F11 and F12). Left click + F, "
                  "or Enter + F: end a Limit Break.");
     else
         ui->note("Coral keys are this port's own. The mouse does nothing with Keyboard and mouse off, and no keys move "
                  "the sticks yet: to walk, use a controller or set Keyboard and mouse to Auto.");
     ui->spacing();
-    ui->begin_canvas(860.0f, 400.0f);
+    ui->begin_canvas(860.0f, 430.0f);
     drawController(ui, 860.0f, padKind, padName);
     ui->end_canvas();
 }
