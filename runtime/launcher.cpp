@@ -174,6 +174,7 @@ namespace
         std::string resolution = "fit";     // fit / 1080p / 1440p / 4k
         int osd = 0;                        // stats: 0 off, 1 compact banner, 2 detailed (stop 49)
         int removeBlur = 0;                 // stop 51: 0 off, 1 the depth-of-field blur, 2 that and the glow
+        std::string kbm = "auto";           // stop 52: keyboard and mouse: auto (found when used) / off / on
         bool menuCompact = false;           // stop 49: the Insert menu as a side panel
         int menuOpacity = 65;               // stop 49: how solid the Insert menu's backgrounds are, 20..100 %
         bool saveMovies = false;            // stop 50: save each movie as it plays (movies_original next to the exe)
@@ -206,6 +207,7 @@ namespace
             else if (k == "resolution") s.resolution = v;
             else if (k == "osd") s.osd = v == "2" ? 2 : on ? 1 : 0;
             else if (k == "remove_blur") s.removeBlur = v == "2" ? 2 : on ? 1 : 0;
+            else if (k == "kbm") s.kbm = (v == "off" || v == "0") ? "off" : (v == "on" ? "on" : "auto");
             else if (k == "menu_compact") s.menuCompact = on;
             else if (k == "menu_opacity") s.menuOpacity = std::clamp(std::atoi(v.c_str()), 20, 100);
             else if (k == "save_movies") s.saveMovies = on;
@@ -229,6 +231,7 @@ namespace
             << "widescreen=" << (s.widescreen ? 1 : 0) << "\n"
             << "osd=" << s.osd << "\n"
             << "remove_blur=" << s.removeBlur << "\n"
+            << "kbm=" << s.kbm << "\n"
             << "menu_compact=" << (s.menuCompact ? 1 : 0) << "\n"
             << "menu_opacity=" << s.menuOpacity << "\n"
             << "save_movies=" << (s.saveMovies ? 1 : 0) << "\n"
@@ -267,6 +270,8 @@ namespace
             set("PS2TK_SAVE_MOVIES", "on");
         if (s.removeBlur)
             set("PS2TK_REMOVE_BLUR", s.removeBlur == 2 ? "all" : "on");
+        if (s.kbm != "auto")
+            set("PS2TK_KBM", s.kbm);
         if (const std::string t = texturesInUse(s); !t.empty())
             set("PS2TK_GS_TEXTURES", t);
     }
@@ -1139,6 +1144,7 @@ Ps2tkMenuSettings ps2tkMenuSettingsLoad()
     m.opacity = s.menuOpacity;
     m.saveMovies = s.saveMovies;
     m.removeBlur = s.removeBlur;
+    m.kbm = s.kbm == "off" ? 0 : 1;
     m.display = s.display == "window" ? 1 : 0;
     const std::vector<Monitor> list = monitors();
     for (size_t i = 0; i < list.size(); ++i)
@@ -1172,6 +1178,10 @@ void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &m)
     s.menuOpacity = std::clamp(m.opacity, 20, 100);
     s.saveMovies = m.saveMovies;
     s.removeBlur = std::clamp(m.removeBlur, 0, 2);
+    if (m.kbm == 0)
+        s.kbm = "off";
+    else if (s.kbm == "off")
+        s.kbm = "auto";
     s.display = m.display == 1 ? "window" : "borderless";
     const std::vector<Monitor> list = monitors();
     s.monitor = (m.screen > 0 && static_cast<size_t>(m.screen) < list.size()) ? utf8(list[static_cast<size_t>(m.screen)].device) : "";

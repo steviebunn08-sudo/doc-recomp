@@ -1,0 +1,36 @@
+ps2-recomp-toolkit patch 0068 (Dirge of Cerberus stop 52, 2026-11-19; ours, written by Claude, an AI). GPL-3.0.
+g_ps2PadKeyboardOff: set by a port while the game has the PC keyboard as its own USB keyboard, so the keys are not
+also read as the PS2 controller (the keyboard fallback used when no gamepad is connected). False by default: nothing
+changes.
+
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+index 1220db3..92d792e 100644
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -1,5 +1,6 @@
+ #include "runtime/ps2_pad.h"
+ #include "ps2_host_backend.h"
++#include <atomic>
+ #include <chrono>
+ #include <cmath>
+ #include <cstdio>
+@@ -9,6 +10,10 @@
+ #include <string>
+ #include <vector>
+ 
++// Patch 0068 (doc-recomp stop 52): set while the game has the PC keyboard as its own USB keyboard, so keys are not
++// also read as the PS2 controller below.
++std::atomic<bool> g_ps2PadKeyboardOff{false};
++
+ namespace
+ {
+     constexpr uint8_t kPadAnalogMarker = 0x73;
+@@ -225,7 +230,7 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+         data[4] = stick(GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_X));
+         data[5] = stick(GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_Y));
+     }
+-    else
++    else if (!g_ps2PadKeyboardOff.load(std::memory_order_relaxed))
+     {
+         if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
+             clearBit(PAD_UP);

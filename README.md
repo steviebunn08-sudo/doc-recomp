@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-19 (stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
+*Updated at each milestone. Last update: 2026-11-20 (stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -64,7 +64,7 @@ only ever been set up on that one PC (see "Getting started").
 
 | Area | State |
 |---|---|
-| Boot | Boots from the ISO through the disc, the game's own I/O-processor modules (sound driver, memory card) and into the game's main loop. The USB keyboard and mouse modules do **not** run: the game's module loader is cut short on purpose before it finishes unpacking a USB driver stack the port can't run yet (stop 34; the log shows `unhandled import usbd:4` twice at each boot) |
+| Boot | Boots from the ISO through the disc, the game's own I/O-processor modules (sound driver, memory card) and into the game's main loop. The game's USB keyboard and mouse drivers load and register their services, but have no USB stack to find a device with (the log shows `unhandled import usbd:4` twice at each boot); since stop 52 the port answers their calls with the PC's keyboard and mouse (see below) |
 | Graphics | Drawn by **PCSX2's own hardware GS** (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), the default renderer since 2026-11-04, through the bridge from PS2Recomp-Fixer by She39. Title sequence, main menu (right position and backdrop), font text, 3D scenes, cutscenes with subtitles and gameplay with HUD all draw. The old software GS (`PS2TK_GS=soft`) is kept for comparisons; with it the menu is offset and its backdrop is missing |
 | Speed | **A steady 60 fields/s through menus, movies, cutscenes and ordinary gameplay.** Heavy fights too since stop 39: with the IOP and SPU2 on their own thread (now the default) the chapter 1 final boss runs at a median of 60.0 fields/s (lowest about 59; about 56 without it, `PS2TK_IOP_THREAD=off`). Below 60 the game and its sound slow down together instead of stuttering. VU1 and VU0 run on PCSX2's microVU (kzvu), the IOP skips its idle scans (0041), EE timers / IOP get time in batches (0044), VIF1 UNPACK has a verified fast path (0046), and every EE wait is paced on one timeline so overruns are made up (0047). PCSX2's shader cache survives rebuilds (fewer first-time hitches at scene changes) |
 | Audio | **Menu music, movies, cutscenes, dialogue and gameplay sound all sound right** (playtester, 2026-11-06, stop 35). **Sound is on by default** (`PS2TK_AUDIO=off` silences it). The SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040). Music is ATRAC3, decoded by the game's own code on the EE, which needed correct MMI instructions (patch 0057). When the game runs below full speed the sound slows with it at the same pitch instead of breaking up (patch 0058). The SPU2 keeps time with the EE, so sound stays in step with the picture: before patch 0064 it ran 1.4 % fast in movies and repeated short stretches of speech (playtester confirmed the fix 2026-11-16) |
@@ -146,6 +146,26 @@ playtester's choice); Insert > Graphics > Remove blur picks off, depth blur, or 
 PS2's rough edges in the distance. Approved by the playtester in game (gameplay and Reeve's cutscene), 2026-11-19.
 The GS logs each kind of blur-like pass once (`[doc-blur]` lines) so a scene that stays soft can be traced.
 
+## Keyboard and mouse (stop 52)
+
+The US game supports a **USB keyboard and mouse** itself: its Options have a keyboard set-up and a mouse sensitivity,
+and its own drivers (Square's, on the disc) run in the port. They had no USB device to find; now the port answers the
+game's calls to them as a USB keyboard and mouse would, from the PC's (`runtime/usb_hid.cpp`, `runtime/usb_hid_host.cpp`).
+So the keys and the mouse are the game's own controls, set in its **Options > Config**; a controller keeps working.
+
+- **Found by itself:** the game sees them from the first key press or click in the game window. Then the Windows
+  pointer is hidden and kept in the window while the game is in front (the game draws its own gold pointer in menus);
+  Alt+Tab or the Insert menu gives it back.
+- **Mouse side buttons:** the game's mouse has only left, right, middle and the wheel, so Back and Forward reach it as
+  **F11** and **F12**; map them in the game's controls by pressing them.
+- Insert, F1 and F8 stay the port's own keys. While the game has the keyboard, it no longer also works as a PS2
+  controller (PS2Recomp patch 0068).
+- **Off:** Insert > Controls > Keyboard and mouse: Off (the keyboard then works as a PS2 controller when no controller
+  is plugged in). `settings.ini` `kbm=auto|off|on`, `PS2TK_KBM=auto|off|on`; `PS2TK_KBM_MOUSE_SPEED=<x>` multiplies
+  the mouse movement on top of the game's sensitivity.
+- Approved by the playtester in game, 2026-11-20. With 1vierock's HD texture pack the gold pointer has a faint box
+  around it (from the pack's image; gone without the pack).
+
 ## The in-game menu (Insert)
 
 Since stop 49, **Insert** opens a menu over the game, in the settings window's look (maroon, coral, a gold frame on
@@ -156,8 +176,8 @@ on where it stopped. It also works during movies. `runtime/pcsx2gs/ingame_menu.c
 
 - **Tabs** (Q / E, Page Up / Page Down, or LB / RB): **Display** (fullscreen or window, screen, resolution),
   **Graphics** (widescreen, HD textures, save movies, **Remove blur**: off, depth blur, or depth blur and glow, changed at once), **Interface** (stats, compact mode, menu
-  opacity), **Controls** (the current keys; a controller picture with its own glyphs, remapping and presets come
-  later).
+  opacity), **Controls** (Keyboard and mouse: Auto / Off; the current keys; a key diagram with glyphs is next, then a
+  controller picture, remapping and presets).
 - **Changes at once:** widescreen 16:9 / 4:3, the stats, compact mode, menu opacity. **At the next start:** display,
   screen, resolution, HD textures (marked "restart to apply"). Everything is saved in `settings.ini`, as the settings
   window saves it.

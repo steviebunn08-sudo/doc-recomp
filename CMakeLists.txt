@@ -139,6 +139,9 @@ endif()
 # Small fixes to the game's own code, by replacing guest functions.
 target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/game_fixes.cpp")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/game_fixes.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
+# Stop 52: keyboard and mouse through the game's own USB support (PS2TK_KBM=on); usb_hid_host.cpp is the Win32 side.
+target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/usb_hid.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/usb_hid_host.cpp")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/usb_hid.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/usb_hid_host.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
 # Stop 47: 16:9 widescreen (PS2TK_WIDESCREEN=on); compiles generated/sub_0040C570_0x40c570.cpp a second time.
 target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/widescreen.cpp")
 # Stop 48: the settings window before the game (a static object, like the profiler) and the screen choice.

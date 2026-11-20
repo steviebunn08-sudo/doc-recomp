@@ -39,6 +39,8 @@
 void ps2tkWidescreenSet(bool on); // widescreen.cpp
 void ps2tkRemoveBlurSet(int level); // dod_pcsx2_gs.cpp (stop 51)
 int ps2tkRemoveBlurLevel();
+void ps2tkKbmSetMode(int mode);      // usb_hid_host.cpp (stop 52): 0 off, 1 auto, 2 always
+int ps2tkKbmMode();
 bool ps2tkWidescreenActive();
 void ps2tkWidescreenField();
 extern std::atomic<int> g_ps2tkOsdWant;    // pcsx2gs_glue.cpp
@@ -106,6 +108,8 @@ namespace
         g_ps2tkOsdWant.store(v.osd);
         ps2tkHdMovieSaveSet(v.saveMovies);
         ps2tkRemoveBlurSet(v.removeBlur);
+        if ((v.kbm != 0) != (ps2tkKbmMode() != 0))
+            ps2tkKbmSetMode(v.kbm);
     }
 
     bool restartPending(const Ps2tkMenuSettings &v)
@@ -201,7 +205,7 @@ namespace
     const char *const kHelpControls =
         "The keyboard works as a PS2 controller; any Xbox, PlayStation or other controller works as the PS2 pad.\n\n"
         "Coming later: a picture of the controller you are using with its own button glyphs, what each button does, "
-        "changing any input, and presets. Also the game's own keyboard and mouse support.";
+        "changing any input, and presets.";
 
     void drawDisplay(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
     {
@@ -270,10 +274,32 @@ namespace
         inHand(ui, "Menu opacity", kHelpOpacity);
     }
 
-    void drawControls(const Pcsx2GsUi *ui)
+    const char *const kHelpKbm =
+        "Auto: the game's own USB keyboard and mouse support. They are plugged into the game the first time you press "
+        "a key or click in the game; then the Windows pointer is hidden and kept in the window while the game is in "
+        "front, so the mouse aims (Alt+Tab or this menu gives it back). Set the keys and the mouse speed in the game's "
+        "own Options. The game's mouse has three buttons and the wheel, so the side buttons reach it as keys: "
+        "Back = F11, Forward = F12 (map them in the game's controls by pressing them). A controller always works."
+        "\n\nOff: the keyboard works as a PS2 controller (when no controller is plugged in) and the game sees no "
+        "keyboard or mouse.\n\nInsert, F1 and F8 stay this port's own keys. Changes at once.";
+
+    void drawControls(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
     {
-        g_focusRow = -1; // nothing to choose here yet
-        ui->separator_text("Keyboard (as a PS2 controller)");
+        bool kbm = v.kbm != 0;
+        if (chooseBool(ui, "Keyboard and mouse", kbm, "Off (keyboard as a PS2 controller)", "Auto (the game's own support)", kHelpKbm))
+        {
+            v.kbm = kbm ? 1 : 0;
+            applyLive(v);
+        }
+        ui->spacing();
+        if (v.kbm)
+        {
+            ui->separator_text("Keyboard and mouse (the game's own)");
+            ui->text("Keys and mouse speed     the game's Options > Config");
+            ui->text("Mouse Back / Forward     F11 / F12 (map them there)");
+            ui->spacing();
+        }
+        ui->separator_text("Keyboard (as a PS2 controller, with Keyboard and mouse off)");
         static const char *const rows[][2] = {
             {"Move", "W A S D"},          {"D-pad", "Arrow keys"},
             {"Cross / Circle", "X / C"},  {"Square / Triangle", "Z / V"},
@@ -363,7 +389,7 @@ namespace
                 case kTabDisplay: drawDisplay(ui, v); break;
                 case kTabGraphics: drawGraphics(ui, v); break;
                 case kTabInterface: drawInterface(ui, v); break;
-                default: drawControls(ui); break;
+                default: drawControls(ui, v); break;
                 }
                 if (!v.compact)
                     ui->help_column(g_helpTitle.c_str(), g_helpText.c_str());
@@ -430,6 +456,7 @@ namespace
         loaded.osd = g_ps2tkOsdShown.load();
         loaded.saveMovies = ps2tkHdMovieSaving();
         loaded.removeBlur = ps2tkRemoveBlurLevel();
+        loaded.kbm = ps2tkKbmMode() != 0 ? 1 : 0;
         ps2tkHdMovieCounts(g_moviesSaved, g_moviesHd);
         g_values = loaded;
         g_tabRequest = g_tab;

@@ -66,6 +66,7 @@ namespace dodpcsx2
 
 void ps2tkRemoveBlurSet(int level); // stop 51, below
 int ps2tkRemoveBlurLevel();
+void ps2tkKbmHostTick(void *childHwnd); // usb_hid_host.cpp (stop 52)
 
 #if DOD_HAS_PCSX2_GS
 
@@ -395,6 +396,7 @@ namespace dodpcsx2
     {
         if (!g_child)
             return;
+        ::ps2tkKbmHostTick(g_child); // stop 52: the pointer, while the game has the keyboard and mouse
         RECT rect{};
         GetClientRect(g_parent, &rect);
         const uint32_t width = static_cast<uint32_t>(std::max<LONG>(1, rect.right - rect.left));
