@@ -1,0 +1,102 @@
+ps2-recomp-toolkit patch 0071 (Dirge of Cerberus stop 58, 2026-11-21; ours, written by Claude, an AI). GPL-3.0.
+EE scheduler: a present backlog is waited out. After a GS hitch of more than a field (under the 100 ms re-anchor
+limit of patch 0047) the EE caught up with fields back to back, filled the external GS's queues and from then on ran
+at the display's rate 10-90 ms behind its timeline (DoC's opening movie bounced in about a third of boots). Per
+60-field window: 90% of fields over 4 ms late, 60 ms or more waited on full GS queues (g_ps2tkGsBackpressureNs, added
+by the port's GS side) and the window no longer than 1.05 s -> the timeline moves on by the lag plus two fields once.
+PS2TK_EE_BACKLOG=off turns it off, PS2TK_EE_BACKLOG_LOG=1 logs every window.
+
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index f80aab7..6cbae95 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include <algorithm>
+ #include <cassert>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <limits>
+ #include <stdexcept>
+@@ -421,6 +423,8 @@ extern void (*g_ps2tkEeTimerSync)(); // ps2_memory.cpp
+ std::atomic<uint64_t> g_ps2tkEePacingWaitNs{0};
+ std::atomic<uint64_t> g_ps2tkEeIdleWaitNs{0};
+ std::atomic<uint64_t> g_ps2tkVblankLateNs{0};
++// Patch 0071: ns the game thread waited on an external GS's full queues (added by the GS side, read per window).
++std::atomic<uint64_t> g_ps2tkGsBackpressureNs{0};
+ std::atomic<uint64_t> g_ps2tkVblanks{0};
+ 
+ // Patch 0047 (ours): one emulated <-> host timeline for every pacing deadline (VBlank, alarms, DelayThread, EE timer
+@@ -438,6 +442,37 @@ namespace
+     uint64_t g_timelineCycle = 0;
+     bool g_timelineSet = false;
+ 
++    // Patch 0071 (ours, stop 58): the present backlog. After a GS hitch longer than a field (but under
++    // kMaxTimelineLag) the EE caught up by running fields back to back; those filled the external GS's queues (its
++    // fields in flight, its GIF chunks, the driver's queued swaps), and from then on the game thread kept waiting for
++    // the display to take a frame. The EE then ran at the display's rate, a constant 10-90 ms behind its timeline,
++    // never waiting on it again: DoC's opening movie bounced and flickered for the rest of it (about a third of
++    // boots). Checked per window of kBacklogFields VBlanks: when 90% of them ran over kBacklogLate late (paced fields
++    // run ~1 ms late) and the game thread waited on full GS queues kBacklogGsWait in all (the external GS adds those
++    // waits to g_ps2tkGsBackpressureNs), the timeline is moved on once by the lag plus kBacklogExtra: the EE waits it
++    // out, the queues drain, and the fields are paced as in a good run. A game too slow for real time is late too: if
++    // the GS is what is slow (it waits on it as well), its window takes longer than kBacklogMaxSpan, while a backlog
++    // still runs at the display's rate, so only that is drained. PS2TK_EE_BACKLOG=off turns it off, PS2TK_EE_BACKLOG_LOG=1 logs every window (tests; the
++    // stop 58 test hitch is PS2TK_TEST_GS_STALL=<field>:<ms>, doc-recomp's dod_pcsx2_gs.cpp).
++    constexpr uint32_t kBacklogFields = 60u;
++    constexpr auto kBacklogLate = std::chrono::milliseconds(4);
++    constexpr uint64_t kBacklogGsWaitNs = 60000000u;
++    constexpr auto kBacklogExtra = std::chrono::microseconds(33333);
++    constexpr auto kBacklogMaxSpan = std::chrono::milliseconds(1050);
++    uint64_t g_backlogGsWaitStart = 0u;
++    std::chrono::steady_clock::time_point g_backlogWindowStart{};
++    uint32_t g_backlogFields = 0u, g_backlogLateFields = 0u;
++
++    bool backlogDrain()
++    {
++        static const bool on = []()
++        {
++            const char *v = std::getenv("PS2TK_EE_BACKLOG");
++            return !(v && std::strcmp(v, "off") == 0);
++        }();
++        return on;
++    }
++
+     bool timelinePacing()
+     {
+         static const bool on = []()
+@@ -1986,6 +2021,33 @@ void EeScheduler::processDueDeadlines()
+                 // Patch 0047: too far behind the timeline (a load, a stall): drop the lag instead of fast-forwarding.
+                 if (timelinePacing() && late > kMaxTimelineLag)
+                     anchorTimeline(now, scheduled.deadlineCycle);
++                // Patch 0071: a present backlog (see kBacklogFields) is waited out once.
++                else if (timelinePacing() && backlogDrain())
++                {
++                    if (late > kBacklogLate)
++                        ++g_backlogLateFields;
++                    if (++g_backlogFields >= kBacklogFields)
++                    {
++                        const uint64_t gsTotal = g_ps2tkGsBackpressureNs.load(std::memory_order_relaxed);
++                        const uint64_t gsWait = gsTotal - g_backlogGsWaitStart;
++                        const auto span = now - g_backlogWindowStart;
++                        const bool drain = g_backlogLateFields * 10u >= kBacklogFields * 9u && gsWait >= kBacklogGsWaitNs &&
++                                           span <= kBacklogMaxSpan;
++                        static const bool log = std::getenv("PS2TK_EE_BACKLOG_LOG") != nullptr;
++                        if (drain || log)
++                            std::fprintf(stderr, "[ee-pacing] %u of %u fields late, %.0f ms waited on full GS queues, "
++                                                 "%.0f ms behind, window %.2f s%s\n",
++                                         g_backlogLateFields, kBacklogFields, gsWait / 1e6,
++                                         std::chrono::duration<double, std::milli>(late).count(),
++                                         std::chrono::duration<double>(span).count(), drain ? ": GS backlog, waited out" : "");
++                        if (drain)
++                            anchorTimeline(now + late + kBacklogExtra, scheduled.deadlineCycle);
++                        g_backlogGsWaitStart = gsTotal;
++                        g_backlogWindowStart = now;
++                        g_backlogFields = 0u;
++                        g_backlogLateFields = 0u;
++                    }
++                }
+                 scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
+                               timelineHostTime(scheduled.deadlineCycle + kVBlankDurationCycles,
+                                                scheduled.hostDeadline + kVBlankDuration),

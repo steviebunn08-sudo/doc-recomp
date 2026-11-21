@@ -47,6 +47,7 @@
 
 extern std::atomic<uint64_t> g_ps2tkClockDiag[8]; // patch 0065 (ps2xIOP iop_emulator.cpp)
 extern std::atomic<int> g_ps2tkRpcLogFields;
+extern std::atomic<uint64_t> g_ps2tkGsBackpressureNs; // PS2Recomp patch 0071 (EeScheduler.cpp): full-queue waits
 #endif
 
 extern "C" void ps2_ipu_report(void); // ipu/ps2_ipu.c
@@ -843,7 +844,9 @@ namespace dodpcsx2
                 m_vsyncsInFlight.fetch_add(1u, std::memory_order_relaxed);
                 publish();
                 std::unique_lock lock(m_mutex);
+                const auto start = std::chrono::steady_clock::now();
                 m_waitTime.wait(m_done, lock, [this] { return m_vsyncsInFlight.load(std::memory_order_relaxed) <= kMaxFieldsInFlight; });
+                addBackpressure(start);
             }
             else if (m_open.size() >= kChunkQwords)
                 publish();
@@ -865,6 +868,33 @@ namespace dodpcsx2
         static constexpr size_t kMaxChunks = 64u;
         static constexpr uint32_t kMaxFieldsInFlight = 2u;
 
+        // Stop 58: waits on a full queue (fields in flight, GIF chunks; not flush) for the EE scheduler's present
+        // backlog check (PS2Recomp patch 0071). Flush is left out: readbacks wait by design.
+        static void addBackpressure(std::chrono::steady_clock::time_point start)
+        {
+            const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+            if (ns > 1000)
+                g_ps2tkGsBackpressureNs.fetch_add(static_cast<uint64_t>(ns), std::memory_order_relaxed);
+        }
+
+        // Stop 58 test: PS2TK_TEST_GS_STALL=<field>:<ms> holds the GS thread once after presenting that field (a GS
+        // hitch on demand, e.g. to check the EE scheduler's present backlog drain, PS2Recomp patch 0071).
+        static void testStall()
+        {
+            static const std::pair<uint64_t, int> at = [] {
+                std::pair<uint64_t, int> r{0u, 0};
+                if (const char *v = std::getenv("PS2TK_TEST_GS_STALL"))
+                {
+                    char *end = nullptr;
+                    r.first = std::strtoull(v, &end, 10);
+                    r.second = (end && *end == ':') ? std::atoi(end + 1) : 60;
+                }
+                return r;
+            }();
+            if (at.first != 0u && g_presents.load(std::memory_order_relaxed) == at.first)
+                std::this_thread::sleep_for(std::chrono::milliseconds(at.second));
+        }
+
         void publish()
         {
             if (m_open.empty())
@@ -872,7 +902,9 @@ namespace dodpcsx2
             QwordChunk next;
             {
                 std::unique_lock lock(m_mutex);
+                const auto start = std::chrono::steady_clock::now();
                 m_waitTime.wait(m_done, lock, [this] { return m_queue.size() < kMaxChunks; });
+                addBackpressure(start);
                 m_queue.push_back(std::move(m_open));
                 if (!m_free.empty())
                 {
@@ -964,6 +996,7 @@ namespace dodpcsx2
                     Pcsx2GsPrivRegs priv;
                     std::memcpy(&priv, payload, sizeof(priv));
                     vsyncDirect(priv);
+                    testStall();
                     {
                         std::lock_guard lock(m_mutex);
                         m_vsyncsInFlight.fetch_sub(1u, std::memory_order_relaxed);

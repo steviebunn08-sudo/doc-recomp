@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-20 (stop 57: the game's own button prompts (tutorials, "skip", the item icons) show the glyphs of the controller or keyboard and mouse you used last, for the buttons and keys you bound, with the DualSense / DualShock 4 touchpad for Select; stop 56: every key, mouse button and controller button in the Insert menu's Controls tab can be picked to change what it does, straight in the game's own settings, with layout presets, swapped sticks and Zoom held instead of toggled; stop 55: with Keyboard and mouse Off the keyboard can walk and aim as a PS2 controller, W A S D the left stick and the arrows the right stick; stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
+*Updated at each milestone. Last update: 2026-11-21 (stop 58: the opening movie no longer bounces or flickers in some boots; after a graphics hitch the game now catches up instead of staying a few fields behind; stop 57: the game's own button prompts (tutorials, "skip", the item icons) show the glyphs of the controller or keyboard and mouse you used last, for the buttons and keys you bound, with the DualSense / DualShock 4 touchpad for Select; stop 56: every key, mouse button and controller button in the Insert menu's Controls tab can be picked to change what it does, straight in the game's own settings, with layout presets, swapped sticks and Zoom held instead of toggled; stop 55: with Keyboard and mouse Off the keyboard can walk and aim as a PS2 controller, W A S D the left stick and the arrows the right stick; stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -697,6 +697,10 @@ which CMake applies to the submodule at configure time:
   defaults are the old layout without stick keys. Stick keys idea from PS2Recomp-Fixer by **She39** (`key_lstick_*`).
 - `0070-pad-filter.patch` (ours, stop 56): `ps2PadSetFilter`, a port's last word on each pad read (buttons and
   sticks); DoC uses it for swapped sticks, the touchpad as Select and Zoom held instead of toggled.
+- `0071-ee-present-backlog.patch` (ours, stop 58): after a GS hitch the EE caught up with fields back to back, filled
+  the GS queues and stayed 10-90 ms behind its timeline at the display's rate (the opening movie bounced). Per
+  60-field window, fields late while waiting on full GS queues at full rate make the timeline wait the lag out once.
+  `PS2TK_EE_BACKLOG=off` turns it off, `PS2TK_EE_BACKLOG_LOG=1` logs each window.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
