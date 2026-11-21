@@ -310,6 +310,12 @@ Each stage is "done" when it has a checkable result, not just code.
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
 - **Next (playtester's order, 2026-11-21, after stop 61), each in its own fresh session:** the game's Config and the
   Controls tab, not yet seen mirroring each other; then FSR and anti-aliasing; then FOV.
+- **To do (playtester, 2026-11-21, order not set yet): look at the Rogue Galaxy recompilation's launcher / settings
+  for features ours lacks.** The playtester installed it in Quiver Launcher
+  (`C:\QuiverLauncher-win-Portable\Apps\RogueGalaxy-RogueGalaxyRecompiled`). Their view: our GUI is more polished,
+  but theirs has options ours does not, e.g. **force vsync**. List what it offers against our launcher, settings window
+  and Insert menu, and bring over what fits (as our own code; reuse its code only if its licence allows, with
+  credit).
 - **Fixed 2026-11-21 (stop 61, `patches/pcsx2gs/0011`, `runtime/pcsx2gs/button_prompts.cpp`):** ~~the "skip" prompt
   over the IPU story movies keeps the game's glyph~~ (noted in stop 57). An F8 draw capture over movie 11 showed it is
   drawn from the movie player's own 128x256 PSMT8 texture (TBP 0x1404, PCSX2 hash `a7b3789b10910dda`, no HD pack
