@@ -72,6 +72,8 @@ bool ps2tkSticksSwapped();                 // pad_options.cpp (stop 56)
 void ps2tkSticksSwappedSet(bool on);
 bool ps2tkZoomHoldOn();
 void ps2tkZoomHoldSet(bool on);
+int ps2tkDeadZone(int stick);               // pad_options.cpp (stop 59): 0 left, 1 right, percent
+void ps2tkDeadZoneSet(int stick, int percent);
 void ps2tkPadKeysReset();                  // pad_keys.cpp
 std::vector<std::string> ps2tkPadKeyLines();
 
@@ -330,6 +332,11 @@ namespace
         "Toggle (the game's own): press Zoom to look through the scope, press again to stop.\n\nHold: look through the "
         "scope while the button, key or mouse button is held; letting go stops (the port sends the game a second "
         "press). Works on whatever Zoom is set to. Kept in settings.ini. Changes at once.";
+    const char *const kHelpDeadZone =
+        "How far the stick moves before the game sees it, in percent of its travel. Raise it if Vincent walks or the "
+        "camera drifts with the stick let go. Round (the same in every direction); past it the rest of the travel is "
+        "stretched back, so full tilt still reaches the edge.\n\n0 % = none of this port's own (the game's own dead "
+        "zone still applies). Stays with the stick when the sticks are swapped. Kept in settings.ini. Changes at once.";
 
     // Stop 56: presets, the sticks and the zoom (the pictures below change single keys and buttons).
     void drawControlPresets(const Pcsx2GsUi *ui)
@@ -390,6 +397,17 @@ namespace
         bool hold = ps2tkZoomHoldOn();
         if (chooseBool(ui, "Zoom / scope", hold, "Toggle (press again to stop)", "Hold (look while held)", kHelpZoom))
             ps2tkZoomHoldSet(hold);
+        static const char *const kDeadZoneRows[2] = {"Left stick dead zone", "Right stick dead zone"};
+        for (int stick = 0; stick < 2; ++stick)
+        {
+            int dz = ps2tkDeadZone(stick);
+            if (ui->slider(kDeadZoneRows[stick], &dz, 0, 50, 1, "%d%%"))
+            {
+                ps2tkDeadZoneSet(stick, dz);
+                g_dirty = true;
+            }
+            inHand(ui, kDeadZoneRows[stick], kHelpDeadZone);
+        }
         if (!live)
             ui->note("The game has not loaded its settings yet: a layout picked now is applied as soon as it does. Single "
                      "keys and buttons can be changed in the pictures once it has (from the title screen on).");

@@ -7,6 +7,8 @@
 //   so it is read from the pad's own button list, button 13 on both).
 // PS2Recomp patch 0070 (ps2PadSetFilter) hands each pad read to padFilter below; usb_hid.cpp asks ps2tkZoomHold for
 // the keyboard and mouse. settings.ini: pad_sticks=normal|swapped, pad_zoom=toggle|hold.
+// Stop 59: a round dead zone per physical stick, 0-50 % of its travel (0 = only the game's own), the rest of the travel
+// stretched back to the full range; settings.ini pad_deadzone_left=N, pad_deadzone_right=N (written when not 0).
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -15,6 +17,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -37,11 +40,38 @@ std::string ps2tkGameControlsLine();
 void ps2tkGameControlsSetPending(int pad, int kbm);
 std::vector<std::string> ps2tkGameControlsPendingLines();
 extern "C" const unsigned char *glfwGetJoystickButtons(int jid, int *count); // GLFW, inside raylib
+void ps2tkDeadZoneSet(int stick, int percent); // below (stop 59)
 
 namespace
 {
     std::atomic<bool> g_sticksSwapped{false};
     std::atomic<bool> g_zoomHold{false};
+    // Stop 59: dead zone per physical stick, percent of its travel (0 = none of the port's own, the game's still applies).
+    constexpr int kDeadZoneMax = 50;
+    std::atomic<int> g_deadZone[2]{{0}, {0}}; // 0 left, 1 right
+
+    // A round dead zone: inside it the stick reads centred; past it the rest of the travel is stretched back to the
+    // full range, so there is no jump at its edge and full tilt still reaches the edge. x, y = the stick's two bytes.
+    void applyDeadZone(uint8_t &x, uint8_t &y, int percent)
+    {
+        if (percent <= 0)
+            return;
+        const double dz = percent / 100.0;
+        const double fx = (x - 128.0) / 127.5, fy = (y - 128.0) / 127.5;
+        const double r = std::sqrt(fx * fx + fy * fy);
+        if (r <= dz)
+        {
+            x = y = 0x80;
+            return;
+        }
+        const double scale = (r - dz) / (1.0 - dz) / r;
+        auto out = [scale](double f) {
+            const long v = std::lround(128.0 + f * scale * 127.5);
+            return static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
+        };
+        x = out(fx);
+        y = out(fy);
+    }
 
     // Hold: when the zoom input is let go, the game is sent a gap, then one more press (each long enough for a 30 fps
     // frame to see it), so its toggle turns the scope off again. Pressing again first cancels the press to come.
@@ -104,6 +134,24 @@ namespace
     // 8 L2, 9 R2, 10 L1, 11 R1, 12-15 triangle circle cross square); sticks = right X, right Y, left X, left Y.
     void padFilter(uint16_t &pressed, uint8_t *sticks, bool gamepad)
     {
+        // Stop 59: the physical sticks' dead zones, before any swap (each setting stays with its stick).
+        if (gamepad)
+        {
+            uint8_t raw[4];
+            std::memcpy(raw, sticks, sizeof(raw));
+            applyDeadZone(sticks[2], sticks[3], g_deadZone[0].load(std::memory_order_relaxed));
+            applyDeadZone(sticks[0], sticks[1], g_deadZone[1].load(std::memory_order_relaxed));
+            // PS2TK_DEADZONE_LOG=1: once a second, the sticks before and after (tests).
+            static const bool log = std::getenv("PS2TK_DEADZONE_LOG") != nullptr;
+            static auto last = std::chrono::steady_clock::now();
+            if (log && std::chrono::steady_clock::now() - last > std::chrono::seconds(1))
+            {
+                last = std::chrono::steady_clock::now();
+                std::fprintf(stderr, "[deadzone] %d%% / %d%%: left %02x %02x -> %02x %02x, right %02x %02x -> %02x %02x\n",
+                             g_deadZone[0].load(), g_deadZone[1].load(), raw[2], raw[3], sticks[2], sticks[3], raw[0],
+                             raw[1], sticks[0], sticks[1]);
+            }
+        }
         // Stop 57: the controller was used now (button_prompts.cpp shows its glyphs).
         if (gamepad)
         {
@@ -155,6 +203,10 @@ namespace
                     g_sticksSwapped.store(true);
                 else if (line == "pad_zoom=hold")
                     g_zoomHold.store(true);
+                else if (line.rfind("pad_deadzone_left=", 0) == 0)
+                    ps2tkDeadZoneSet(0, std::atoi(line.c_str() + 18));
+                else if (line.rfind("pad_deadzone_right=", 0) == 0)
+                    ps2tkDeadZoneSet(1, std::atoi(line.c_str() + 19));
                 else if (line.rfind("pad_game_tables=", 0) == 0)
                     ps2tkGameControlsLoadLine(line.substr(16));
                 else if (line.rfind("pad_pending_pad=", 0) == 0)
@@ -167,6 +219,11 @@ namespace
     } g_init;
 }
 
+int ps2tkDeadZone(int stick) { return g_deadZone[stick == 1 ? 1 : 0].load(); }
+void ps2tkDeadZoneSet(int stick, int percent)
+{
+    g_deadZone[stick == 1 ? 1 : 0].store(percent < 0 ? 0 : (percent > kDeadZoneMax ? kDeadZoneMax : percent));
+}
 bool ps2tkSticksSwapped() { return g_sticksSwapped.load(); }
 void ps2tkSticksSwappedSet(bool on) { g_sticksSwapped.store(on); }
 bool ps2tkZoomHoldOn() { return g_zoomHold.load(); }
@@ -189,6 +246,10 @@ std::vector<std::string> ps2tkControlLines()
         lines.push_back("pad_sticks=swapped");
     if (g_zoomHold.load())
         lines.push_back("pad_zoom=hold");
+    if (const int left = g_deadZone[0].load(); left != 0)
+        lines.push_back("pad_deadzone_left=" + std::to_string(left));
+    if (const int right = g_deadZone[1].load(); right != 0)
+        lines.push_back("pad_deadzone_right=" + std::to_string(right));
     if (const std::string game = ps2tkGameControlsLine(); !game.empty())
         lines.push_back(game); // stop 56 playtest 3: the newest layout of the game's own settings
     for (const std::string &line : ps2tkGameControlsPendingLines())

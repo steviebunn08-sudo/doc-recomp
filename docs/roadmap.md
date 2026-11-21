@@ -159,8 +159,9 @@ Each stage is "done" when it has a checkable result, not just code.
      player's own bindings (button_prompts.cpp, patches/pcsx2gs/0009); approved ("99% of the time"). Left: the
      "skip" prompt over the story movies (IPU) keeps the game's glyph; the game's Config and the Controls tab are
      not yet seen to mirror each other in game.
-   - **Stick dead zone slider (next stop, playtester's ask 2026-11-20).** A dead zone setting for the sticks in the
-     Insert menu's Controls tab (and settings.ini), applied in the port's pad filter (pad_options.cpp).
+   - **Stick dead zone slider (playtester's ask 2026-11-20). Done in stop 59 (2026-11-21):** one slider per stick
+     in the Insert menu's Controls tab, 0-50 %, default 0, round, rest of the travel stretched back; follows the
+     physical stick when swapped; settings.ini pad_deadzone_left / pad_deadzone_right (pad_options.cpp). Approved.
    - **Fixed in stop 58 (2026-11-21, PS2Recomp patch 0071):** ~~opening movie bounce and flicker~~. Not new in
      stop 57: logs from stops 40-55 show the same state. After a GS hitch of more than a field the EE caught up with
      fields back to back, filled the GS queues and then ran at the display's rate 10-90 ms behind its timeline for
