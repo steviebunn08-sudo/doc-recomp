@@ -308,9 +308,17 @@ Each stage is "done" when it has a checkable result, not just code.
   576-624, on some frames and not others. Neither causes it: the 4x capture without widescreen (mD) has the same steps at the same native columns (592,
   624), so it was there before stop 47; compare with the PCSX2 recording next (it may be in the original decode). The A/B
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
-- **Next (playtester's order, 2026-11-21, after stop 60), each in its own fresh session:** the open issues one at a
-  time (first the "skip" prompt over the IPU story movies, which keeps the game's glyph; then the game's Config and
-  the Controls tab, not yet seen mirroring each other), then FSR and anti-aliasing, then FOV.
+- **Next (playtester's order, 2026-11-21, after stop 61), each in its own fresh session:** the game's Config and the
+  Controls tab, not yet seen mirroring each other; then FSR and anti-aliasing; then FOV.
+- **Fixed 2026-11-21 (stop 61, `patches/pcsx2gs/0011`, `runtime/pcsx2gs/button_prompts.cpp`):** ~~the "skip" prompt
+  over the IPU story movies keeps the game's glyph~~ (noted in stop 57). An F8 draw capture over movie 11 showed it is
+  drawn from the movie player's own 128x256 PSMT8 texture (TBP 0x1404, PCSX2 hash `a7b3789b10910dda`, no HD pack
+  copy), which holds "circle skip" (rows 0-16) and "cross skip" (rows 17-31), not from the HUD texture stop 57
+  composes. Patch 0009 now keeps one overlay per texture hash (0011), and the port redraws both balls (cross = Jump /
+  action, circle = Melee, as on the HUD), each a texel clear of their shared row (playtest 5 showed a red line of the
+  circle cell above the cross prompt). During a movie the prompts now follow the device used (a key pressed with the
+  game in front counts; the controller's name is still not asked during movies, stop 58). Approved in game (play7:
+  A over the movie, Space after a key, back to A).
 - **Fixed 2026-11-21 (stop 60, `patches/pcsx2gs/0010`):** ~~faint box around the gold menu pointer with 1vierock's HD
   pack~~ (noted in stop 52). The pack stores the clear background of two UI atlases (alpha 0 in the game's own
   textures, 35-40 % of the texels) as alpha 1..8 of 255: the button-prompt atlas holding the gold claw pointer

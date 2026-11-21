@@ -1,0 +1,217 @@
+Stop 61 (2026-11-21), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+Patch 0009's prompt overlay for more than one texture: one overlay per texture hash.
+- Over the original (IPU) movies the game's "skip" prompt is drawn from the movie player's own texture, not the HUD
+  texture, so patch 0009 (one hash at a time) left its button in the game's glyph.
+- DocPromptSet(hash, ...) now sets or clears that hash's overlay only; LookupHashCache expands up to 4 asked-for
+  hashes to colours; DocPromptFix / DocPromptFrame use the overlay of the entry's own hash. Export unchanged.
+- The "[prompts] texture composed" line now names the hash.
+
+diff --git a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+index a31859a..b0f6b0a 100644
+--- a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
++++ b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+@@ -7286,23 +7286,29 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
+ // and the sources using it. A new overlay re-composes it at the next frame; none puts the plain texture back.
+ namespace
+ {
++	// [doc-recomp] patch 0011 (stop 61): one overlay per texture hash (the HUD texture, and the movie player's "skip"
++	// texture), each set and cleared on its own.
+ 	struct DocPromptPending
+ 	{
+-		u64 hash = 0;
+-		std::vector<u32> rgba;
++		std::vector<u32> rgba;  // empty: that texture's overlay cleared
+ 		u32 width = 0, height = 0;
+ 		std::vector<float> cells;
+ 	};
++	constexpr size_t kDocPromptTargets = 4;
+ 	std::mutex s_doc_prompt_mutex;
+-	DocPromptPending s_doc_prompt_pending;  // under the mutex
++	std::unordered_map<u64, DocPromptPending> s_doc_prompt_pending;  // under the mutex; taken by DocPromptFrame
+ 	std::atomic<u32> s_doc_prompt_set{0};  // bumped by each DocPromptSet
+-	std::atomic<u64> s_doc_prompt_target{0}; // the hash asked for (read by LookupHashCache before it is applied)
++	std::atomic<u64> s_doc_prompt_target[kDocPromptTargets] = {}; // the hashes asked for (read by LookupHashCache)
+ 
+ 	// GS thread only.
+ 	u32 s_doc_prompt_applied = 0;
+-	u64 s_doc_prompt_hash = 0;
+-	GSTexture* s_doc_prompt_overlay = nullptr;
+-	std::vector<float> s_doc_prompt_cells;
++	struct DocPromptOverlay
++	{
++		GSTexture* texture = nullptr;
++		std::vector<float> cells;
++		u32 version = 0;
++	};
++	std::unordered_map<u64, DocPromptOverlay> s_doc_prompt_overlays;
+ 	struct DocPromptSlot
+ 	{
+ 		GSTexture* original = nullptr;  // the texture the GS made or loaded (ours while composed is in the entry)
+@@ -7314,30 +7320,56 @@ namespace
+ 
+ 	bool DocPromptWanted(u64 hash)
+ 	{
+-		const u64 target = s_doc_prompt_target.load(std::memory_order_relaxed);
+-		return target != 0 && target == hash;
++		for (const auto& t : s_doc_prompt_target)
++			if (hash != 0 && t.load(std::memory_order_relaxed) == hash)
++				return true;
++		return false;
++	}
++	const DocPromptOverlay* DocPromptOverlayFor(u64 hash)
++	{
++		const auto it = s_doc_prompt_overlays.find(hash);
++		return it != s_doc_prompt_overlays.end() && it->second.texture ? &it->second : nullptr;
+ 	}
+ }
+ 
+ void DocPromptSet(uint64_t tex0_hash, const uint32_t* rgba, uint32_t width, uint32_t height, const float* cells, uint32_t count)
+ {
+-	const bool on = rgba && width && height && cells && count && tex0_hash;
++	if (!tex0_hash)
++		return;
++	const bool on = rgba && width && height && cells && count;
+ 	{
+ 		std::lock_guard<std::mutex> lock(s_doc_prompt_mutex);
+-		s_doc_prompt_pending.hash = on ? tex0_hash : 0;
+-		s_doc_prompt_pending.width = on ? width : 0;
+-		s_doc_prompt_pending.height = on ? height : 0;
+-		s_doc_prompt_pending.rgba.assign(on ? rgba : nullptr, on ? rgba + static_cast<size_t>(width) * height : nullptr);
+-		s_doc_prompt_pending.cells.assign(on ? cells : nullptr, on ? cells + static_cast<size_t>(count) * 8u : nullptr);
++		DocPromptPending& p = s_doc_prompt_pending[tex0_hash];
++		p.width = on ? width : 0;
++		p.height = on ? height : 0;
++		p.rgba.assign(on ? rgba : nullptr, on ? rgba + static_cast<size_t>(width) * height : nullptr);
++		p.cells.assign(on ? cells : nullptr, on ? cells + static_cast<size_t>(count) * 8u : nullptr);
++		// The hashes LookupHashCache expands to colours: this one added when on, dropped when off.
++		size_t free_slot = kDocPromptTargets;
++		bool listed = false;
++		for (size_t i = 0; i < kDocPromptTargets; ++i)
++		{
++			const u64 t = s_doc_prompt_target[i].load(std::memory_order_relaxed);
++			if (t == tex0_hash)
++			{
++				listed = true;
++				if (!on)
++					s_doc_prompt_target[i].store(0, std::memory_order_relaxed);
++			}
++			else if (t == 0 && free_slot == kDocPromptTargets)
++				free_slot = i;
++		}
++		if (on && !listed && free_slot < kDocPromptTargets)
++			s_doc_prompt_target[free_slot].store(tex0_hash, std::memory_order_relaxed);
+ 	}
+-	s_doc_prompt_target.store(on ? tex0_hash : 0, std::memory_order_relaxed);
+ 	s_doc_prompt_set.fetch_add(1, std::memory_order_release);
+ }
+ 
+ bool GSTextureCache::DocPromptFix(const HashCacheKey& key, HashCacheEntry& entry)
+ {
+ 	auto sit = s_doc_prompt_slots.find(key);
+-	const bool want = s_doc_prompt_overlay && key.TEX0Hash == s_doc_prompt_hash;
++	const DocPromptOverlay* ov = DocPromptOverlayFor(key.TEX0Hash);
++	const bool want = ov != nullptr;
+ 	if (sit == s_doc_prompt_slots.end())
+ 	{
+ 		if (!want)
+@@ -7361,10 +7393,10 @@ bool GSTextureCache::DocPromptFix(const HashCacheKey& key, HashCacheEntry& entry
+ 		slot.composed = nullptr;
+ 	}
+ 
+-	if (want && (!slot.composed || slot.version != s_doc_prompt_applied))
++	if (want && (!slot.composed || slot.version != ov->version))
+ 	{
+ 		const GSVector2i base = slot.original->GetSize();
+-		const GSVector2i over = s_doc_prompt_overlay->GetSize();
++		const GSVector2i over = ov->texture->GetSize();
+ 		const int w = std::max(base.x, over.x), h = std::max(base.y, over.y);
+ 		GSTexture* dt = g_gs_device->CreateRenderTarget(w, h, GSTexture::Format::Color, false, false);
+ 		if (!dt)
+@@ -7375,12 +7407,12 @@ bool GSTextureCache::DocPromptFix(const HashCacheKey& key, HashCacheEntry& entry
+ 		// The texture's texels -> this texture's pixels; the overlay's pixels -> its 0..1 coordinates.
+ 		const float tw = static_cast<float>(1u << key.TEX0.TW), th = static_cast<float>(1u << key.TEX0.TH);
+ 		const float sx = static_cast<float>(w) / tw, sy = static_cast<float>(h) / th;
+-		for (size_t i = 0; i + 8u <= s_doc_prompt_cells.size(); i += 8u)
++		for (size_t i = 0; i + 8u <= ov->cells.size(); i += 8u)
+ 		{
+-			const float* c = &s_doc_prompt_cells[i];
++			const float* c = &ov->cells[i];
+ 			const GSVector4 d(c[0] * sx, c[1] * sy, c[2] * sx, c[3] * sy);
+ 			const GSVector4 s(c[4] / over.x, c[5] / over.y, c[6] / over.x, c[7] / over.y);
+-			g_gs_device->StretchRect(s_doc_prompt_overlay, s, dt, d, ShaderConvert::COPY, Filter::Biln);
++			g_gs_device->StretchRect(ov->texture, s, dt, d, ShaderConvert::COPY, Filter::Biln);
+ 		}
+ 		GSTexture* old = entry.texture;
+ 		m_src.SwapTexture(old, dt);
+@@ -7393,10 +7425,11 @@ bool GSTextureCache::DocPromptFix(const HashCacheKey& key, HashCacheEntry& entry
+ 		entry.alpha_minmax = {0u, std::max<u8>(entry.alpha_minmax.second, 128u)};
+ 		entry.valid_alpha_minmax = true;
+ 		slot.composed = dt;
+-		slot.version = s_doc_prompt_applied;
++		slot.version = ov->version;
+ 		static u32 s_composed = 0;
+ 		if (++s_composed <= 20u || (s_composed % 200u) == 0u)
+-			std::fprintf(stderr, "[prompts] texture composed (%u so far): base %dx%d%s, %zu slots\n", s_composed, base.x, base.y,
++			std::fprintf(stderr, "[prompts] texture %016llx composed (%u so far): base %dx%d%s, %zu slots\n",
++				static_cast<unsigned long long>(key.TEX0Hash), s_composed, base.x, base.y,
+ 				slot.original_replacement ? " HD" : "", s_doc_prompt_slots.size());
+ 		return true;
+ 	}
+@@ -7418,26 +7451,32 @@ void GSTextureCache::DocPromptFrame()
+ 	const u32 set = s_doc_prompt_set.load(std::memory_order_acquire);
+ 	if (set != s_doc_prompt_applied)
+ 	{
+-		DocPromptPending p;
++		std::unordered_map<u64, DocPromptPending> taken;
+ 		{
+ 			std::lock_guard<std::mutex> lock(s_doc_prompt_mutex);
+-			p = s_doc_prompt_pending;
++			taken.swap(s_doc_prompt_pending);
+ 		}
+ 		s_doc_prompt_applied = set;
+-		if (s_doc_prompt_overlay)
+-			g_gs_device->Recycle(s_doc_prompt_overlay);
+-		s_doc_prompt_overlay = nullptr;
+-		s_doc_prompt_hash = p.hash;
+-		s_doc_prompt_cells = std::move(p.cells);
+-		if (p.hash && !p.rgba.empty())
+-		{
+-			s_doc_prompt_overlay = g_gs_device->CreateTexture(static_cast<int>(p.width), static_cast<int>(p.height), 1,
+-				GSTexture::Format::Color);
+-			if (s_doc_prompt_overlay)
+-				s_doc_prompt_overlay->Update(GSVector4i(0, 0, static_cast<int>(p.width), static_cast<int>(p.height)),
+-					p.rgba.data(), static_cast<int>(p.width * 4u));
+-			std::fprintf(stderr, "[prompts] overlay %ux%u, %zu cells for texture %016llx\n", p.width, p.height,
+-				s_doc_prompt_cells.size() / 8u, static_cast<unsigned long long>(p.hash));
++		for (auto& [hash, p] : taken)
++		{
++			DocPromptOverlay& ov = s_doc_prompt_overlays[hash];
++			if (ov.texture)
++				g_gs_device->Recycle(ov.texture);
++			ov.texture = nullptr;
++			ov.cells = std::move(p.cells);
++			ov.version = set;
++			if (!p.rgba.empty())
++			{
++				ov.texture = g_gs_device->CreateTexture(static_cast<int>(p.width), static_cast<int>(p.height), 1,
++					GSTexture::Format::Color);
++				if (ov.texture)
++					ov.texture->Update(GSVector4i(0, 0, static_cast<int>(p.width), static_cast<int>(p.height)),
++						p.rgba.data(), static_cast<int>(p.width * 4u));
++				std::fprintf(stderr, "[prompts] overlay %ux%u, %zu cells for texture %016llx\n", p.width, p.height,
++					ov.cells.size() / 8u, static_cast<unsigned long long>(hash));
++			}
++			if (!ov.texture)
++				s_doc_prompt_overlays.erase(hash);
+ 		}
+ 	}
+ 	for (auto sit = s_doc_prompt_slots.begin(); sit != s_doc_prompt_slots.end();)
+@@ -7453,7 +7492,7 @@ void GSTextureCache::DocPromptFrame()
+ 			continue;
+ 		}
+ 		DocPromptFix(it->first, it->second);
+-		if (!sit->second.composed && !(s_doc_prompt_overlay && sit->first.TEX0Hash == s_doc_prompt_hash))
++		if (!sit->second.composed && !DocPromptOverlayFor(sit->first.TEX0Hash))
+ 			sit = s_doc_prompt_slots.erase(sit);
+ 		else
+ 			++sit;

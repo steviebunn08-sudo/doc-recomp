@@ -7,7 +7,8 @@
 // glyphs of the controller in use (Kenney's Input Prompts, CC0, assets/input-prompts; ps2tkMenuPadKind) or of the
 // keyboard and mouse when they were used last. The cells are drawn here with GDI+ into an overlay at 8 x the texture's
 // size, and pcsx2gs.dll (patches/pcsx2gs/0009) pastes them into the texture the GS uses for it, the game's own or an
-// HD pack's. PS2TK_PROMPTS=off keeps the game's own glyphs.
+// HD pack's. PS2TK_PROMPTS=off keeps the game's own glyphs. Stop 61: the "skip" over the original movies is in the
+// movie player's own texture (kMovieSkipCells below); patches/pcsx2gs/0011 keeps one overlay per texture.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -54,8 +55,7 @@ namespace
     using Gdiplus::Graphics;
 
     constexpr uint64_t kHudHash = 0x0e1cbd3fe1c3c059ull; // PCSX2's TEX0 hash of the HUD texture (dump e1cbd3fe1c3c059-...)
-    constexpr float kTexW = 256.0f, kTexH = 128.0f, kScale = 8.0f;
-    constexpr int kOverW = 2048, kOverH = 1024;
+    constexpr float kScale = 8.0f; // overlay pixels per texel
 
     // game_controls.cpp's list indexes.
     enum : int { aNone, aShoot, aReload, aMelee, aJump, aCrouch, aZoom, aMagic, aSwitch, aSwitchBack, aCamera, aMenu,
@@ -71,6 +71,7 @@ namespace
         float x0, y0, x1, y1;
         int button;
         int action; // aNone: the button does nothing by default (its own glyph for the device)
+        float clearTop = 0.0f, clearBottom = 0.0f; // texels left empty at an edge shared with another prompt
     };
     const Cell kCells[] = {
         {112, 48, 128, 64, bCircle, aMelee},   {128, 48, 144, 64, bCross, aJump},
@@ -81,6 +82,26 @@ namespace
         {176, 16, 194, 33, bUp, aMap},         {194, 16, 211, 33, bRight, aUse},
         {176, 33, 194, 50, bDown, aNone},      {194, 33, 211, 50, bLeft, aPick},
         {211, 16, 230, 33, bStickMove, aNone}, {211, 33, 230, 50, bStickAim, aNone},
+    };
+    // Stop 61: over the original (IPU) movies the "skip" prompt comes from the movie player's own 128 x 256 texture
+    // (PCSX2 hash a7b3789b10910dda, at TBP 0x1404; the HUD texture is not drawn then): "<circle> skip" in rows 0-16
+    // and "<cross> skip" in rows 17-31 (movie 11 draws the cross one). Only the balls are redrawn, each a texel clear of
+    // the row they share: the GS reads a little past a prompt's edge (playtest 5: a red line of the circle cell's
+    // glyph above the cross prompt's).
+    constexpr uint64_t kMovieSkipHash = 0xa7b3789b10910ddaull;
+    const Cell kMovieSkipCells[] = {
+        {35, 0, 55, 17, bCircle, aMelee, 0.0f, 1.5f}, {35, 17, 55, 32, bCross, aJump, 1.0f, 0.0f},
+    };
+    struct PromptTexture
+    {
+        uint64_t hash;
+        int width, height; // texels
+        const Cell *cells;
+        size_t count;
+    };
+    const PromptTexture kTextures[] = {
+        {kHudHash, 256, 128, kCells, sizeof(kCells) / sizeof(kCells[0])},
+        {kMovieSkipHash, 128, 256, kMovieSkipCells, sizeof(kMovieSkipCells) / sizeof(kMovieSkipCells[0])},
     };
 
     // ---- Images ------------------------------------------------------------------------------------------------
@@ -317,8 +338,8 @@ namespace
     bool drawCell(Graphics &g, const Cell &c, const State &s)
     {
         const float pad = 0.04f;
-        const float w = (c.x1 - c.x0) * kScale, h = (c.y1 - c.y0) * kScale;
-        const Gdiplus::RectF r(c.x0 * kScale + w * pad, c.y0 * kScale + h * pad, w * (1.0f - 2 * pad), h * (1.0f - 2 * pad));
+        const float top = c.y0 + c.clearTop, w = (c.x1 - c.x0) * kScale, h = (c.y1 - c.clearBottom - top) * kScale;
+        const Gdiplus::RectF r(c.x0 * kScale + w * pad, top * kScale + h * pad, w * (1.0f - 2 * pad), h * (1.0f - 2 * pad));
         const bool xbox = s.kind == 1 || s.kind == 5, nintendo = s.kind == 4;
         if (s.mode == 1)
         {
@@ -402,11 +423,12 @@ namespace
             Bitmap probe(1, 1, PixelFormat32bppARGB);
             Graphics g(&probe);
             g_describe = &key;
-            for (const Cell &c : kCells)
-            {
-                key += "|";
-                drawCell(g, c, s);
-            }
+            for (const PromptTexture &t : kTextures)
+                for (size_t i = 0; i < t.count; ++i)
+                {
+                    key += "|";
+                    drawCell(g, t.cells[i], s);
+                }
             g_describe = nullptr;
         }
         if (key == sentKey)
@@ -414,61 +436,75 @@ namespace
         sentKey = key;
         if (s.mode == 0)
         {
-            send(kHudHash, nullptr, 0u, 0u, nullptr, 0u);
+            for (const PromptTexture &t : kTextures)
+                send(t.hash, nullptr, 0u, 0u, nullptr, 0u);
             std::fprintf(stderr, "[prompts] the game's own glyphs\n");
             return;
         }
-        Bitmap overlay(kOverW, kOverH, PixelFormat32bppARGB);
-        std::vector<float> cells;
+        size_t total = 0;
+        for (const PromptTexture &t : kTextures)
         {
-            Graphics g(&overlay);
-            g.Clear(Gdiplus::Color(0, 0, 0, 0));
-            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-            g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-            g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-            for (const Cell &c : kCells)
-                if (drawCell(g, c, s))
-                    cells.insert(cells.end(), {c.x0, c.y0, c.x1, c.y1, c.x0 * kScale, c.y0 * kScale, c.x1 * kScale, c.y1 * kScale});
-        }
-        // PS2TK_PROMPTS_DUMP=<folder> (tests): each overlay as prompts_<mode>_<kind>.png.
-        if (const char *dir = std::getenv("PS2TK_PROMPTS_DUMP"); dir && *dir)
-        {
-            UINT count = 0, bytes = 0;
-            Gdiplus::GetImageEncodersSize(&count, &bytes);
-            std::vector<uint8_t> buffer(bytes);
-            auto *codecs = reinterpret_cast<Gdiplus::ImageCodecInfo *>(buffer.data());
-            if (bytes && Gdiplus::GetImageEncoders(count, bytes, codecs) == Gdiplus::Ok)
-                for (UINT i = 0; i < count; ++i)
-                    if (!std::wcscmp(codecs[i].MimeType, L"image/png"))
-                    {
-                        const std::string d(dir);
-                        const std::wstring path = std::wstring(d.begin(), d.end()) + L"\\prompts_" + std::to_wstring(s.mode) +
-                                                  L"_" + std::to_wstring(s.kind) + L".png";
-                        overlay.Save(path.c_str(), &codecs[i].Clsid, nullptr);
-                    }
-        }
-        // PS2 colours: R in the low byte, alpha 0x80 = solid.
-        std::vector<uint32_t> rgba(static_cast<size_t>(kOverW) * kOverH);
-        Gdiplus::BitmapData data{};
-        Gdiplus::Rect all(0, 0, kOverW, kOverH);
-        if (overlay.LockBits(&all, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &data) != Gdiplus::Ok)
-            return;
-        for (int y = 0; y < kOverH; ++y)
-        {
-            const uint32_t *row = reinterpret_cast<const uint32_t *>(static_cast<const uint8_t *>(data.Scan0) + y * data.Stride);
-            uint32_t *out = &rgba[static_cast<size_t>(y) * kOverW];
-            for (int x = 0; x < kOverW; ++x)
+            const int overW = static_cast<int>(t.width * kScale), overH = static_cast<int>(t.height * kScale);
+            Bitmap overlay(overW, overH, PixelFormat32bppARGB);
+            std::vector<float> cells;
             {
-                const uint32_t p = row[x], a = p >> 24;
-                out[x] = ((p >> 16) & 0xFFu) | (p & 0xFF00u) | ((p & 0xFFu) << 16) | (((a * 128u + 127u) / 255u) << 24);
+                Graphics g(&overlay);
+                g.Clear(Gdiplus::Color(0, 0, 0, 0));
+                g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+                g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+                g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+                for (size_t i = 0; i < t.count; ++i)
+                {
+                    const Cell &c = t.cells[i];
+                    if (drawCell(g, c, s))
+                        cells.insert(cells.end(), {c.x0, c.y0, c.x1, c.y1, c.x0 * kScale, c.y0 * kScale, c.x1 * kScale, c.y1 * kScale});
+                }
             }
+            // PS2TK_PROMPTS_DUMP=<folder> (tests): each overlay as prompts_<texture hash>_<mode>_<kind>.png.
+            if (const char *dir = std::getenv("PS2TK_PROMPTS_DUMP"); dir && *dir)
+            {
+                UINT count = 0, bytes = 0;
+                Gdiplus::GetImageEncodersSize(&count, &bytes);
+                std::vector<uint8_t> buffer(bytes);
+                auto *codecs = reinterpret_cast<Gdiplus::ImageCodecInfo *>(buffer.data());
+                if (bytes && Gdiplus::GetImageEncoders(count, bytes, codecs) == Gdiplus::Ok)
+                    for (UINT i = 0; i < count; ++i)
+                        if (!std::wcscmp(codecs[i].MimeType, L"image/png"))
+                        {
+                            wchar_t name[64];
+                            std::swprintf(name, 64, L"\\prompts_%016llx_%d_%d.png", static_cast<unsigned long long>(t.hash), s.mode, s.kind);
+                            const std::string d(dir);
+                            const std::wstring path = std::wstring(d.begin(), d.end()) + name;
+                            overlay.Save(path.c_str(), &codecs[i].Clsid, nullptr);
+                        }
+            }
+            // PS2 colours: R in the low byte, alpha 0x80 = solid.
+            std::vector<uint32_t> rgba(static_cast<size_t>(overW) * overH);
+            Gdiplus::BitmapData data{};
+            Gdiplus::Rect all(0, 0, overW, overH);
+            if (overlay.LockBits(&all, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &data) != Gdiplus::Ok)
+                continue;
+            for (int y = 0; y < overH; ++y)
+            {
+                const uint32_t *row = reinterpret_cast<const uint32_t *>(static_cast<const uint8_t *>(data.Scan0) + y * data.Stride);
+                uint32_t *out = &rgba[static_cast<size_t>(y) * overW];
+                for (int x = 0; x < overW; ++x)
+                {
+                    const uint32_t p = row[x], a = p >> 24;
+                    out[x] = ((p >> 16) & 0xFFu) | (p & 0xFF00u) | ((p & 0xFFu) << 16) | (((a * 128u + 127u) / 255u) << 24);
+                }
+            }
+            overlay.UnlockBits(&data);
+            if (cells.empty())
+                send(t.hash, nullptr, 0u, 0u, nullptr, 0u);
+            else
+                send(t.hash, rgba.data(), static_cast<uint32_t>(overW), static_cast<uint32_t>(overH), cells.data(),
+                     static_cast<uint32_t>(cells.size() / 8u));
+            total += cells.size() / 8u;
         }
-        overlay.UnlockBits(&data);
-        send(kHudHash, rgba.data(), kOverW, kOverH, cells.data(), static_cast<uint32_t>(cells.size() / 8u));
         static const char *const kKinds[] = {"none", "Xbox", "DualShock", "DualSense", "Switch", "other"};
-        std::fprintf(stderr, "[prompts] %s glyphs, %zu cells\n", s.mode == 2 ? "keyboard and mouse" : kKinds[s.kind % 6],
-                     cells.size() / 8u);
+        std::fprintf(stderr, "[prompts] %s glyphs, %zu cells\n", s.mode == 2 ? "keyboard and mouse" : kKinds[s.kind % 6], total);
     }
 
     struct Worker
@@ -494,21 +530,36 @@ void ps2tkPromptsTick()
         HMODULE m = GetModuleHandleA("pcsx2gs.dll");
         return m ? reinterpret_cast<PromptFn>(GetProcAddress(m, "pcsx2gs_doc_prompt_texture")) : nullptr;
     }();
-    if (off || !send || g_worker.busy.load())
+    if (off || !send)
         return;
     const int64_t now = ps2tkInputNowMs();
-    if (now - g_worker.lastCheck < 250)
+    const bool movie = g_ps2tkMovieId.load(std::memory_order_relaxed) >= 0;
+    // Stop 61: over a movie the game may not read the keyboard (its USB report is what marks it used), so a key
+    // pressed with the game in front counts here (playtest 6: the movie's "skip" kept the pad's glyph after a key).
+    // Mouse buttons, F8 (frame capture) and F9 (the metrics box) do not.
+    if (movie)
+    {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+        if (pid == GetCurrentProcessId())
+            for (int vk = 0x08; vk <= 0xFE; ++vk)
+                if (vk != VK_F8 && vk != VK_F9 && (GetAsyncKeyState(vk) & 0x8000))
+                {
+                    g_ps2tkKbmInputMs.store(now, std::memory_order_relaxed);
+                    break;
+                }
+    }
+    if (g_worker.busy.load() || now - g_worker.lastCheck < 250)
         return;
     g_worker.lastCheck = now;
 
     // Not while a movie plays: asking for the controller's name polls the controllers (GLFW), and doing that on this
     // thread at a movie's start left the movie's fields presented ~60 ms late for the rest of it (the picture bounced;
-    // playtest 2, then 4 of 5 test runs). The kind is asked every 2 s; the prompts follow the last device used.
-    if (g_ps2tkMovieId.load(std::memory_order_relaxed) >= 0)
-        return;
+    // playtest 2, then 4 of 5 test runs). The kind is asked every 2 s outside movies; over a movie the last kind is
+    // kept and the prompts still follow the last device used (stop 61).
     static int kind = 0;
     static int64_t kindAt = -100000;
-    if (now - kindAt >= 2000)
+    if (!movie && now - kindAt >= 2000)
     {
         kind = ps2tkMenuPadKind(nullptr, 0);
         kindAt = now;
