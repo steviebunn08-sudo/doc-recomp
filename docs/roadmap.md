@@ -308,7 +308,17 @@ Each stage is "done" when it has a checkable result, not just code.
   576-624, on some frames and not others. Neither causes it: the 4x capture without widescreen (mD) has the same steps at the same native columns (592,
   624), so it was there before stop 47; compare with the PCSX2 recording next (it may be in the original decode). The A/B
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
-- **Next (playtester's order, 2026-11-18): the rest of the PC upgrades.** Try borderless / exclusive fullscreen and
+- **Next (playtester's order, 2026-11-21, after stop 60), each in its own fresh session:** the open issues one at a
+  time (first the "skip" prompt over the IPU story movies, which keeps the game's glyph; then the game's Config and
+  the Controls tab, not yet seen mirroring each other), then FSR and anti-aliasing, then FOV.
+- **Fixed 2026-11-21 (stop 60, `patches/pcsx2gs/0010`):** ~~faint box around the gold menu pointer with 1vierock's HD
+  pack~~ (noted in stop 52). The pack stores the clear background of two UI atlases (alpha 0 in the game's own
+  textures, 35-40 % of the texels) as alpha 1..8 of 255: the button-prompt atlas holding the gold claw pointer
+  (`e1cbd3fe1c3c059`) and the HUD icon atlas (`efe94956980ac0c0`). At load that alpha is set back to 0 in their BC3
+  blocks (every mip); the pack's files are not touched. `PS2TK_PACK_ALPHA_FIX=0` turns it off. The playtester kept
+  the HD pointer (over the original one) and approved it. 28 other pack textures (a 4096x4096 UI atlas and 27 level
+  textures in `Zone\`) have the same alpha pattern but were left alone: no original to compare, and faint alpha may be meant there.
+- **Was next (playtester's order, 2026-11-18): the rest of the PC upgrades.** Try borderless / exclusive fullscreen and
   1440p / 4K, choose the defaults, then the start of a settings GUI (with the blur option).
 - **Fixed 2026-11-19 (stop 50):** ~~subtitles in movies are banded at 4x~~ (playtester, 2026-11-18). The game draws
   each subtitle into the half of the split-field buffer the TV shows, so the half just drawn had none (stripes).

@@ -1,0 +1,139 @@
+Stop 60 (2026-11-21), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+An HD pack's faint box around the gold menu pointer, cleared at load without changing the pack.
+- 1vierock's 4K pack stores the clear background of two UI atlases (alpha 0 in the game's own textures: 35-40 % of
+  the texels) as alpha 1..8 of 255, drawn as a faint box around each sprite: the button prompt atlas holding the gold
+  menu pointer (e1cbd3fe1c3c059) and the HUD icon atlas (efe94956980ac0c0).
+- GSTextureReplacements::LoadReplacementTexture: for those files (name starts with the TEX0 hash), every BC3 alpha
+  block of every mip with alpha 1..8 has it set to 0 and is re-encoded (6-value mode: index 6 = 0, 7 = 255; blocks
+  without such alpha are left as they are). stderr: "[pack-alpha] <file>: N blocks cleared".
+- PS2TK_PACK_ALPHA_FIX=0 turns it off. The pack's files are never written.
+
+diff --git a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
+index 24e9c45..8af65c5 100644
+--- a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
++++ b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
+@@ -800,6 +800,108 @@ void GSTextureReplacements::SetReplacementTextureAlphaMinMax(ReplacementTexture&
+ 	}
+ }
+ 
++// [doc-recomp] patch 0010 (stop 60, Dirge of Cerberus): an HD pack's upscaled atlas can have its clear background
++// (alpha 0 in the game's own texture) stored as alpha 1..8 of 255, which draws as a faint box around each sprite
++// (1vierock's 4K pack: the gold menu pointer and the HUD icons). For the textures listed here (file names starting with
++// the TEX0 hash) such alpha is made 0 again at load, in the BC3 blocks of every mip; the pack's files are not changed.
++// PS2TK_PACK_ALPHA_FIX=0 turns it off (to compare).
++namespace
++{
++	constexpr const char* s_doc_alpha_fix_textures[] = {
++		"e1cbd3fe1c3c059-", // button prompts, gold menu pointer (the claw)
++		"efe94956980ac0c0-", // HUD icons
++	};
++	constexpr u8 DOC_ALPHA_FIX_MAX = 8; // alpha 1..8 of 255 (PS2 alpha 0..4 of 128) becomes 0
++
++	bool DocAlphaFixWanted(const std::string& path)
++	{
++		if (const char* env = std::getenv("PS2TK_PACK_ALPHA_FIX"); env && env[0] == '0')
++			return false;
++		const std::string_view name = Path::GetFileName(path);
++		for (const char* prefix : s_doc_alpha_fix_textures)
++			if (name.starts_with(prefix))
++				return true;
++		return false;
++	}
++
++	// One BC3 alpha block (8 bytes): faint alpha to 0. Re-encoded in the 6-value mode (index 6 = 0, 7 = 255) only when
++	// a value changes. Returns true when the block changed.
++	bool DocAlphaFixBlock(u8* b)
++	{
++		const u32 a0 = b[0], a1 = b[1];
++		u32 pal[8] = {a0, a1};
++		if (a0 > a1)
++			for (u32 i = 1; i <= 6; i++)
++				pal[i + 1] = ((7 - i) * a0 + i * a1) / 7;
++		else
++		{
++			for (u32 i = 1; i <= 4; i++)
++				pal[i + 1] = ((5 - i) * a0 + i * a1) / 5;
++			pal[6] = 0;
++			pal[7] = 255;
++		}
++		u64 bits = 0;
++		for (u32 i = 0; i < 6; i++)
++			bits |= static_cast<u64>(b[2 + i]) << (8 * i);
++		u32 a[16];
++		bool changed = false;
++		u32 lo = 255, hi = 0;
++		for (u32 k = 0; k < 16; k++)
++		{
++			a[k] = pal[(bits >> (3 * k)) & 7];
++			if (a[k] != 0 && a[k] <= DOC_ALPHA_FIX_MAX)
++			{
++				a[k] = 0;
++				changed = true;
++			}
++			if (a[k] != 0 && a[k] != 255)
++			{
++				lo = std::min(lo, a[k]);
++				hi = std::max(hi, a[k]);
++			}
++		}
++		if (!changed)
++			return false;
++		if (lo > hi)
++			lo = hi = 0; // only 0 and 255 left
++		u32 npal[8] = {lo, hi};
++		for (u32 i = 1; i <= 4; i++)
++			npal[i + 1] = ((5 - i) * lo + i * hi) / 5;
++		npal[6] = 0;
++		npal[7] = 255;
++		u64 nbits = 0;
++		for (u32 k = 0; k < 16; k++)
++		{
++			u32 best = 0, best_d = 256;
++			for (u32 i = 0; i < 8; i++)
++			{
++				const u32 d = (a[k] > npal[i]) ? a[k] - npal[i] : npal[i] - a[k];
++				if (d < best_d)
++				{
++					best = i;
++					best_d = d;
++				}
++			}
++			nbits |= static_cast<u64>(best) << (3 * k);
++		}
++		b[0] = static_cast<u8>(lo);
++		b[1] = static_cast<u8>(hi);
++		for (u32 i = 0; i < 6; i++)
++			b[2 + i] = static_cast<u8>(nbits >> (8 * i));
++		return true;
++	}
++
++	u32 DocAlphaFixLevel(u8* data, u32 width, u32 height, u32 pitch)
++	{
++		u32 changed = 0;
++		const u32 bw = (width + 3) / 4, bh = (height + 3) / 4;
++		for (u32 y = 0; y < bh; y++)
++			for (u32 x = 0; x < bw; x++)
++				changed += DocAlphaFixBlock(data + y * pitch + x * 16);
++		return changed;
++	}
++} // namespace
++
+ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::LoadReplacementTexture(const ReplacementFile& file, bool only_base_image)
+ {
+ 	ReplacementTexture rtex;
+@@ -855,6 +957,15 @@ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::
+ 		}
+ 	}
+ 
++	// [doc-recomp] patch 0010: faint alpha of the listed atlases back to 0 (above)
++	if (rtex.format == GSTexture::Format::BC3 && !file.IsArchive() && DocAlphaFixWanted(file.path))
++	{
++		u32 changed = DocAlphaFixLevel(rtex.data.data(), rtex.width, rtex.height, rtex.pitch);
++		for (ReplacementTexture::MipData& mip : rtex.mips)
++			changed += DocAlphaFixLevel(mip.data.data(), mip.width, mip.height, mip.pitch);
++		std::fprintf(stderr, "[pack-alpha] %s: %u blocks cleared\n", std::string(Path::GetFileName(file.path)).c_str(), changed);
++	}
++
+ 	SetReplacementTextureAlphaMinMax(rtex);
+ 
+ 	return rtex;

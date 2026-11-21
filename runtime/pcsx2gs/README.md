@@ -12,7 +12,9 @@ subsystems. Plan, build steps and hook points: the toolkit's docs/pcsx2gs-plan.m
 (stop 43, the strip at the bottom of movies); 0002 weaves split-field movie pictures (stop 44); 0003 draws HD movie
 pictures (stop 46); 0004 flushes the pending draw at vsync while weaving (stop 48); 0005 is the in-game menu's look,
 layouts, help and slider (UI table version 4) and the stats banner `pcsx2gs_doc_osd_banner` (stop 49); 0006 skips the
-game's depth-of-field blur and glow on request (`pcsx2gs_doc_post_effects`, stop 51, "Remove blur").
+game's depth-of-field blur and glow on request (`pcsx2gs_doc_post_effects`, stop 51, "Remove blur"); 0010 clears
+an HD pack's faint alpha (1..8 of 255) in two UI atlases at load, the box around the gold menu pointer (stop 60,
+`PS2TK_PACK_ALPHA_FIX=0` turns it off).
 `ingame_menu.cpp` (ours, stop 49) is the Insert menu; `ingame_menu_pad.cpp` reads the controller for it through
 raylib.
 
