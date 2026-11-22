@@ -54,7 +54,51 @@ namespace
     std::atomic<uint64_t> g_pathBytes[4]{};
     // GS -> host readbacks (each one makes the game thread wait until the GS worker has drained its queue).
     std::atomic<uint64_t> g_readFifoCalls{0}, g_readFifoBytes{0};
+
+    // Stop 63: anti-aliasing (PS2TK_AA=off|fxaa|ss2|ss2_fxaa: 0 off, 1 FXAA, 2 supersampling 2x, 3 both) and AMD CAS
+    // sharpening (PS2TK_SHARPEN=0..100, 0 = off), PCSX2's own FXAA and CAS passes. Supersampling draws at twice the
+    // internal scale the picture needs (g_baseScale, at most 8) and the present shrinks it to the screen.
+    int aaFromEnv()
+    {
+        const char *v = std::getenv("PS2TK_AA");
+        if (!v || !*v)
+            return 0;
+        if (!std::strcmp(v, "fxaa") || !std::strcmp(v, "1"))
+            return 1;
+        if (!std::strcmp(v, "ss2") || !std::strcmp(v, "2"))
+            return 2;
+        if (!std::strcmp(v, "ss2_fxaa") || !std::strcmp(v, "3"))
+            return 3;
+        return 0;
+    }
+    std::atomic<int> g_antiAlias{aaFromEnv()};
+    std::atomic<int> g_sharpen{envInt("PS2TK_SHARPEN", 0, 0, 100)};
+    std::atomic<int> g_baseScale{0}; // 0 until ps2tkGsInstall worked it out
+    int imageScale(int aa, int base) { return (aa >= 2) ? std::min(8, base * 2) : base; }
 }
+
+// Stop 63 (Insert menu, Graphics tab): changes anti-aliasing and sharpening while the game runs (pcsx2gs.dll applies
+// them at its next vsync, patches/pcsx2gs/0012).
+void ps2tkImageSet(int antiAlias, int sharpen)
+{
+    antiAlias = std::clamp(antiAlias, 0, 3);
+    sharpen = std::clamp(sharpen, 0, 100);
+    g_antiAlias.store(antiAlias);
+    g_sharpen.store(sharpen);
+    using ImageOptionsFn = void(__cdecl *)(int fxaa, int cas, int sharpness, float scale);
+    static ImageOptionsFn fn = nullptr;
+    if (!fn)
+        if (HMODULE m = GetModuleHandleA("pcsx2gs.dll"))
+            fn = reinterpret_cast<ImageOptionsFn>(GetProcAddress(m, "pcsx2gs_doc_image_options"));
+    const int base = g_baseScale.load();
+    if (fn && base > 0)
+        fn((antiAlias & 1) ? 1 : 0, sharpen > 0 ? 1 : 0, sharpen, static_cast<float>(imageScale(antiAlias, base)));
+    std::fprintf(stderr, "[gs] anti-aliasing %s, sharpening %d%%%s\n",
+                 antiAlias == 0 ? "off" : antiAlias == 1 ? "FXAA" : antiAlias == 2 ? "supersampling 2x" : "supersampling 2x and FXAA",
+                 sharpen, fn ? "" : " (pcsx2gs.dll lacks pcsx2gs_doc_image_options)");
+}
+int ps2tkAntiAlias() { return g_antiAlias.load(); }
+int ps2tkSharpen() { return g_sharpen.load(); }
 
 // Stop 49: the stats box as the Insert menu sees it: Want = -1 (nothing asked) / 0 / 1, Shown = on screen now.
 std::atomic<int> g_ps2tkOsdWant{-1};
@@ -407,9 +451,16 @@ void ps2tkGsInstall()
         scale = static_cast<int>(std::ceil(std::max(height / 448.0, std::min<double>(width, content) / 640.0) - 0.01));
     }
     scale = envInt("PS2TK_GS_SCALE", scale, 1, 8);
+    // Stop 63: anti-aliasing and sharpening as the run starts (the Insert menu changes them later: ps2tkImageSet).
+    g_baseScale.store(scale);
+    const int aa = g_antiAlias.load(), sharpen = g_sharpen.load();
+    scale = imageScale(aa, scale);
+    options += std::string(";fxaa=") + ((aa & 1) ? "1" : "0") + ";cas=" + (sharpen > 0 ? "1" : "0") +
+               ";cas_sharpness=" + std::to_string(sharpen);
     dodpcsx2::requestDisplay(width, height, display);
-    std::fprintf(stderr, "[display] %s, %s, picture %ux%u, GS scale %d\n", display == 2 ? "exclusive fullscreen" :
-                 display == 1 ? "borderless fullscreen" : "window", wide ? "16:9" : "4:3", width, height, scale);
+    std::fprintf(stderr, "[display] %s, %s, picture %ux%u, GS scale %d%s, FXAA %s, sharpening %d%%\n",
+                 display == 2 ? "exclusive fullscreen" : display == 1 ? "borderless fullscreen" : "window",
+                 wide ? "16:9" : "4:3", width, height, scale, aa >= 2 ? " (supersampling 2x)" : "", (aa & 1) ? "on" : "off", sharpen);
     dodpcsx2::configure("pcsx2", scale, envInt("PS2TK_GS_VSYNC", 1, 0, 2), options.c_str());
     ps2tk_gs::Hooks &h = ps2tk_gs::hooks();
     h.attach = &attachGs;

@@ -26,6 +26,7 @@
 #include "pcsx2gs_api.h"
 #include "../ps2tk_settings.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -39,6 +40,9 @@
 void ps2tkWidescreenSet(bool on); // widescreen.cpp
 void ps2tkRemoveBlurSet(int level); // dod_pcsx2_gs.cpp (stop 51)
 int ps2tkRemoveBlurLevel();
+void ps2tkImageSet(int antiAlias, int sharpen); // pcsx2gs_glue.cpp (stop 63)
+int ps2tkAntiAlias();
+int ps2tkSharpen();
 void ps2tkKbmSetMode(int mode);      // usb_hid_host.cpp (stop 52): 0 off, 1 auto, 2 always
 int ps2tkKbmMode();
 bool ps2tkWidescreenActive();
@@ -132,6 +136,8 @@ namespace
         g_ps2tkOsdWant.store(v.osd);
         ps2tkHdMovieSaveSet(v.saveMovies);
         ps2tkRemoveBlurSet(v.removeBlur);
+        if (v.antiAlias != ps2tkAntiAlias() || v.sharpen != ps2tkSharpen())
+            ps2tkImageSet(v.antiAlias, v.sharpen);
         if ((v.kbm != 0) != (ps2tkKbmMode() != 0))
             ps2tkKbmSetMode(v.kbm);
     }
@@ -218,6 +224,15 @@ namespace
         "Turns off the game's own soft-focus effects for a sharper picture.\n\nDepth blur: the depth-of-field blur that "
         "softens distant things. And glow: also the soft glow around bright lights.\n\nThe blur also hid some of the "
         "PS2's rough edges in the distance. Changes at once.";
+    const char *const kHelpAntiAlias =
+        "Smooths the jagged edges of 3D objects.\n\nFXAA: a quick filter over the finished picture; edges are smoother "
+        "but the picture gets a little soft. Supersampling 2x: the game is drawn at twice the resolution and shrunk to "
+        "your screen, the cleanest edges, but it needs a much faster graphics card. Both: supersampling with FXAA on "
+        "top.\n\nPCSX2's own FXAA and supersampling. Changes at once (supersampling takes a moment).";
+    const char *const kHelpSharpen =
+        "Sharpens the finished picture with AMD FidelityFX CAS (contrast adaptive sharpening, as in PCSX2), the "
+        "sharpening that AMD's FSR builds on. Good with FXAA or the game's soft look; too strong brings out the PS2's "
+        "rough textures.\n\nChanges at once.";
     const char *const kHelpStats =
         "Speed numbers at the top of the screen. Compact: frames per second, frame time, CPU use and sound gaps. "
         "Detailed adds a second row of numbers for testing.\n\nF1 switches between off, compact and detailed while "
@@ -280,6 +295,23 @@ namespace
         static const char *const blur[] = {"Off (the original look)", "Depth blur", "Depth blur and glow"};
         if (choose(ui, "Remove blur", v.removeBlur, blur, 3, kHelpBlur))
             applyLive(v);
+        ui->spacing();
+        static const char *const aa[] = {"Off", "FXAA", "Supersampling 2x", "Supersampling 2x and FXAA"};
+        v.antiAlias = std::clamp(v.antiAlias, 0, 3);
+        if (choose(ui, "Anti-aliasing", v.antiAlias, aa, 4, kHelpAntiAlias))
+            applyLive(v);
+        ui->spacing();
+        static const int sharpLevels[] = {0, 25, 50, 75, 100};
+        static const char *const sharp[] = {"Off", "Light (25%)", "Medium (50%)", "Strong (75%)", "Strongest (100%)"};
+        int sharpNow = 0;
+        for (int i = 1; i < 5; ++i)
+            if (std::abs(sharpLevels[i] - v.sharpen) < std::abs(sharpLevels[sharpNow] - v.sharpen))
+                sharpNow = i;
+        if (choose(ui, "Sharpening", sharpNow, sharp, 5, kHelpSharpen))
+        {
+            v.sharpen = sharpLevels[sharpNow];
+            applyLive(v);
+        }
     }
 
     void drawInterface(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
@@ -633,6 +665,8 @@ namespace
         loaded.osd = g_ps2tkOsdShown.load();
         loaded.saveMovies = ps2tkHdMovieSaving();
         loaded.removeBlur = ps2tkRemoveBlurLevel();
+        loaded.antiAlias = ps2tkAntiAlias();
+        loaded.sharpen = ps2tkSharpen();
         loaded.kbm = ps2tkKbmMode() != 0 ? 1 : 0;
         ps2tkHdMovieCounts(g_moviesSaved, g_moviesHd);
         g_values = loaded;

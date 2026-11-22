@@ -1,0 +1,87 @@
+Stop 63 (2026-11-21), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+Image options changed while the game runs (the Insert menu's anti-aliasing and sharpening).
+- New export pcsx2gs_doc_image_options(fxaa, cas, sharpness, scale): stores the request (any thread; -1 / 0 = leave
+  as it is); Vsync applies it on the GS thread, outside the present, with one GSUpdateConfig (FXAA, CASMode,
+  CAS_Sharpness, UpscaleMultiplier). Logs "[gs] image options: ...". The API table is unchanged.
+
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+index 53cf027..1732a06 100644
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+@@ -53,6 +53,43 @@ namespace
+     long long g_fields = 0;
+     int g_dumpFrames = 1;
+ 
++    // [doc-recomp] patch 0012 (stop 63): image options changed while the game runs (pcsx2gs_doc_image_options), taken
++    // by the next Vsync on the GS thread, outside the present, and applied with one GSUpdateConfig.
++    struct DocImageRequest
++    {
++        int fxaa = -1, cas = -1, sharpness = -1; // -1 = unchanged
++        float scale = 0.0f;                      // 0 = unchanged
++    };
++    std::mutex g_docImageMutex;
++    DocImageRequest g_docImage;  // under the mutex
++    bool g_docImagePending = false;
++
++    void ApplyDocImageRequest()
++    {
++        DocImageRequest r;
++        {
++            std::lock_guard<std::mutex> lock(g_docImageMutex);
++            if (!g_docImagePending)
++                return;
++            g_docImagePending = false;
++            r = g_docImage;
++            g_docImage = {};
++        }
++        Pcsx2Config::GSOptions options = GSConfig;
++        if (r.fxaa >= 0)
++            options.FXAA = r.fxaa != 0;
++        if (r.cas >= 0)
++            options.CASMode = static_cast<GSCASMode>(std::clamp(r.cas, 0, 2));
++        if (r.sharpness >= 0)
++            options.CAS_Sharpness = static_cast<u8>(std::clamp(r.sharpness, 0, 100));
++        if (r.scale > 0.0f)
++            options.UpscaleMultiplier = std::clamp(r.scale, 1.0f, 8.0f);
++        std::fprintf(stderr, "[gs] image options: fxaa %d, cas %d, sharpness %d, scale %g\n", options.FXAA ? 1 : 0,
++            static_cast<int>(options.CASMode), static_cast<int>(options.CAS_Sharpness), options.UpscaleMultiplier);
++        EmuConfig.GS = options;
++        GSUpdateConfig(options);
++    }
++
+     void ResetParticleSession()
+     {
+         // Close draw evidence while its old identity is still available, then
+@@ -373,6 +410,7 @@ namespace
+     {
+         if (!g_open || !regs)
+             return;
++        ApplyDocImageRequest(); // [doc-recomp] patch 0012
+         for (u32 i = 0; i < 15u; ++i)
+             std::memcpy(g_regs + i * 0x10u, &regs->regset1[i], 8);
+         std::memcpy(g_regs + 0x1000, &regs->csr, 8);
+@@ -667,6 +705,24 @@ extern "C" __declspec(dllexport) void pcsx2gs_doc_post_effects(uint32_t off)
+     g_docPostEffectsOff.store(off, std::memory_order_relaxed);
+ }
+ 
++// [doc-recomp] patch 0012 (stop 63): changes image options while the game runs: fxaa 0/1, cas 0 off / 1 sharpen /
++// 2 sharpen and resize, sharpness 0..100 (-1 = leave each as it is), scale = internal resolution multiplier (0 = leave
++// it). Only stores the request (later calls merge into it), so any thread may call it; the GS thread applies it at
++// its next Vsync.
++extern "C" __declspec(dllexport) void pcsx2gs_doc_image_options(int fxaa, int cas, int sharpness, float scale)
++{
++    std::lock_guard<std::mutex> lock(g_docImageMutex);
++    if (fxaa >= 0)
++        g_docImage.fxaa = fxaa;
++    if (cas >= 0)
++        g_docImage.cas = cas;
++    if (sharpness >= 0)
++        g_docImage.sharpness = sharpness;
++    if (scale > 0.0f)
++        g_docImage.scale = scale;
++    g_docImagePending = true;
++}
++
+ // [doc-recomp] patch 0009 (stop 57): cells of one texture (by its data hash) redrawn from an overlay image (the game's
+ // button prompts in the glyphs of the device in use). Any thread; applied on the GS thread (GSTextureCache.cpp).
+ void DocPromptSet(uint64_t tex0_hash, const uint32_t* rgba, uint32_t width, uint32_t height, const float* cells, uint32_t count);

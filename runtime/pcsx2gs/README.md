@@ -14,7 +14,8 @@ pictures (stop 46); 0004 flushes the pending draw at vsync while weaving (stop 4
 layouts, help and slider (UI table version 4) and the stats banner `pcsx2gs_doc_osd_banner` (stop 49); 0006 skips the
 game's depth-of-field blur and glow on request (`pcsx2gs_doc_post_effects`, stop 51, "Remove blur"); 0010 clears
 an HD pack's faint alpha (1..8 of 255) in two UI atlases at load, the box around the gold menu pointer (stop 60,
-`PS2TK_PACK_ALPHA_FIX=0` turns it off).
+`PS2TK_PACK_ALPHA_FIX=0` turns it off); 0012 changes FXAA, CAS sharpening and the internal scale while the game runs
+(`pcsx2gs_doc_image_options`, stop 63, the Insert menu's Anti-aliasing and Sharpening).
 `ingame_menu.cpp` (ours, stop 49) is the Insert menu; `ingame_menu_pad.cpp` reads the controller for it through
 raylib.
 

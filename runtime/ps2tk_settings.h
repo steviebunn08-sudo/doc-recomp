@@ -13,6 +13,8 @@ struct Ps2tkMenuSettings
     bool saveMovies = false;            // stop 50: save each movie as it plays (movies_original), from the next movie
     int removeBlur = 0;                 // stop 51: 0 off, 1 the depth-of-field blur, 2 that and the glow
     int kbm = 1;                        // stop 52: keyboard and mouse (the game's own USB support): 0 off, 1 auto
+    int antiAlias = 0;                  // stop 63: 0 off, 1 FXAA, 2 supersampling 2x, 3 supersampling 2x and FXAA
+    int sharpen = 0;                    // stop 63: AMD CAS sharpening strength, 0 (off) .. 100
     // At the next start.
     int display = 0;                    // 0 borderless fullscreen, 1 window
     int screen = 0;                     // index into screens (0 = the main screen)

@@ -308,8 +308,13 @@ Each stage is "done" when it has a checkable result, not just code.
   576-624, on some frames and not others. Neither causes it: the 4x capture without widescreen (mD) has the same steps at the same native columns (592,
   624), so it was there before stop 47; compare with the PCSX2 recording next (it may be in the original decode). The A/B
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
-- **Next (playtester's order, 2026-11-21, after stop 62), each in its own fresh session:** FSR and anti-aliasing;
-  then FOV; then the Rogue Galaxy settings comparison (below).
+- **Next (playtester's order, 2026-11-21, after stop 63), each in its own fresh session:** FOV; then the Rogue
+  Galaxy settings comparison (below).
+- **Done 2026-11-21 (stop 63, `runtime/pcsx2gs/pcsx2gs_glue.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
+  `runtime/launcher.cpp`, `patches/pcsx2gs/0012`):** ~~FSR and anti-aliasing~~. Anti-aliasing (Off / FXAA /
+  Supersampling 2x / both) and AMD CAS sharpening (Off / 25-100 %), PCSX2's own passes, in the settings window and
+  live in Insert > Graphics. No FSR (PCSX2's GS has none; the playtester chose CAS sharpening only). Approved in game;
+  60 fps at 1440p, GS scale 8.
 - **Fixed 2026-11-21 (stop 62, `runtime/game_controls.cpp`, `runtime/pcsx2gs/button_prompts.cpp`,
   `runtime/pcsx2gs/controls_diagram.cpp`):** ~~the game's Config and the Controls tab not seen mirroring each other~~
   (both ways failed, with the Insert menu opened over the Config screen). The Config screen (0x5281E8 enter, 0x528218

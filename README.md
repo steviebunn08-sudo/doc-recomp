@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-21 (stop 62: the game's own Options > Config and the Insert menu's Controls tab now show each other's changes, also with the Insert menu opened over the Config screen; the tab names the actions as the game does and has "Previous shortcut item"; the Config's glyphs show each button (or its key) as bound; stop 61: the "skip" prompt over the original story movies shows your controller's or keyboard's button too, and follows a switch of device during the movie; stop 60: with an HD texture pack the gold menu pointer and the HUD icons no longer have a faint box around them; stop 59: a dead zone slider for each stick in the Insert menu's Controls tab; stop 58: the opening movie no longer bounces or flickers in some boots; after a graphics hitch the game now catches up instead of staying a few fields behind; stop 57: the game's own button prompts (tutorials, "skip", the item icons) show the glyphs of the controller or keyboard and mouse you used last, for the buttons and keys you bound, with the DualSense / DualShock 4 touchpad for Select; stop 56: every key, mouse button and controller button in the Insert menu's Controls tab can be picked to change what it does, straight in the game's own settings, with layout presets, swapped sticks and Zoom held instead of toggled; stop 55: with Keyboard and mouse Off the keyboard can walk and aim as a PS2 controller, W A S D the left stick and the arrows the right stick; stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
+*Updated at each milestone. Last update: 2026-11-21 (stop 63: anti-aliasing (FXAA, supersampling 2x, or both) and AMD CAS sharpening in the settings window and the Insert menu's Graphics tab, changed at once; stop 62: the game's own Options > Config and the Insert menu's Controls tab now show each other's changes, also with the Insert menu opened over the Config screen; the tab names the actions as the game does and has "Previous shortcut item"; the Config's glyphs show each button (or its key) as bound; stop 61: the "skip" prompt over the original story movies shows your controller's or keyboard's button too, and follows a switch of device during the movie; stop 60: with an HD texture pack the gold menu pointer and the HUD icons no longer have a faint box around them; stop 59: a dead zone slider for each stick in the Insert menu's Controls tab; stop 58: the opening movie no longer bounces or flickers in some boots; after a graphics hitch the game now catches up instead of staying a few fields behind; stop 57: the game's own button prompts (tutorials, "skip", the item icons) show the glyphs of the controller or keyboard and mouse you used last, for the buttons and keys you bound, with the DualSense / DualShock 4 touchpad for Select; stop 56: every key, mouse button and controller button in the Insert menu's Controls tab can be picked to change what it does, straight in the game's own settings, with layout presets, swapped sticks and Zoom held instead of toggled; stop 55: with Keyboard and mouse Off the keyboard can walk and aim as a PS2 controller, W A S D the left stick and the arrows the right stick; stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -146,6 +146,17 @@ playtester's choice); Insert > Graphics > Remove blur picks off, depth blur, or 
 PS2's rough edges in the distance. Approved by the playtester in game (gameplay and Reeve's cutscene), 2026-11-19.
 The GS logs each kind of blur-like pass once (`[doc-blur]` lines) so a scene that stays soft can be traced.
 
+## Anti-aliasing and sharpening (stop 63)
+
+Both are PCSX2's own passes in its GS. **Anti-aliasing**: Off, FXAA (a filter over the finished picture, a little
+soft), Supersampling 2x (the GS draws at twice the internal scale the screen needs, at most 8x, and the present
+shrinks it), or both. **Sharpening**: AMD FidelityFX CAS (in PCSX2), Off / 25 / 50 / 75 / 100 %. There is no FSR: PCSX2's
+GS has none, FSR's gain is speed, and CAS is the sharpening FSR builds on (the playtester's choice). Both are in the
+settings window and in Insert > Graphics, where they change at once (`patches/pcsx2gs/0012`: the GS applies the change
+at its next vsync). `settings.ini` `anti_aliasing=off|fxaa|ss2|ss2_fxaa`, `sharpening=0..100`; `PS2TK_AA`,
+`PS2TK_SHARPEN`. Off by default. At 1440p with supersampling and FXAA (GS scale 8) the playtester's RTX 4070 SUPER
+held 60 fps. Approved by the playtester in game, 2026-11-21.
+
 ## Keyboard and mouse (stop 52)
 
 The US game supports a **USB keyboard and mouse** itself: its Options have a keyboard set-up and a mouse sensitivity,
@@ -180,7 +191,7 @@ on where it stopped. It also works during movies. `runtime/pcsx2gs/ingame_menu.c
 (`patches/pcsx2gs/0005`).
 
 - **Tabs** (Q / E, Page Up / Page Down, or LB / RB): **Display** (fullscreen or window, screen, resolution),
-  **Graphics** (widescreen, HD textures, save movies, **Remove blur**: off, depth blur, or depth blur and glow, changed at once), **Interface** (stats, compact mode, menu
+  **Graphics** (widescreen, HD textures, save movies, **Remove blur**: off, depth blur, or depth blur and glow, changed at once, **Anti-aliasing** and **Sharpening**, changed at once), **Interface** (stats, compact mode, menu
   opacity), **Controls** (Keyboard and mouse: Auto / Off, and pictures of the controls, below).
 - **Changes at once:** widescreen 16:9 / 4:3, the stats, compact mode, menu opacity. **At the next start:** display,
   screen, resolution, HD textures (marked "restart to apply"). Everything is saved in `settings.ini`, as the settings
@@ -733,7 +744,8 @@ movies with FFmpeg's libraries (FFV1, Matroska). The HD texture pack tested is 1
 ([creator's page](https://sites.google.com/view/vierockretrohd/ps2/ff7-dirge)); it is not part of this port.
 Widescreen (stop 47) uses the values of Gabominated's PCSX2 widescreen patch for SLUS-21419, shipped in PCSX2's patch
 collection ([PCSX2/pcsx2_patches](https://github.com/PCSX2/pcsx2_patches), `patches/SLUS-21419_44A5FA15.pnach`);
-exclusive fullscreen is PS2Recomp-Fixer's option in `pcsx2gs.dll`. The in-game menu (stop 49) builds on
+exclusive fullscreen is PS2Recomp-Fixer's option in `pcsx2gs.dll`. Anti-aliasing and sharpening (stop 63) are PCSX2's FXAA
+(Timothy Lottes' FXAA 3.11, as shipped in PCSX2) and AMD FidelityFX CAS (MIT, as shipped in PCSX2), unchanged. The in-game menu (stop 49) builds on
 PS2Recomp-Fixer's in-game menu interface in `pcsx2gs.dll` (She39); the stats banner follows the layout of Steam's
 performance overlay (no Steam code or art). What the Controls tab (stop 53) says each button does, and the game's
 default keyboard and mouse keys, come from StrategyWiki's
