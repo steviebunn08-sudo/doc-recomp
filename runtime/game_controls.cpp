@@ -11,9 +11,9 @@
 //   mouse 0x4DFA08, 3-byte entries [buttons (1 left, 2 right, 4 middle, 0x40 / 0x80 the wheel), sub-action, action],
 //     count u32 at 0x4DFA50 (18; room for 24).
 // Actions (while playing): 09 shoot, 0a reload, 0c melee, 0d jump, 0e / 0f switch weapon (next / back), 10 crouch,
-// 11 zoom, 12 reset camera, 13 sub 1 main menu, 13 sub 8 map, 24 pause, 1d use item, 1e pick item, 1f magic,
-// 16-19 move (keyboard), 2a-2d weapons 1-4 (keyboard). Menu entries (0xFF, actions 00-08, 25, 27, 28) and the
-// others (1a walk, 22, 23, 25, 29) are left as they are.
+// 11 zoom, 12 reset camera, 13 sub 1 main menu, 13 sub 8 map, 24 pause, 1d / 1e / 29 use / next / previous
+// shortcut item, 1f magic, 16-19 move (keyboard), 2a-2d weapons 1-4 (keyboard). Menu entries (0xFF, actions 00-08,
+// 25, 27, 28) and the others (1a walk, 22, 23, 25) are left as they are.
 //
 // Changed only while the Insert menu holds the game (the GS thread draws the menu, the game thread waits), so the
 // game never reads a table half written.
@@ -60,13 +60,16 @@ namespace
         {"Crouch / stand", 0x10, 0, false, "Crouch\nstand"},
         {"Zoom / scope", 0x11, 0, false, "Zoom"},
         {"Magic", 0x1F, 0, false, "Magic"},
-        {"Switch weapon", 0x0E, 0, false, "Switch\nweapon"},
-        {"Switch weapon back", 0x0F, 0, false, "Weapon\nback"},
+        {"Next weapon", 0x0E, 0, false, "Next\nweapon"},
+        {"Previous weapon", 0x0F, 0, false, "Prev.\nweapon"},
         {"Reset camera", 0x12, 0, false, "Reset\ncamera"},
         {"Main menu", 0x13, 1, false, "Main\nmenu"},
         {"Map", 0x13, 8, false, "Map"},
-        {"Pick item", 0x1E, 0, false, "Pick\nitem"},
-        {"Use item", 0x1D, 0, false, "Use\nitem"},
+        // Stop 62: named as the game's Config names them (playtester: "Pick item" was really the next shortcut item);
+        // 0x29, the previous shortcut item (no button by default), was missing.
+        {"Use shortcut item", 0x1D, 0, false, "Use\nitem"},
+        {"Next shortcut item", 0x1E, 0, false, "Next\nitem"},
+        {"Previous shortcut item", 0x29, 0, false, "Prev.\nitem"},
         {"Pause", 0x24, 0, false, "Pause"},
         {"Forward", 0x16, 0, true, "Forward"},
         {"Back", 0x17, 0, true, "Back"},
@@ -79,7 +82,7 @@ namespace
     };
     constexpr int kActionCount = static_cast<int>(sizeof(kActions) / sizeof(kActions[0]));
     enum : int { aNone, aShoot, aReload, aMelee, aJump, aCrouch, aZoom, aMagic, aSwitch, aSwitchBack, aCamera, aMenu,
-                 aMap, aPick, aUse, aPause, aForward, aBack, aLeft, aRight, aWeapon1, aWeapon2, aWeapon3, aWeapon4 };
+                 aMap, aUse, aNextItem, aPrevItem, aPause, aForward, aBack, aLeft, aRight, aWeapon1, aWeapon2, aWeapon3, aWeapon4 };
 
     uint8_t *ram(); // the game's RAM, or a stand-in before the game has its settings (below)
     uint32_t get32(const uint8_t *r, uint32_t a) { uint32_t v; std::memcpy(&v, r + a, 4); return v; }
@@ -154,6 +157,40 @@ namespace
             put32(r, kPadCount, n);
             split = true;
         }
+        // Stop 62: the game's Config shows an action's FIRST entry only (0x528318), so a button that moved to a later
+        // entry of the same action (an emptied first one left before it) showed as a blank row (playtest 2: next
+        // shortcut item). Per action: the buttons go into its first entries, and its emptied entries after the first
+        // are dropped (the first stays even when empty: the Config can only set an entry that exists).
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            const uint32_t a = kPad + i * 6u;
+            if (r[a + 2] != 0u || actionIndex(r[a + 4], r[a + 3]) <= 0)
+                continue;
+            for (uint32_t j = i + 1u; j < n;)
+            {
+                const uint32_t b = kPad + j * 6u;
+                if (r[b + 2] != 0u || r[b + 4] != r[a + 4] || r[b + 3] != r[a + 3])
+                {
+                    ++j;
+                    continue;
+                }
+                if (get16(r, a) == 0u && get16(r, b) != 0u)
+                {
+                    put16(r, a, get16(r, b));
+                    put16(r, b, 0u);
+                }
+                if (get16(r, b) != 0u)
+                {
+                    ++j;
+                    continue;
+                }
+                std::memmove(r + b, r + b + 6u, (n - j - 1u) * 6u);
+                std::memset(r + kPad + (n - 1u) * 6u, 0, 6);
+                --n;
+                split = true;
+            }
+        }
+        put32(r, kPadCount, n);
         return split;
     }
 
@@ -317,17 +354,94 @@ namespace
         put32(r, kMouseCount, g_tab.mouseCount);
         put32(r, kKeyCount, g_tab.keyCount);
     }
-    // As 0x256358 does for the three tables: each list and the entry after it (the end mark) into the block.
-    void writeBlock(uint8_t *r)
+    // As 0x256358 does for the three tables: each list and the entry after it (the end mark) into a block of the game's
+    // RAM (dest; the tables r may be a copy, see ram()).
+    void writeBlockAt(const uint8_t *r, uint8_t *dest, uint32_t block)
     {
-        const uint32_t b = g_block.load() & 0x01FFFFFFu;
-        if (!b)
+        const uint32_t b = block & 0x01FFFFFFu;
+        if (!b || !dest)
             return;
         const uint32_t p = get32(r, kPadCount), m = get32(r, kMouseCount), k = get32(r, kKeyCount);
-        std::memcpy(r + b + 0x7Eu, r + kPad, std::min(p + 1u, kPadMax) * 6u);
-        std::memcpy(r + b + 0x2FEu, r + kMouse, std::min(m + 1u, kMouseMax) * 3u);
-        std::memcpy(r + b + 0x1FEu, r + kKey, std::min(k + 1u, kKeyMax) * 4u);
-        r[b] = 1u;
+        std::memcpy(dest + b + 0x7Eu, r + kPad, std::min(p + 1u, kPadMax) * 6u);
+        std::memcpy(dest + b + 0x2FEu, r + kMouse, std::min(m + 1u, kMouseMax) * 3u);
+        std::memcpy(dest + b + 0x1FEu, r + kKey, std::min(k + 1u, kKeyMax) * 4u);
+        dest[b] = 1u;
+    }
+    void writeBlock(uint8_t *r) { writeBlockAt(r, r, g_block.load()); }
+
+    // Stop 62 (playtester: the game's Config and the Controls tab did not show each other's changes, both ways, with the
+    // Insert menu opened over the Config screen). Two reasons:
+    // - The Config screen (0x5281E8 on entering: stores the tables into its working block, object + 0x58 = 0x233208;
+    //   0x528218 on leaving: applies the block only if its "changed" word, object + 0x1558, is set) reads and edits that
+    //   block directly (0x528318 / 0x528458 controller, 0x5283B8 / 0x528518 mouse), not the tables.
+    // - In the game's menus 0x256710(0) hides the keyboard table and all but the two menu entries of the controller table
+    //   (keyboard count 0, controller count 2; the real counts are kept at 0x4DFB78 / 0x4DFB74 until 0x256710(1) puts
+    //   them back). ready() failed on that, so the tab worked on its stand-in copy, which the Config's leaving overwrote.
+    // So ram() now picks where the tab reads and writes: the Config's block while that screen is open, the tables with
+    // their kept counts while hidden, or the tables themselves. A copy is laid out like the tables (per thread: the menu,
+    // the pad thread and the prompts read at the same time); changed() writes it back where it came from.
+    enum class Source : int { StandIn, Live, Hidden, Config };
+    thread_local Source t_source = Source::StandIn;
+    std::atomic<int> g_sourceLogged{-1};
+    constexpr uint32_t kSavedPadCount = 0x4DFB74u, kSavedKeyCount = 0x4DFB78u;
+    constexpr uint32_t kConfigEnter = 0x5281E8u, kConfigLeave = 0x528218u, kConfigBlockAt = 0x58u, kConfigChanged = 0x1558u;
+    PS2Runtime::RecompiledFunction g_configEnter = nullptr, g_configLeave = nullptr;
+    std::atomic<uint32_t> g_configObject{0u}; // the Config screen's object while it is open (0 = closed)
+    uint8_t *copyBuffer()
+    {
+        thread_local std::vector<uint8_t> buffer;
+        if (buffer.empty())
+            buffer.assign(kKeyCount + 16u, 0u);
+        return buffer.data();
+    }
+    // A block's three lists (ending as 0x255FE8 reads them) into a copy of the tables.
+    void blockToTables(const uint8_t *rd, uint32_t block, uint8_t *c)
+    {
+        const uint8_t *b = rd + (block & 0x01FFFFFFu);
+        std::memset(c + kPad, 0, kKeyCount + 4u - kPad);
+        uint32_t p = 0, m = 0, k = 0;
+        while (p < kPadMax && (get16(b, 0x7Eu + p * 6u) != 0u || b[0x82u + p * 6u] != 0u))
+            ++p;
+        while (m < kMouseMax && (b[0x2FEu + m * 3u] != 0u || b[0x300u + m * 3u] != 0u))
+            ++m;
+        while (k < kKeyMax && (b[0x1FEu + k * 4u] | b[0x1FFu + k * 4u] | b[0x200u + k * 4u]) != 0u)
+            ++k;
+        std::memcpy(c + kPad, b + 0x7Eu, p * 6u);
+        std::memcpy(c + kMouse, b + 0x2FEu, m * 3u);
+        std::memcpy(c + kKey, b + 0x1FEu, k * 4u);
+        put32(c, kPadCount, p);
+        put32(c, kMouseCount, m);
+        put32(c, kKeyCount, k);
+    }
+    bool hidden(const uint8_t *rd)
+    {
+        const uint32_t p = get32(rd, kSavedPadCount), k = get32(rd, kSavedKeyCount);
+        return get32(rd, kKeyCount) == 0u && p >= 1u && p <= kPadMax && k >= 1u && k <= kKeyMax;
+    }
+    // After a change on the copy (t_source says where it came from).
+    void writeBack(const uint8_t *c)
+    {
+        uint8_t *rd = g_ps2tkRdram.load(std::memory_order_relaxed);
+        if (!rd || c == rd)
+            return;
+        if (t_source == Source::Config)
+        {
+            if (const uint32_t o = g_configObject.load() & 0x01FFFFFFu)
+            {
+                writeBlockAt(c, rd, o + kConfigBlockAt);
+                put32(rd, o + kConfigChanged, 1u); // so leaving the Config applies the block
+            }
+        }
+        else if (t_source == Source::Hidden)
+        {
+            std::memcpy(rd + kPad, c + kPad, kPadMax * 6u);
+            std::memcpy(rd + kMouse, c + kMouse, kMouseMax * 3u);
+            std::memcpy(rd + kKey, c + kKey, kKeyMax * 4u);
+            put32(rd, kMouseCount, get32(c, kMouseCount));
+            put32(rd, kSavedPadCount, get32(c, kPadCount));
+            put32(rd, kSavedKeyCount, get32(c, kKeyCount));
+            writeBlockAt(c, rd, g_block.load());
+        }
     }
     // After a change in the tab.
     // Playtest 3: the save files carry their own copy of the settings, so loading an older save put its layout back,
@@ -343,7 +457,10 @@ namespace
     {
         splitMasks(r);
         takeSnapshot(r);
-        writeBlock(r);
+        if (t_source == Source::Live)
+            writeBlock(r);
+        else
+            writeBack(r);
         g_iniDirty.store(true);
     }
 
@@ -465,7 +582,35 @@ namespace
     uint8_t *ram()
     {
         uint8_t *r = g_ps2tkRdram.load(std::memory_order_relaxed);
-        return ready(r) ? r : standIn();
+        uint8_t *out = nullptr;
+        if (const uint32_t o = g_configObject.load() & 0x01FFFFFFu; r && o)
+        {
+            uint8_t *c = copyBuffer();
+            blockToTables(r, o + kConfigBlockAt, c);
+            if (ready(c))
+                t_source = Source::Config, out = c;
+        }
+        if (!out && ready(r))
+            t_source = Source::Live, out = r;
+        if (!out && r && hidden(r))
+        {
+            uint8_t *c = copyBuffer();
+            std::memcpy(c + kPad, r + kPad, kKeyCount + 4u - kPad);
+            put32(c, kPadCount, get32(r, kSavedPadCount));
+            put32(c, kKeyCount, get32(r, kSavedKeyCount));
+            if (ready(c))
+                t_source = Source::Hidden, out = c;
+        }
+        if (!out)
+            t_source = Source::StandIn, out = standIn();
+        if (const int s = static_cast<int>(t_source); g_sourceLogged.exchange(s) != s)
+        {
+            static const char *const kNames[] = {"its stand-in copy (the game has no settings in memory yet)",
+                                                 "the game's tables", "the game's tables hidden in a menu",
+                                                 "the game's Config screen (its working block)"};
+            std::fprintf(stderr, "[controls] the Controls tab now works on %s\n", kNames[s]);
+        }
+        return out;
     }
 
     void applyHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -536,6 +681,21 @@ namespace
         }
         std::fprintf(stderr, "[controls] the game stored its settings into block 0x%x\n", g_block.load());
     }
+    // Stop 62: the game's Options > Config screen opened / left (see writeBack).
+    void configEnterHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t o = getRegU32(ctx, 4);
+        g_configEnter(rdram, ctx, runtime);
+        g_configObject.store(o);
+        std::fprintf(stderr, "[controls] the game's Config screen opened (block 0x%x)\n", o + kConfigBlockAt);
+    }
+    void configLeaveHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t o = g_configObject.exchange(0u) & 0x01FFFFFFu;
+        std::fprintf(stderr, "[controls] the game's Config screen left (%s)\n",
+                     o && get32(rdram, o + kConfigChanged) ? "changed: applied" : "unchanged");
+        g_configLeave(rdram, ctx, runtime);
+    }
 
     // ---- Presets ----
     // Controller: the action of each of the game's 16 button bits (L2 R2 L1 R1 tri circle cross square select L3 R3
@@ -543,13 +703,13 @@ namespace
     struct PadPreset { const char *name; int actions[16]; bool sticksSwapped; };
     const PadPreset kPadPresets[] = {
         {"Default", {aSwitch, aReload, aMagic, aShoot, aMenu, aMelee, aJump, aCrouch, aNone, aCamera, aZoom, aPause, aMap,
-                     aUse, aNone, aPick}, false},
+                     aUse, aNone, aNextItem}, false},
         {"Modern shooter", {aZoom, aShoot, aMagic, aSwitch, aMenu, aCrouch, aJump, aReload, aNone, aCamera, aMelee, aPause,
-                            aMap, aUse, aSwitchBack, aPick}, false},
+                            aMap, aUse, aSwitchBack, aNextItem}, false},
         {"Southpaw", {aSwitch, aReload, aMagic, aShoot, aMenu, aMelee, aJump, aCrouch, aNone, aCamera, aZoom, aPause, aMap,
-                      aUse, aNone, aPick}, true},
+                      aUse, aNone, aNextItem}, true},
         {"Swap shoot and reload", {aSwitch, aShoot, aMagic, aReload, aMenu, aMelee, aJump, aCrouch, aNone, aCamera, aZoom,
-                                   aPause, aMap, aUse, aNone, aPick}, false},
+                                   aPause, aMap, aUse, aNone, aNextItem}, false},
     };
     constexpr int kPadPresetCount = static_cast<int>(sizeof(kPadPresets) / sizeof(kPadPresets[0]));
 
@@ -560,23 +720,23 @@ namespace
     const KbmPreset kKbmPresets[] = {
         {"Default", {{'W', aForward}, {'S', aBack}, {'A', aLeft}, {'D', aRight}, {0x0D, aShoot}, {'R', aReload},
                      {'B', aMelee}, {0x20, aJump}, {'N', aSwitch}, {'X', aCrouch}, {'Z', aZoom}, {0x09, aCamera},
-                     {'V', aMenu}, {'M', aMap}, {0x13, aPause}, {'E', aUse}, {'Q', aPick}, {'F', aMagic},
+                     {'V', aMenu}, {'M', aMap}, {0x13, aPause}, {'E', aUse}, {'Q', aNextItem}, {'F', aMagic},
                      {'1', aWeapon1}, {'2', aWeapon2}, {'3', aWeapon3}, {'4', aWeapon4}},
          {aShoot, aMelee, aMenu, aSwitch, aSwitchBack}},
         {"Modern shooter", {{'W', aForward}, {'S', aBack}, {'A', aLeft}, {'D', aRight}, {0x0D, aShoot},
                             {0x20, aJump}, {'N', aSwitch}, {'C', aCrouch}, {'Z', aZoom}, {'X', aCamera},
-                            {0x09, aMenu}, {'M', aMap}, {0x13, aPause}, {'E', aUse}, {'Q', aPick}, {'G', aMagic},
+                            {0x09, aMenu}, {'M', aMap}, {0x13, aPause}, {'E', aUse}, {'Q', aNextItem}, {'G', aMagic},
                             {'1', aWeapon1}, {'2', aWeapon2}, {'3', aWeapon3}, {'4', aWeapon4},
                             {0x7A, aMelee}, {0x7B, aReload}}, // playtester: melee / reload only on the side buttons
          {aShoot, aZoom, aCamera, aSwitch, aSwitchBack}},
         {"Left-handed", {{'I', aForward}, {'K', aBack}, {'J', aLeft}, {'L', aRight}, {0x0D, aShoot}, {'P', aReload},
                          {'B', aMelee}, {0x20, aJump}, {'N', aSwitch}, {'H', aCrouch}, {'Z', aZoom}, {0x09, aCamera},
-                         {'Y', aMenu}, {'M', aMap}, {0x13, aPause}, {'O', aUse}, {'U', aPick}, {'G', aMagic},
+                         {'Y', aMenu}, {'M', aMap}, {0x13, aPause}, {'O', aUse}, {'U', aNextItem}, {'G', aMagic},
                          {'6', aWeapon1}, {'7', aWeapon2}, {'8', aWeapon3}, {'9', aWeapon4}},
          {aShoot, aMelee, aMenu, aSwitch, aSwitchBack}},
         {"Side buttons", {{'W', aForward}, {'S', aBack}, {'A', aLeft}, {'D', aRight}, {0x0D, aShoot}, {'R', aReload},
                           {'B', aMelee}, {0x20, aJump}, {'N', aSwitch}, {'X', aCrouch}, {'Z', aZoom}, {0x09, aCamera},
-                          {'V', aMenu}, {'M', aMap}, {0x13, aPause}, {'E', aUse}, {'Q', aPick}, {'F', aMagic},
+                          {'V', aMenu}, {'M', aMap}, {0x13, aPause}, {'E', aUse}, {'Q', aNextItem}, {'F', aMagic},
                           {'1', aWeapon1}, {'2', aWeapon2}, {'3', aWeapon3}, {'4', aWeapon4}, {0x7A, aMelee},
                           {0x7B, aReload}},
          {aShoot, aMelee, aMenu, aSwitch, aSwitchBack}},
@@ -613,6 +773,8 @@ namespace
 }
 
 bool ps2tkGameControlsReady() { return ready(ram()); }
+// Stop 62: the game's Options > Config screen is open (button_prompts.cpp: its rows draw the HUD cells by button).
+bool ps2tkGameConfigOpen() { return g_configObject.load() != 0u; }
 // Stop 57: changes whenever any of the three tables changes (the button prompts are drawn again then). Any thread.
 uint32_t ps2tkGameControlsStamp()
 {
@@ -823,6 +985,13 @@ void ps2tkGameControlsInstall(PS2Runtime &runtime)
         g_store = runtime.lookupFunction(kStoreBlock);
         runtime.replaceFunction(kApplyBlock, applyHook);
         runtime.replaceFunction(kStoreBlock, storeHook);
+    }
+    if (runtime.hasFunction(kConfigEnter) && runtime.hasFunction(kConfigLeave))
+    {
+        g_configEnter = runtime.lookupFunction(kConfigEnter);
+        g_configLeave = runtime.lookupFunction(kConfigLeave);
+        runtime.replaceFunction(kConfigEnter, configEnterHook);
+        runtime.replaceFunction(kConfigLeave, configLeaveHook);
     }
 }
 

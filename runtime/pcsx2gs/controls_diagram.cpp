@@ -757,13 +757,16 @@ namespace
         std::snprintf(dLeft, sizeof(dLeft), "D-pad left");
         std::snprintf(dRight, sizeof(dRight), "D-pad right");
         std::snprintf(ends, sizeof(ends), "%s + %s together: end a Limit Break      Home button: this menu", s.l1, s.r1);
-        const std::string up = std::string(dpadPrefix) + "_dpad_up", horizontal = std::string(dpadPrefix) + "_dpad_horizontal";
+        // Stop 62: left and right each with only their own arm marked (tools/kenney_dpad_sides.py; Kenney's horizontal
+        // glyph marks both, the playtester saw both arms red on each row).
+        const std::string up = std::string(dpadPrefix) + "_dpad_up", dpLeft = std::string(dpadPrefix) + "_dpad_left",
+                          dpRight = std::string(dpadPrefix) + "_dpad_right";
         const float shoulderL = ox + 17.0f * sc, shoulderR = ox + 47.0f * sc;
         row(0, true, shoulderL - 2.5f * sc, triggerY[0], bL2, 0, s.l2, s.glyphs[gL2], false);
         row(1, true, shoulderL - 3.5f * sc, bumperY[0], bL1, 0, s.l1, s.glyphs[gL1], false);
         row(2, true, dx, dy - dg * 0.35f, bUp, 0, dUp, up.c_str(), false);
-        row(3, true, dx - dg * 0.35f, dy, bLeft, 0, dLeft, horizontal.c_str(), false);
-        row(4, true, dx + dg * 0.35f, dy, bRight, 0, dRight, horizontal.c_str(), false);
+        row(3, true, dx - dg * 0.35f, dy, bLeft, 0, dLeft, dpLeft.c_str(), false);
+        row(4, true, dx + dg * 0.35f, dy, bRight, 0, dRight, dpRight.c_str(), false);
         row(5, true, dx, dy + dg * 0.35f, bDown, 0, dDown, up.c_str(), true);
         row(6, true, lsx - sg * 0.4f, lsy, 0, 1, "Left stick", s.glyphs[gStickL], false);
         row(7, true, lsx, lsy + sg * 0.4f, bL3, 0, l3, s.glyphs[gStickLPress], false);

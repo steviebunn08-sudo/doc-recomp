@@ -36,6 +36,8 @@ int ps2tkMenuPadKind(char *name, int size);       // ingame_menu_pad.cpp: 0 none
 bool ps2tkKbmActive();                            // usb_hid_host.cpp
 bool ps2tkSticksSwapped();                        // pad_options.cpp
 uint32_t ps2tkGameControlsStamp();                // game_controls.cpp
+bool ps2tkGameConfigOpen();                       // game_controls.cpp: the game's Config screen is open
+int ps2tkGamePadAction(int bit);                  // the action on a game button bit now
 extern std::atomic<int> g_ps2tkMovieId;           // overlay_swap.cpp: the movie playing, -1 none
 uint16_t ps2tkGamePadBitsFor(int index);          // the game's button bits bound to an action
 int ps2tkGameKeysFor(int index, int *vks, int max);
@@ -59,7 +61,7 @@ namespace
 
     // game_controls.cpp's list indexes.
     enum : int { aNone, aShoot, aReload, aMelee, aJump, aCrouch, aZoom, aMagic, aSwitch, aSwitchBack, aCamera, aMenu,
-                 aMap, aPick, aUse, aPause, aForward, aBack, aLeft, aRight };
+                 aMap, aUse, aNextItem, aPrevItem, aPause, aForward, aBack, aLeft, aRight };
     // The game's button bits: 0 L2, 1 R2, 2 L1, 3 R1, 4 triangle, 5 circle, 6 cross, 7 square, 8 select, 9 L3, 10 R3,
     // 11 start, 12-15 up right down left.
     enum : int { bL2, bR2, bL1, bR1, bTriangle, bCircle, bCross, bSquare, bSelect, bL3, bR3, bStart, bUp, bRight, bDown,
@@ -80,7 +82,7 @@ namespace
         {94, 81, 119, 96, bL1, aMagic},        {119, 81, 144, 96, bL2, aSwitch},   {144, 81, 176, 96, bSelect, aNone},
         {52, 96, 70, 112, bL3, aCamera},       {70, 96, 88, 112, bR3, aZoom},
         {176, 16, 194, 33, bUp, aMap},         {194, 16, 211, 33, bRight, aUse},
-        {176, 33, 194, 50, bDown, aNone},      {194, 33, 211, 50, bLeft, aPick},
+        {176, 33, 194, 50, bDown, aNone},      {194, 33, 211, 50, bLeft, aNextItem},
         {211, 16, 230, 33, bStickMove, aNone}, {211, 33, 230, 50, bStickAim, aNone},
     };
     // Stop 61: over the original (IPU) movies the "skip" prompt comes from the movie player's own 128 x 256 texture
@@ -247,10 +249,11 @@ namespace
         case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: return L"Ctrl";
         case VK_MENU: case VK_LMENU: case VK_RMENU: return L"Alt";
         case VK_BACK: return L"Bksp";
-        case VK_UP: return L"↑";
-        case VK_DOWN: return L"↓";
-        case VK_LEFT: return L"←";
-        case VK_RIGHT: return L"→";
+        // Stop 62: escapes, not the arrow characters (the compiler reads this file as ANSI: the caps showed mojibake).
+        case VK_UP: return L"\u2191";
+        case VK_DOWN: return L"\u2193";
+        case VK_LEFT: return L"\u2190";
+        case VK_RIGHT: return L"\u2192";
         case VK_PRIOR: return L"PgUp";
         case VK_NEXT: return L"PgDn";
         case VK_HOME: return L"Home";
@@ -299,9 +302,13 @@ namespace
         int kind = 0;  // ps2tkMenuPadKind
         bool swapped = false;
         uint32_t stamp = 0u;
+        // Stop 62: the game's Config screen is open. Its Controller Setup rows draw these cells by the BUTTON bound
+        // (playtest 3: D-pad left on "previous shortcut item" showed the right arm, as the left cell was redrawn for
+        // its default action, next shortcut item, now on the right), so each cell shows its own button then.
+        bool config = false;
         bool operator==(const State &o) const
         {
-            return mode == o.mode && kind == o.kind && swapped == o.swapped && stamp == o.stamp;
+            return mode == o.mode && kind == o.kind && swapped == o.swapped && stamp == o.stamp && config == o.config;
         }
     };
 
@@ -350,7 +357,7 @@ namespace
                 return drawGlyph(g, (xbox ? "xbox" : nintendo ? "switch" : "playstation") + side, r);
             }
             int bit = c.button;
-            if (c.action != aNone)
+            if (c.action != aNone && !s.config)
             {
                 const uint16_t bits = ps2tkGamePadBitsFor(c.action);
                 if (bits & (1u << c.button))
@@ -394,17 +401,29 @@ namespace
                 drawKeyCap(g, Gdiplus::RectF(ox + kw * (i - 1) + gap, oy + kw + gap, kw - 2 * gap, kw - 2 * gap), keyName(vk[i]));
             return true;
         }
-        if (c.action == aNone)
+        // Stop 62: in the game's Config a cell stands for its button, so its key is that of the action the button is
+        // bound to now (playtest 4: forcing controller glyphs there left the keyboard without key caps; before that a
+        // cell's default action gave a key cap that did not match the row once rebound).
+        // The Config's page arrows use the L2 / R2 cells too (as do the rows bound to them): there, the keys that turn
+        // its pages in the game's own keyboard table (menu actions 07 / 08: Shift+Tab back, Tab on). Playtest 9: the
+        // arrow keys move within a page, so their caps there did not do what they showed.
+        if (s.config && (c.button == bL2 || c.button == bR2))
+        {
+            drawKeyCap(g, r, c.button == bL2 ? L"Shift+Tab" : L"Tab");
+            return true;
+        }
+        const int action = s.config && c.button < 16 ? ps2tkGamePadAction(c.button) : c.action;
+        if (action == aNone)
             return false;
         // A mouse button first (Shoot on the left button rather than Enter), then the first key.
         static const struct { int bits; const char *name; } kMouse[] = {
             {1, "mouse_left"}, {2, "mouse_right"}, {4, "mouse_scroll"}, {0x40, "mouse_scroll_vertical"}, {0x80, "mouse_scroll_vertical"}};
         for (const auto &m : kMouse)
-            if (ps2tkGameMouseAction(m.bits) == c.action)
+            if (ps2tkGameMouseAction(m.bits) == action)
                 return drawGlyph(g, m.name, r);
         int k[4] = {};
-        if (ps2tkGameKeysFor(c.action, k, 4) <= 0)
-            return false;
+        if (ps2tkGameKeysFor(action, k, 4) <= 0)
+            return s.config; // in the Config an empty cell: no key (playtest 5: the game's old D-pad showed instead)
         if (k[0] == VK_F11 || k[0] == VK_F12) // the mouse's side buttons reach the game as F11 / F12 (stop 52)
             return drawGlyph(g, "mouse_side", r);
         drawKeyCap(g, r, keyName(k[0]));
@@ -574,6 +593,7 @@ void ps2tkPromptsTick()
     else if (forcedMode > 10)
         s.mode = 1, s.kind = forcedMode - 10;
     s.swapped = ps2tkSticksSwapped();
+    s.config = ps2tkGameConfigOpen();
     s.stamp = s.mode == 0 ? 0u : ps2tkGameControlsStamp();
     if (s.mode == 0)
         s.kind = 0;

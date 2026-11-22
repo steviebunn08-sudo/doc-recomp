@@ -308,8 +308,19 @@ Each stage is "done" when it has a checkable result, not just code.
   576-624, on some frames and not others. Neither causes it: the 4x capture without widescreen (mD) has the same steps at the same native columns (592,
   624), so it was there before stop 47; compare with the PCSX2 recording next (it may be in the original decode). The A/B
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
-- **Next (playtester's order, 2026-11-21, after stop 61), each in its own fresh session:** the game's Config and the
-  Controls tab, not yet seen mirroring each other; then FSR and anti-aliasing; then FOV.
+- **Next (playtester's order, 2026-11-21, after stop 62), each in its own fresh session:** FSR and anti-aliasing;
+  then FOV; then the Rogue Galaxy settings comparison (below).
+- **Fixed 2026-11-21 (stop 62, `runtime/game_controls.cpp`, `runtime/pcsx2gs/button_prompts.cpp`,
+  `runtime/pcsx2gs/controls_diagram.cpp`):** ~~the game's Config and the Controls tab not seen mirroring each other~~
+  (both ways failed, with the Insert menu opened over the Config screen). The Config screen (0x5281E8 enter, 0x528218
+  leave) reads and edits its working block 0x233208 directly (0x528318 / 0x528458), applied on leaving only if its
+  "changed" word (object + 0x1558) is set; and in the game's menus 0x256710 hides the keyboard table (count 0) and all
+  but two controller entries, keeping the counts at 0x4DFB74 / 0x4DFB78, so the tab fell back to its stand-in copy.
+  The tab now works on the Config's block while it is open (and sets its "changed" word) and on the hidden tables in
+  menus. Also: actions named as the Config names them, 0x29 "Previous shortcut item" added; each action's buttons kept
+  in its first entries (the Config shows only the first); one-sided D-pad glyphs in the tab
+  (`tools/kenney_dpad_sides.py`); while the Config is open the prompt cells show their own button (keyboard: the key
+  of the action bound to it, page arrows Shift+Tab / Tab); arrow key caps were mojibake (non-ASCII literals).
 - **To do (playtester, 2026-11-21: after FOV): look at the Rogue Galaxy recompilation's launcher / settings
   for features ours lacks.** The playtester installed it in Quiver Launcher
   (`C:\QuiverLauncher-win-Portable\Apps\RogueGalaxy-RogueGalaxyRecompiled`). Their view: our GUI is more polished,
