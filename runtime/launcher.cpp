@@ -241,6 +241,7 @@ namespace
         bool menuCompact = false;           // stop 49: the Insert menu as a side panel
         int menuOpacity = 65;               // stop 49: how solid the Insert menu's backgrounds are, 20..100 %
         bool saveMovies = false;            // stop 50: save each movie as it plays (movies_original next to the exe)
+        bool saveTextures = false;          // stop 65: save each texture as it is drawn (textures\SLUS-21419\dumps)
         std::string upscaler;               // stop 50: video2x.exe, empty = found by itself
         std::string upscaleModel = "fast"; // stop 50: fast (realesr-animevideov3, the default: playtester saw no difference) / detail (realesrgan-plus, ~18x slower)
         std::string iso;                    // the disc image (UTF-8 path); one on the command line is shown first
@@ -297,6 +298,7 @@ namespace
             else if (k == "menu_compact") s.menuCompact = on;
             else if (k == "menu_opacity") s.menuOpacity = std::clamp(std::atoi(v.c_str()), 20, 100);
             else if (k == "save_movies") s.saveMovies = on;
+            else if (k == "texture_dump") s.saveTextures = on;
             else if (k == "upscaler") s.upscaler = v;
             else if (k == "upscale_model") s.upscaleModel = v == "detail" ? "detail" : "fast";
             else if (k == "iso") s.iso = v;
@@ -333,6 +335,7 @@ namespace
             << "menu_compact=" << (s.menuCompact ? 1 : 0) << "\n"
             << "menu_opacity=" << s.menuOpacity << "\n"
             << "save_movies=" << (s.saveMovies ? 1 : 0) << "\n"
+            << "texture_dump=" << (s.saveTextures ? 1 : 0) << "\n"
             << "upscaler=" << s.upscaler << "\n"
             << "upscale_model=" << s.upscaleModel << "\n"
             << "iso=" << s.iso << "\n"
@@ -368,6 +371,8 @@ namespace
             set("PS2TK_OSD", s.osd == 2 ? "2" : "1");
         if (s.saveMovies)
             set("PS2TK_SAVE_MOVIES", "on");
+        if (s.saveTextures)
+            set("PS2TK_GS_TEXTURE_DUMP", "1");
         if (s.dof)
             set("PS2TK_DOF", s.dof == 1 ? "off" : "custom");
         if (s.dof == 2)
@@ -457,6 +462,13 @@ namespace
         return utf8(p.wstring());
     }
 
+    bool hasFiles(const std::filesystem::path &dir)
+    {
+        std::error_code ec;
+        return std::filesystem::is_directory(dir, ec) &&
+               std::filesystem::directory_iterator(dir, ec) != std::filesystem::directory_iterator();
+    }
+
     // The port's own place for a texture pack (no PCSX2 folders needed): "textures" next to the exe, then "textures"
     // next to the disc image; the pack's replacements folder directly inside, or in SLUS-21419 inside.
     std::string findTexturePack(const std::string &iso)
@@ -467,9 +479,10 @@ namespace
         for (const auto &root : roots)
         {
             std::error_code ec;
-            if (std::filesystem::is_directory(root / L"replacements", ec))
+            // Stop 65: a replacements folder with something in it (saving textures makes an empty one).
+            if (hasFiles(root / L"replacements"))
                 return utf8(root.wstring());
-            if (std::filesystem::is_directory(root / L"SLUS-21419" / L"replacements", ec))
+            if (hasFiles(root / L"SLUS-21419" / L"replacements"))
                 return utf8((root / L"SLUS-21419").wstring());
         }
         return {};
@@ -756,7 +769,7 @@ namespace
     enum : int
     {
         kDisplay = 101, kMonitor, kResolution, kWidescreen, kOsd, kGlow, kShowAtStart, kIsoText, kIsoBrowse, kTexText,
-        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kAntiAliasBox, kSharpenBox, kFovBox, kFovCutscenes, kDofBox, kPlay = IDOK, kQuit = IDCANCEL
+        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kAntiAliasBox, kSharpenBox, kFovBox, kFovCutscenes, kDofBox, kSaveTextures, kPlay = IDOK, kQuit = IDCANCEL
     };
 
     std::wstring shownPath(const std::string &p, const wchar_t *none) { return p.empty() ? std::wstring(none) : wide(p); }
@@ -810,6 +823,7 @@ namespace
                 s.dofStrength = kDofChoices[df].strength;
         }
         s.saveMovies = ui.checked[kSaveMovies];
+        s.saveTextures = ui.checked[kSaveTextures];
         s.upscaleModel = SendDlgItemMessageW(ui.wnd, kUpscaleModel, CB_GETCURSEL, 0, 0) == 1 ? "fast" : "detail";
         s.showAtStart = ui.checked[kShowAtStart];
     }
@@ -1038,7 +1052,7 @@ namespace
         ui.font = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         ui.bold = CreateFontW(-px(24), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         const int w = px(600), labelW = px(110), field = px(450), x0 = px(20), x1 = x0 + labelW, rowH = px(36);
-        RECT frameRect{0, 0, w, px(742)}; // stop 63: two rows more (568 + 2 x 36); stop 64: two rows and a check box (Remove blur's box is Glow now)
+        RECT frameRect{0, 0, w, px(772)}; // stop 63: two rows more (568 + 2 x 36); stop 64: two rows and a check box (Remove blur's box is Glow now); stop 65: a check box
         const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         AdjustWindowRectExForDpi(&frameRect, style, FALSE, 0, static_cast<UINT>(ui.dpi));
         RECT work{};
@@ -1180,6 +1194,7 @@ namespace
         check(kFovCutscenes, L"Field of view also in cutscenes (they are framed for the game's own view)", s.fovCutscenes, true);
         check(kOsd, L"Performance stats (F1 switches compact / detailed / off)", s.osd != 0, true);
         check(kSaveMovies, L"Save movies as they play (for HD movies; about 400 MB a minute)", s.saveMovies, true);
+        check(kSaveTextures, L"Save textures as they are drawn (to make HD textures; into the textures folder's \"dumps\")", s.saveTextures, true);
         check(kGlow, L"Glow (the game's soft light around bright things)", s.glow, true);
         y += px(4);
         check(kShowAtStart, L"Show this window at every start (hold Shift to see it again)", s.showAtStart, true);
@@ -1316,6 +1331,7 @@ Ps2tkMenuSettings ps2tkMenuSettingsLoad()
     m.compact = s.menuCompact;
     m.opacity = s.menuOpacity;
     m.saveMovies = s.saveMovies;
+    m.saveTextures = s.saveTextures;
     m.dof = s.dof;
     m.dofStrength = s.dofStrength;
     m.glow = s.glow;
@@ -1356,6 +1372,7 @@ void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &m)
     s.menuCompact = m.compact;
     s.menuOpacity = std::clamp(m.opacity, 20, 100);
     s.saveMovies = m.saveMovies;
+    s.saveTextures = m.saveTextures;
     s.dof = std::clamp(m.dof, 0, 2);
     s.dofStrength = std::clamp(m.dofStrength, 0, 100);
     s.glow = m.glow;

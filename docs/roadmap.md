@@ -316,7 +316,7 @@ Each stage is "done" when it has a checkable result, not just code.
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
 - **Next (playtester's order, 2026-11-21, after stop 63; updated 2026-11-24), each in its own fresh session:** ~~FOV~~
   and ~~depth of field~~ (both done in stop 64, below; plan: [plans/fov-and-depth-of-field.md](plans/fov-and-depth-of-field.md));
-  then texture dumping (below; simpler to set up); then the Rogue Galaxy settings comparison (below; prepared in
+  then ~~texture dumping~~ (done in stop 65, below); then the Rogue Galaxy settings comparison (below; prepared in
   [plans/rogue-galaxy-comparison.md](plans/rogue-galaxy-comparison.md)); then **an installer and a proper launcher exe** (below).
 - **Planned (Armored Wheels, 2026-11-24), after the Rogue Galaxy comparison: an installer and a proper exe that
   needs no PowerShell.** Today setup and build run through `scripts\setup_windows.ps1` and the other `.ps1` scripts.
@@ -467,7 +467,12 @@ Each stage is "done" when it has a checkable result, not just code.
   a **strength slider** (how much blur), and modes "cutscenes only" and "always" (focus on what the crosshair
   points at, so aiming isn't hurt). A ReShade route on the DX11 renderer is a
   cheaper first experiment.
-- **Planned: texture dumping** (asked 2026-11-24; after FOV and depth of field, before the Rogue Galaxy comparison, see "Next" above): save the textures the game draws, from the player's own disc,
+- **Done in stop 65 (2026-11-25): texture dumping.** "Save textures" in the settings window and live in Insert >
+  Graphics (with the folder and a count), `settings.ini` `texture_dump`, `PS2TK_GS_TEXTURE_DUMP=1`; PCSX2's dump into
+  `textures\SLUS-21419\dumps` next to the exe, or the pack's own folder (then only what the pack lacks). Checked: a
+  saved texture put in `replacements` replaces itself; movies are not saved. Not measured yet: frame rate while
+  saving in a level, and the Insert switch in game. README section "HD textures". The plan as written:
+- **Was planned: texture dumping** (asked 2026-11-24; after FOV and depth of field, before the Rogue Galaxy comparison, see "Next" above): save the textures the game draws, from the player's own disc,
   to a folder of the port's (`SLUS-21419\dumps\`, named by PCSX2's texture hash), so players and pack makers can
   make or fix HD textures, including the ones a pack does not cover. **The HD textures are never put inside an
   emulator:** the port loads them itself from its own texture folder (`PS2TK_GS_TEXTURES`). They only use the

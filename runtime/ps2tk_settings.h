@@ -19,6 +19,7 @@ struct Ps2tkMenuSettings
     int sharpen = 0;                    // stop 63: AMD CAS sharpening strength, 0 (off) .. 100
     int fov = 735;                      // stop 64: the normal camera's field of view, tenths of a degree (735 = the game's)
     bool fovCutscenes = false;          // stop 64: the field of view also in cutscenes
+    bool saveTextures = false;          // stop 65: PCSX2's texture dump into <textures folder>\dumps
     // At the next start.
     int display = 0;                    // 0 borderless fullscreen, 1 window
     int screen = 0;                     // index into screens (0 = the main screen)

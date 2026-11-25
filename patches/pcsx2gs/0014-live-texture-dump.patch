@@ -1,0 +1,56 @@
+Stop 65 (2026-11-25), ours (doc-recomp; written by Claude, an AI). GPL-3.0 like PCSX2.
+"Save textures": PCSX2's own texture dump, switched on and off while the game runs.
+- pcsx2gs_doc_texture_dump(on): stored with patch 0012's image request and applied at the next Vsync with one
+  GSUpdateConfig, which starts or stops the replacement worker and purges the hash cache so the textures in use are
+  dumped again. Files go to <texture_dir>/dumps, named as PCSX2 names them, so a dump put in replacements loads.
+- texture_load=0 (after texture_dir): the folder is only for dumps; no pack is loaded from it.
+
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+index d92f388..b6a0d57 100644
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+@@ -59,6 +59,7 @@ namespace
+     {
+         int fxaa = -1, cas = -1, sharpness = -1; // -1 = unchanged
+         float scale = 0.0f;                      // 0 = unchanged
++        int dump = -1;                           // [doc-recomp] patch 0014: texture dumping 0/1, -1 = unchanged
+     };
+     std::mutex g_docImageMutex;
+     DocImageRequest g_docImage;  // under the mutex
+@@ -84,6 +85,11 @@ namespace
+             options.CAS_Sharpness = static_cast<u8>(std::clamp(r.sharpness, 0, 100));
+         if (r.scale > 0.0f)
+             options.UpscaleMultiplier = std::clamp(r.scale, 1.0f, 8.0f);
++        if (r.dump >= 0) // [doc-recomp] patch 0014: GSUpdateConfig starts the worker and re-hashes what is in use
++        {
++            options.DumpReplaceableTextures = r.dump != 0;
++            std::fprintf(stderr, "[gs] texture dumping %s\n", r.dump ? "on" : "off");
++        }
+         std::fprintf(stderr, "[gs] image options: fxaa %d, cas %d, sharpness %d, scale %g\n", options.FXAA ? 1 : 0,
+             static_cast<int>(options.CASMode), static_cast<int>(options.CAS_Sharpness), options.UpscaleMultiplier);
+         EmuConfig.GS = options;
+@@ -194,6 +200,8 @@ namespace
+                 options.PrecacheTextureReplacements = value != 0;
+             else if (key == "texture_dump")
+                 options.DumpReplaceableTextures = value != 0;
++            else if (key == "texture_load") // [doc-recomp] patch 0014: 0 = texture_dir only for dumps, no pack loaded
++                options.LoadTextureReplacements = value != 0;
+             else if (key == "texture_threads")
+                 texThreads = value;
+             else if (key == "texture_cache_mb")
+@@ -713,6 +721,15 @@ extern "C" __declspec(dllexport) void pcsx2gs_doc_dof_strength(uint32_t percent)
+     g_docDofStrength.store(percent > 200u ? 200u : percent, std::memory_order_relaxed);
+ }
+ 
++// [doc-recomp] patch 0014 (stop 65): texture dumping on (1) or off (0) while the game runs, into
++// <texture_dir>/dumps (texture_dir must have been given at open). Applied at the GS thread's next Vsync, like 0012.
++extern "C" __declspec(dllexport) void pcsx2gs_doc_texture_dump(int on)
++{
++    std::lock_guard<std::mutex> lock(g_docImageMutex);
++    g_docImage.dump = on ? 1 : 0;
++    g_docImagePending = true;
++}
++
+ // [doc-recomp] patch 0012 (stop 63): changes image options while the game runs: fxaa 0/1, cas 0 off / 1 sharpen /
+ // 2 sharpen and resize, sharpness 0..100 (-1 = leave each as it is), scale = internal resolution multiplier (0 = leave
+ // it). Only stores the request (later calls merge into it), so any thread may call it; the GS thread applies it at

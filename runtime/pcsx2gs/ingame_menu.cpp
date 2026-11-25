@@ -62,6 +62,10 @@ void ps2tkLauncherForgetSettings();        // launcher.cpp: unsets the PS2TK_* i
 void ps2tkHdMovieSaveSet(bool on);         // hd_movies.cpp (stop 50)
 bool ps2tkHdMovieSaving();
 void ps2tkHdMovieCounts(int &saved, int &hd);
+void ps2tkTextureDumpSet(bool on);         // pcsx2gs_glue.cpp (stop 65)
+bool ps2tkTextureDumping();
+std::string ps2tkTextureDumpFolder();
+int ps2tkTextureDumpCount();
 struct Pcsx2GsUi;
 void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int padKind, const char *padName); // stop 53
 int ps2tkMenuPadKind(char *name, int size); // ingame_menu_pad.cpp (stop 53)
@@ -133,6 +137,7 @@ namespace
     }
     bool g_dirty = false;        // settings.ini to be written (by the game thread)
     int g_moviesSaved = 0, g_moviesHd = 0; // stop 50: counted when the menu opens
+    int g_texturesSaved = 0;               // stop 65: files in the dumps folder, counted when the menu opens
     bool g_closeRequest = false; // "Back to the game"
 
     // The live settings, applied as they change.
@@ -141,6 +146,7 @@ namespace
         ps2tkWidescreenSet(v.widescreen);
         g_ps2tkOsdWant.store(v.osd);
         ps2tkHdMovieSaveSet(v.saveMovies);
+        ps2tkTextureDumpSet(v.saveTextures);
         ps2tkDofSet(v.dof, v.dofStrength, v.glow);
         if (v.antiAlias != ps2tkAntiAlias() || v.sharpen != ps2tkSharpen())
             ps2tkImageSet(v.antiAlias, v.sharpen);
@@ -228,6 +234,13 @@ namespace
         "replaces it.\n\nUpscale the saved movies with the Upscale button in the settings window before the game (or "
         "any video upscaler) and the game plays the HD versions from \"movies_hd\" in their place.\n\nChanges from "
         "the next movie.";
+    const char *const kHelpSaveTextures =
+        "On: every texture the game draws is saved once, at its original size, as a PNG in the \"dumps\" folder shown "
+        "below (PCSX2's own texture dump, with PCSX2's file names). Only what you see is saved, so play through the "
+        "parts you want sharper. With an HD texture pack on, only the textures the pack lacks are saved.\n\n"
+        "Upscale them with a tool such as Upscayl or chaiNNer, keep each file's name, and put the results in the "
+        "\"replacements\" folder beside \"dumps\": the game then draws them in place of its own (HD textures on, "
+        "from the next start).\n\nChanges at once.";
     const char *const kHelpDof =
         "The game's own depth of field: the blur that softens distant things in play and what is out of focus in the "
         "in-engine cutscenes.\n\nOriginal: as on the PS2. Off: no blur, a sharper picture (the blur also hid some of the "
@@ -312,6 +325,14 @@ namespace
             std::snprintf(line, sizeof(line), "%d movie%s saved, %d with an HD version.", g_moviesSaved,
                           g_moviesSaved == 1 ? "" : "s", g_moviesHd);
             ui->note(line);
+        }
+        ui->spacing();
+        if (chooseBool(ui, "Save textures", v.saveTextures, "Off", "On", kHelpSaveTextures))
+            applyLive(v);
+        {
+            const std::string where = std::to_string(g_texturesSaved) + (g_texturesSaved == 1 ? " texture" : " textures") +
+                                      " in " + ps2tkTextureDumpFolder();
+            ui->note(where.c_str());
         }
         ui->spacing();
         static const char *const dof[] = {"Original (the game's own)", "Off (no blur)", "Custom (choose the strength)"};
@@ -737,6 +758,7 @@ namespace
         loaded.fovCutscenes = ps2tkFovCutscenes();
         loaded.kbm = ps2tkKbmMode() != 0 ? 1 : 0;
         ps2tkHdMovieCounts(g_moviesSaved, g_moviesHd);
+        g_texturesSaved = ps2tkTextureDumpCount();
         g_values = loaded;
         g_tabRequest = g_tab;
         g_focusRow = 0;

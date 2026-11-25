@@ -13,6 +13,8 @@ extern "C" void ps2_ipu_report(void) {}         // Fixer's IPU report (DOD_IPU_R
 //   PS2TK_GS_SCALE   internal resolution 1..8 (default 4)
 //   PS2TK_GS_VSYNC   0 off / 1 on (default) / 2 mailbox
 //   PS2TK_GS_TEXTURES  folder holding replacements/ (an HD texture pack in PCSX2's layout, e.g. ...\SLUS-21419)
+//   PS2TK_GS_TEXTURE_DUMP  1: save every texture drawn (PCSX2's dump) into <that folder, or textures\SLUS-21419
+//                    next to the exe>\dumps, named as PCSX2 names them (stop 65; the Insert menu switches it live)
 //   PS2TK_RESOLUTION 1080p / 1440p / 4k (or 2160p) / <width>x<height>: the window's picture size (16:9 sizes with
 //                    widescreen, 4:3 ones with PS2TK_WIDESCREEN=off) and, unless PS2TK_GS_SCALE is set, the GS scale
 //                    that draws at least that much detail (1080p 3, 1440p 4, 4k 6 at 16:9 or 5 at 4:3). Fullscreen
@@ -36,6 +38,8 @@ bool ps2tkWidescreenOn();     // widescreen.cpp (stop 47)
 #include <string>
 #include <chrono>
 #include <vector>
+#include <filesystem>
+#include <iterator>
 
 HMONITOR ps2tkChosenMonitor(); // launcher.cpp (stop 48)
 
@@ -75,6 +79,66 @@ namespace
     std::atomic<int> g_sharpen{envInt("PS2TK_SHARPEN", 0, 0, 100)};
     std::atomic<int> g_baseScale{0}; // 0 until ps2tkGsInstall worked it out
     int imageScale(int aa, int base) { return (aa >= 2) ? std::min(8, base * 2) : base; }
+
+    // Stop 65: the folder textures are saved under (<root>\dumps) and whether saving is on.
+    std::string g_textureRoot;
+    std::atomic<bool> g_textureDump{false};
+
+    std::wstring wideFromUtf8(const std::string &s)
+    {
+        if (s.empty())
+            return {};
+        const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+        std::wstring w(static_cast<size_t>(n), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+        return w;
+    }
+
+    // PCSX2 makes <root>\dumps but not the folders above it.
+    void makeTextureRoot()
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::path(wideFromUtf8(g_textureRoot)), ec);
+    }
+
+    std::string exeDirUtf8()
+    {
+        wchar_t path[MAX_PATH * 2] = {};
+        GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+        const std::wstring dir = std::filesystem::path(path).parent_path().wstring();
+        const int n = WideCharToMultiByte(CP_UTF8, 0, dir.data(), static_cast<int>(dir.size()), nullptr, 0, nullptr, nullptr);
+        std::string out(static_cast<size_t>(n), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, dir.data(), static_cast<int>(dir.size()), out.data(), n, nullptr, nullptr);
+        return out;
+    }
+}
+
+// Stop 65 (Insert menu, Graphics tab): saving textures on or off while the game runs (patches/pcsx2gs/0014).
+void ps2tkTextureDumpSet(bool on)
+{
+    if (g_textureDump.exchange(on) == on)
+        return;
+    using TextureDumpFn = void(__cdecl *)(int on);
+    static TextureDumpFn fn = nullptr;
+    if (!fn)
+        if (HMODULE m = GetModuleHandleA("pcsx2gs.dll"))
+            fn = reinterpret_cast<TextureDumpFn>(GetProcAddress(m, "pcsx2gs_doc_texture_dump"));
+    if (on)
+        makeTextureRoot();
+    if (fn)
+        fn(on ? 1 : 0);
+    std::fprintf(stderr, "[textures] saving %s%s\n", on ? "on" : "off", fn ? "" : " (pcsx2gs.dll lacks pcsx2gs_doc_texture_dump)");
+}
+bool ps2tkTextureDumping() { return g_textureDump.load(); }
+std::string ps2tkTextureDumpFolder() { return g_textureRoot.empty() ? std::string() : g_textureRoot + "\\dumps"; }
+int ps2tkTextureDumpCount() // files in the dumps folder (the Insert menu counts them when it opens)
+{
+    std::error_code ec;
+    int n = 0;
+    for (std::filesystem::directory_iterator it(std::filesystem::path(wideFromUtf8(ps2tkTextureDumpFolder())), ec), end;
+         !ec && it != end; it.increment(ec))
+        ++n;
+    return n;
 }
 
 // Stop 63 (Insert menu, Graphics tab): changes anti-aliasing and sharpening while the game runs (pcsx2gs.dll applies
@@ -391,8 +455,26 @@ void ps2tkGsInstall()
     // PCSX2 GameIndex, SLUS-21419: autoFlush 1 (lighting), halfPixelOffset 5 (ghosting), nativeScaling 2
     // (post-processing), recommendedBlendingLevel 4 (light brightness).
     std::string options = "autoflush=1;half_pixel_offset=5;native_scaling=2;blending=4;anisotropy=16";
+    // Stop 65: the texture folder is always given, so saving textures can be switched on while playing: the pack's
+    // folder (saved textures are then the ones the pack lacks), else textures\SLUS-21419 next to the exe, only for
+    // saving (texture_load=0, patch 0014).
     if (const char *tex = std::getenv("PS2TK_GS_TEXTURES"); tex && *tex)
+    {
+        g_textureRoot = tex;
         options += std::string(";texture_dir=") + tex + ";texture_precache=1";
+    }
+    else
+    {
+        g_textureRoot = exeDirUtf8() + "\\textures\\SLUS-21419";
+        options += ";texture_dir=" + g_textureRoot + ";texture_load=0";
+    }
+    if (const char *dump = std::getenv("PS2TK_GS_TEXTURE_DUMP"); dump && std::strcmp(dump, "1") == 0)
+    {
+        g_textureDump.store(true);
+        makeTextureRoot();
+        options += ";texture_dump=1";
+        std::fprintf(stderr, "[textures] saving into %s\n", ps2tkTextureDumpFolder().c_str());
+    }
     // Ours (stop 43, tests): PS2TK_GS_OPTIONS=<key=value;...> is added after these (later keys win), e.g. PCSX2's
     // draw dumps: dump_dir=<folder>;dump_field=<n>;dump_output=1.
     if (const char *extra = std::getenv("PS2TK_GS_OPTIONS"); extra && *extra)

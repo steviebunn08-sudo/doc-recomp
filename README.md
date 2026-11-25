@@ -28,7 +28,7 @@ compiled together with a runtime that stands in for the rest of the console
 
 ## Current state
 
-*Updated at each milestone. Last update: 2026-11-25 (stop 64: "Depth of field" (Original / Off / Custom with a strength for the blur in play) and Glow as its own switch replace "Remove blur"; a field of view slider for the normal camera, 59-103 degrees (the game's own 73.5 marked), in the settings window and live in the Insert menu's Graphics tab; aiming, the sniper scope and in-engine cutscenes keep the game's own view (cutscenes can follow it with a switch); stop 63: anti-aliasing (FXAA, supersampling 2x, or both) and AMD CAS sharpening in the settings window and the Insert menu's Graphics tab, changed at once; stop 62: the game's own Options > Config and the Insert menu's Controls tab now show each other's changes, also with the Insert menu opened over the Config screen; the tab names the actions as the game does and has "Previous shortcut item"; the Config's glyphs show each button (or its key) as bound; stop 61: the "skip" prompt over the original story movies shows your controller's or keyboard's button too, and follows a switch of device during the movie; stop 60: with an HD texture pack the gold menu pointer and the HUD icons no longer have a faint box around them; stop 59: a dead zone slider for each stick in the Insert menu's Controls tab; stop 58: the opening movie no longer bounces or flickers in some boots; after a graphics hitch the game now catches up instead of staying a few fields behind; stop 57: the game's own button prompts (tutorials, "skip", the item icons) show the glyphs of the controller or keyboard and mouse you used last, for the buttons and keys you bound, with the DualSense / DualShock 4 touchpad for Select; stop 56: every key, mouse button and controller button in the Insert menu's Controls tab can be picked to change what it does, straight in the game's own settings, with layout presets, swapped sticks and Zoom held instead of toggled; stop 55: with Keyboard and mouse Off the keyboard can walk and aim as a PS2 controller, W A S D the left stick and the arrows the right stick; stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
+*Updated at each milestone. Last update: 2026-11-25 (stop 65: "Save textures" saves every texture the game draws, in PCSX2's names, to make HD textures with a free upscaler (see "HD textures"), in the settings window and live in the Insert menu's Graphics tab; stop 64: "Depth of field" (Original / Off / Custom with a strength for the blur in play) and Glow as its own switch replace "Remove blur"; a field of view slider for the normal camera, 59-103 degrees (the game's own 73.5 marked), in the settings window and live in the Insert menu's Graphics tab; aiming, the sniper scope and in-engine cutscenes keep the game's own view (cutscenes can follow it with a switch); stop 63: anti-aliasing (FXAA, supersampling 2x, or both) and AMD CAS sharpening in the settings window and the Insert menu's Graphics tab, changed at once; stop 62: the game's own Options > Config and the Insert menu's Controls tab now show each other's changes, also with the Insert menu opened over the Config screen; the tab names the actions as the game does and has "Previous shortcut item"; the Config's glyphs show each button (or its key) as bound; stop 61: the "skip" prompt over the original story movies shows your controller's or keyboard's button too, and follows a switch of device during the movie; stop 60: with an HD texture pack the gold menu pointer and the HUD icons no longer have a faint box around them; stop 59: a dead zone slider for each stick in the Insert menu's Controls tab; stop 58: the opening movie no longer bounces or flickers in some boots; after a graphics hitch the game now catches up instead of staying a few fields behind; stop 57: the game's own button prompts (tutorials, "skip", the item icons) show the glyphs of the controller or keyboard and mouse you used last, for the buttons and keys you bound, with the DualSense / DualShock 4 touchpad for Select; stop 56: every key, mouse button and controller button in the Insert menu's Controls tab can be picked to change what it does, straight in the game's own settings, with layout presets, swapped sticks and Zoom held instead of toggled; stop 55: with Keyboard and mouse Off the keyboard can walk and aim as a PS2 controller, W A S D the left stick and the arrows the right stick; stop 54: a controller's Home button opens the menu, the shoulder buttons switch its tabs, the Controls tab's controller shows its own shoulder glyphs; stop 53: the Insert menu's Controls tab shows a keyboard, the mouse and a controller with what each key and button does in the game; stop 52: keyboard and mouse through the game's own USB keyboard and mouse support, found by itself; stop 51: "Remove blur", the game's depth-of-field blur and glow can be turned off; before that, stop 50: movie upscaler and whole subtitles over movies; stop 49: in-game menu on Insert, stats banner on F1).*
 
 **Early but playable: chapters 1 and 2 play through**, with picture, sound, subtitles, controls and saves, on the
 playtester's PC (chapter 2 since 2026-11-11). The hang after a movie (no menu or no level) is fixed since 2026-11-13:
@@ -116,6 +116,43 @@ the upscale (640x448 x `PS2TK_GS_SCALE`) are scaled down to it. How it works: `r
 - **Subtitles over movies:** the game draws each subtitle into both halves of its split-field picture, each half with
   its own rows of the font. The port now gives each half back its own subtitle when that half gets its new picture
   (`PS2TK_MOVIE_SUBS=off` for the old behaviour). Subtitles stay at the PS2's resolution.
+
+## HD textures
+
+The port can show sharper textures in place of the game's. It never ships any: you make them from your own disc,
+or use a pack someone made for PCSX2 (they are the same format, see below).
+
+**Use a pack:** put a PCSX2-format pack for SLUS-21419 in a `textures` folder next to the exe (or pick it in the
+settings window). The port loads it itself; nothing is put into an emulator. Packs only share PCSX2's file names
+and folders, so a pack for PCSX2 works here and one made here works in PCSX2.
+
+**Make your own:**
+
+1. **Save the game's textures.** Turn on "Save textures" (settings window, or live in Insert > Graphics;
+   `texture_dump=1` in `settings.ini`, `PS2TK_GS_TEXTURE_DUMP=1`) and play. Every texture the game draws is saved
+   once, at its original size, as a PNG in `textures\SLUS-21419\dumps` next to the exe (with an HD texture pack in
+   use: in the pack's own folder, and only the textures the pack lacks). Only what you see is saved, so play through
+   the parts you want sharper. The Insert menu shows the folder and how many are in it. Movies are not saved.
+2. **Upscale them** with a free tool:
+   - [Upscayl](https://github.com/upscayl/upscayl): the simplest. Choose the `dumps` folder, a model and 4x.
+   - [chaiNNer](https://github.com/chaiNNer-org/chaiNNer): more control, for example one model for the HUD and
+     another for scenery.
+   - [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN): a command-line tool for any graphics card.
+   Good models: **4x-UltraSharp** for the HUD, menus and text, **4x Remacri** for scenery and characters
+   ([OpenModelDB](https://openmodeldb.info) has more). Paid: Topaz Gigapixel.
+3. **Put the results in** the `replacements` folder beside `dumps`, keeping every file name as it is (the name is
+   how the port finds the texture). With HD textures on, they show from the next start.
+
+Tips: keep the transparency (save as PNG with alpha, or DDS); 2x to 4x is enough; check the HUD and the button
+prompts after upscaling, where faint edges show first. Share what you made only as your own work: the textures are
+from Square Enix's game, so share the pack the way PCSX2 pack makers do, at your own risk, never through this
+project.
+
+- How it works (stop 65): PCSX2's own texture dump in `pcsx2gs.dll`, so the files have PCSX2's names and a saved
+  texture put in `replacements` replaces itself (checked: inverted copies of the title's textures showed inverted).
+  The PNGs are written on PCSX2's worker thread. `patches/pcsx2gs/0014` switches it while the game runs and adds
+  `texture_load=0` (the folder only for saving, with HD textures off). An empty `replacements` folder is not taken
+  for a pack.
 
 ## The settings window (launcher)
 
@@ -446,6 +483,7 @@ say what the default is where there is one.
 | `PS2TK_MONITOR=2` | The screen to play on (as the settings window lists them, or `\\.\DISPLAYn`) |
 | `PS2TK_DISPLAY=window` | `borderless` fullscreen (default since stop 48), `window` or `exclusive` (= borderless) |
 | `PS2TK_GS_VSYNC=1` | PCSX2 GS vsync: 0 off, 1 on (default), 2 mailbox |
+| `PS2TK_GS_TEXTURE_DUMP=1` | Stop 65: save every texture drawn (PCSX2's texture dump) into `<the pack's folder, or textures\SLUS-21419 next to the exe>\dumps` (`texture_dump` in `settings.ini`; see "HD textures") |
 | `PS2TK_GS_TEXTURES=<folder>` | PCSX2 GS: load an HD texture pack in PCSX2's layout (the pack's `SLUS-21419` folder, e.g. PCSX2's `Documents\PCSX2\textures\SLUS-21419`). Tested in stop 46 with 1vierock's 4K pack: loads, 60 fields/s. The whole pack is read into memory at start (about 4.5 GB for that pack) |
 | `PS2TK_PACK_ALPHA_FIX=0` | PCSX2 GS: keep an HD pack's faint alpha in the two UI atlases (gold menu pointer, HUD icons). By default it is cleared at load (stop 60), which removes the faint box around them; the pack's files are never changed |
 | `PS2TK_HD_MOVIE_DUMP=<folder>` | Save every movie that plays (picture and sound) as `<folder>\movie_NN_original.mkv` (lossless FFV1, 640x448 shown 4:3, 29.97 pictures/s, 48 kHz PCM; about 400 MB a minute). A movie cut short by closing the game stays `.part`. Subtitles are not in the file |
