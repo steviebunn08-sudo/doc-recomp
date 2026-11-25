@@ -189,6 +189,18 @@ namespace
         return best;
     }
 
+    // Stop 64: the field of view choices (% of the normal camera's width; aiming and the scope stay the game's own).
+    const int kFovLevels[] = {75, 80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150};
+    constexpr int kFovCount = static_cast<int>(std::size(kFovLevels));
+    int fovIndex(int pct) // the nearest level the list offers
+    {
+        int best = 0;
+        for (int i = 1; i < kFovCount; ++i)
+            if (std::abs(kFovLevels[i] - pct) < std::abs(kFovLevels[best] - pct))
+                best = i;
+        return best;
+    }
+
     struct Settings
     {
         bool showAtStart = true;
@@ -200,6 +212,7 @@ namespace
         int removeBlur = 0;                 // stop 51: 0 off, 1 the depth-of-field blur, 2 that and the glow
         int antiAlias = 0;                  // stop 63: 0 off, 1 FXAA, 2 supersampling 2x, 3 both (kAntiAlias)
         int sharpen = 0;                    // stop 63: AMD CAS sharpening, 0 (off) .. 100
+        int fov = 100;                      // stop 64: field of view of the normal camera, 75..150 %
         std::string kbm = "auto";           // stop 52: keyboard and mouse: auto (found when used) / off / on
         bool menuCompact = false;           // stop 49: the Insert menu as a side panel
         int menuOpacity = 65;               // stop 49: how solid the Insert menu's backgrounds are, 20..100 %
@@ -237,6 +250,7 @@ namespace
             else if (k == "remove_blur") s.removeBlur = v == "2" ? 2 : on ? 1 : 0;
             else if (k == "anti_aliasing") s.antiAlias = antiAliasFromName(v);
             else if (k == "sharpening") s.sharpen = std::clamp(std::atoi(v.c_str()), 0, 100);
+            else if (k == "fov") s.fov = std::clamp(std::atoi(v.c_str()), 75, 150);
             else if (k == "kbm") s.kbm = (v == "off" || v == "0") ? "off" : (v == "on" ? "on" : "auto");
             else if (k == "menu_compact") s.menuCompact = on;
             else if (k == "menu_opacity") s.menuOpacity = std::clamp(std::atoi(v.c_str()), 20, 100);
@@ -264,6 +278,7 @@ namespace
             << "remove_blur=" << s.removeBlur << "\n"
             << "anti_aliasing=" << kAntiAlias[std::clamp(s.antiAlias, 0, kAntiAliasCount - 1)][0] << "\n"
             << "sharpening=" << std::clamp(s.sharpen, 0, 100) << "\n"
+            << "fov=" << std::clamp(s.fov, 75, 150) << "\n"
             << "kbm=" << s.kbm << "\n"
             << "menu_compact=" << (s.menuCompact ? 1 : 0) << "\n"
             << "menu_opacity=" << s.menuOpacity << "\n"
@@ -311,6 +326,8 @@ namespace
             set("PS2TK_AA", kAntiAlias[std::clamp(s.antiAlias, 0, kAntiAliasCount - 1)][0]);
         if (s.sharpen)
             set("PS2TK_SHARPEN", std::to_string(std::clamp(s.sharpen, 0, 100)));
+        if (s.fov != 100)
+            set("PS2TK_FOV", std::to_string(std::clamp(s.fov, 75, 150)));
         if (const std::string t = texturesInUse(s); !t.empty())
             set("PS2TK_GS_TEXTURES", t);
     }
@@ -683,7 +700,7 @@ namespace
     enum : int
     {
         kDisplay = 101, kMonitor, kResolution, kWidescreen, kOsd, kBlur, kShowAtStart, kIsoText, kIsoBrowse, kTexText,
-        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kAntiAliasBox, kSharpenBox, kPlay = IDOK, kQuit = IDCANCEL
+        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kAntiAliasBox, kSharpenBox, kFovBox, kPlay = IDOK, kQuit = IDCANCEL
     };
 
     std::wstring shownPath(const std::string &p, const wchar_t *none) { return p.empty() ? std::wstring(none) : wide(p); }
@@ -722,6 +739,9 @@ namespace
         const LRESULT sh = SendDlgItemMessageW(ui.wnd, kSharpenBox, CB_GETCURSEL, 0, 0);
         if (sh >= 0 && sh < kSharpenCount && sh != sharpenIndex(s.sharpen)) // keeps a level set in settings.ini by hand
             s.sharpen = kSharpenLevels[sh];
+        const LRESULT fv = SendDlgItemMessageW(ui.wnd, kFovBox, CB_GETCURSEL, 0, 0);
+        if (fv >= 0 && fv < kFovCount && fv != fovIndex(s.fov)) // keeps a value set in settings.ini by hand
+            s.fov = kFovLevels[fv];
         s.widescreen = ui.checked[kWidescreen];
         s.osd = ui.checked[kOsd] ? (s.osd == 2 ? 2 : 1) : 0; // the Insert menu chooses compact or detailed
         s.removeBlur = !ui.checked[kBlur] ? 0 : (s.removeBlur ? s.removeBlur : 2); // both (playtester); keeps "depth blur" only from the Insert menu
@@ -954,7 +974,7 @@ namespace
         ui.font = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         ui.bold = CreateFontW(-px(24), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         const int w = px(600), labelW = px(110), field = px(450), x0 = px(20), x1 = x0 + labelW, rowH = px(36);
-        RECT frameRect{0, 0, w, px(640)}; // stop 63: two rows more (568 + 2 x 36)
+        RECT frameRect{0, 0, w, px(676)}; // stop 63: two rows more (568 + 2 x 36); stop 64: one more
         const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         AdjustWindowRectExForDpi(&frameRect, style, FALSE, 0, static_cast<UINT>(ui.dpi));
         RECT work{};
@@ -1039,6 +1059,17 @@ namespace
             SendMessageW(sharp, CB_ADDSTRING, 0,
                          reinterpret_cast<LPARAM>(wide(std::string(kSharpenLabels[i]) + (i ? ", AMD CAS" : "")).c_str()));
         SendMessageW(sharp, CB_SETCURSEL, sharpenIndex(s.sharpen), 0);
+        y += rowH;
+        // Stop 64: field of view (also a slider in the Insert menu's Graphics tab, live there).
+        label(L"Field of view");
+        HWND fovBox = combo(kFovBox);
+        for (int i = 0; i < kFovCount; ++i)
+        {
+            const int pct = kFovLevels[i];
+            const std::string text = std::to_string(pct) + "%" + (pct == 100 ? " (the original)" : pct < 100 ? " (narrower)" : " (wider)");
+            SendMessageW(fovBox, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(text).c_str()));
+        }
+        SendMessageW(fovBox, CB_SETCURSEL, fovIndex(s.fov), 0);
         y += rowH;
 
         // Files: the disc image and an HD texture pack (both chosen with Windows' own pickers).
@@ -1216,6 +1247,7 @@ Ps2tkMenuSettings ps2tkMenuSettingsLoad()
     m.removeBlur = s.removeBlur;
     m.antiAlias = std::clamp(s.antiAlias, 0, kAntiAliasCount - 1);
     m.sharpen = std::clamp(s.sharpen, 0, 100);
+    m.fov = std::clamp(s.fov, 75, 150);
     m.kbm = s.kbm == "off" ? 0 : 1;
     m.display = s.display == "window" ? 1 : 0;
     const std::vector<Monitor> list = monitors();
@@ -1252,6 +1284,7 @@ void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &m)
     s.removeBlur = std::clamp(m.removeBlur, 0, 2);
     s.antiAlias = std::clamp(m.antiAlias, 0, kAntiAliasCount - 1);
     s.sharpen = std::clamp(m.sharpen, 0, 100);
+    s.fov = std::clamp(m.fov, 75, 150);
     if (m.kbm == 0)
         s.kbm = "off";
     else if (s.kbm == "off")

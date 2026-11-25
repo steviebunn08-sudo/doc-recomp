@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <cmath>
 
 namespace dodpcsx2
 {
@@ -66,6 +67,64 @@ namespace
     constexpr uint32_t kFovWide = 0x3FC962FCu, kZoomWide = 0x42B40000u; // 1.5733, 90.0
 }
 
+// Stop 64: the game's camera sets its horizontal field of view (degrees, 73.5 for the normal camera) each frame with
+// 0x40C6A0 (one `swc1 $f12, 0x300($a0)` into the view at 0x4FAF50, so the word 0x4FB250). Replaced here so the FOV
+// setting can widen the normal camera. PS2TK_FOV_LOG=1 logs each value the game sends.
+// Seen in play64_1 (chapter 1): 73.5 the normal camera, 57 / 52 / 45 the closer aiming views, 37 / 25 the sniper
+// scope, 52 once at start. Only angles from kFovMinScaled up are widened, so aiming and the scope stay the game's own.
+// The setting is a percentage of the view's width (the tangent of half the angle): 100 % = the game's own.
+namespace
+{
+    bool g_fovLog = false;
+    float g_fovLastIn = -1.0f;
+    uint32_t g_fovLastRa = 0u;
+    std::atomic<int> g_fovPercent{100};
+    constexpr float kFovMinScaled = 60.0f;
+    constexpr int kFovMin = 75, kFovMax = 150;
+
+    float fovFor(float gameDegrees)
+    {
+        const int pct = g_fovPercent.load(std::memory_order_relaxed);
+        if (pct == 100 || !(gameDegrees >= kFovMinScaled) || gameDegrees >= 179.0f)
+            return gameDegrees;
+        constexpr float kRad = 3.14159265f / 180.0f;
+        const float half = std::atan(std::tan(gameDegrees * 0.5f * kRad) * static_cast<float>(pct) / 100.0f);
+        return std::fmin(2.0f * half / kRad, 170.0f);
+    }
+}
+
+void ps2tkFovSet(int percent)
+{
+    g_fovPercent.store(percent < kFovMin ? kFovMin : percent > kFovMax ? kFovMax : percent);
+}
+
+int ps2tkFovPercent()
+{
+    return g_fovPercent.load();
+}
+
+void ps2tk_fov_sub_0040C6A0(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+{
+    (void)runtime;
+    const float in = ctx->f[12];
+    const float out = fovFor(in);
+    if (g_fovLog && (std::fabs(in - g_fovLastIn) > 0.01f || GPR_U32(ctx, 31) != g_fovLastRa))
+    {
+        uint32_t cur = 0u;
+        std::memcpy(&cur, rdram + 0x4FB250u, 4);
+        float curF = 0.0f;
+        std::memcpy(&curF, &cur, 4);
+        std::fprintf(stderr, "[fov] game %.3f -> %.3f (ra 0x%X, view 0x%X, word was %.3f)\n", in, out, GPR_U32(ctx, 31),
+                     GPR_U32(ctx, 4), curF);
+        g_fovLastIn = in;
+        g_fovLastRa = GPR_U32(ctx, 31);
+    }
+    uint32_t bits = 0u;
+    std::memcpy(&bits, &out, 4);
+    WRITE32(ADD32(GPR_U32(ctx, 4), 768), bits);
+    ctx->pc = GPR_U32(ctx, 31);
+}
+
 // On by default since stop 48 (the playtester's choice); PS2TK_WIDESCREEN=off (or 0, 4:3) gives the original 4:3.
 // Read from the environment, so the GS set-up gets the same answer whichever is installed first.
 bool ps2tkWidescreenOn()
@@ -85,6 +144,15 @@ void ps2tkWidescreenInstall(PS2Runtime &runtime)
     g_aspect = on ? -1 : 0; // 4:3 is the GS's own shape: nothing to send until it changes
     if (runtime.hasFunction(kWideFunction))
         runtime.replaceFunction(kWideFunction, ps2tk_widescreen_sub_0040C570);
+    if (runtime.hasFunction(0x40C6A0u))
+        runtime.replaceFunction(0x40C6A0u, ps2tk_fov_sub_0040C6A0);
+    if (const char *v = std::getenv("PS2TK_FOV_LOG"))
+        g_fovLog = v[0] == '1';
+    if (const char *v = std::getenv("PS2TK_FOV"))
+        ps2tkFovSet(std::atoi(v));
+    if (g_fovPercent.load() != 100)
+        std::fprintf(stderr, "[fov] %d%% (normal camera %.1f -> %.1f degrees; aiming and the scope unchanged)\n",
+                     g_fovPercent.load(), 73.5f, fovFor(73.5f));
     std::fprintf(stderr, "[widescreen] %s\n", on ? "16:9 on (field of view from Gabominated's PCSX2 patch)" : "off (4:3)");
 }
 
@@ -107,6 +175,19 @@ void ps2tkWidescreenField()
         return;
     uint8_t *rdram = g_runtime->memory().getRDRAM();
     const bool wide = g_wide.load(std::memory_order_relaxed);
+    if (g_fovLog)
+    {
+        // Stop 64: the view's words as the game left them (0x2F4 base, 0x2F8 shape, 0x300 FOV degrees), on change.
+        static float last[3] = {-1.0f, -1.0f, -1.0f};
+        float now[3];
+        std::memcpy(now, rdram + 0x4FB244u, 8);
+        std::memcpy(&now[2], rdram + 0x4FB250u, 4);
+        if (std::fabs(now[0] - last[0]) > 0.001f || std::fabs(now[1] - last[1]) > 0.001f || std::fabs(now[2] - last[2]) > 0.01f)
+        {
+            std::fprintf(stderr, "[fov] vblank 2F4 %.4f 2F8 %.4f 300 %.3f\n", now[0], now[1], now[2]);
+            std::memcpy(last, now, sizeof(now));
+        }
+    }
     if (wide)
     {
         if (!g_originalsRead)

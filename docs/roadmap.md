@@ -314,8 +314,9 @@ Each stage is "done" when it has a checkable result, not just code.
   576-624, on some frames and not others. Neither causes it: the 4x capture without widescreen (mD) has the same steps at the same native columns (592,
   624), so it was there before stop 47; compare with the PCSX2 recording next (it may be in the original decode). The A/B
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
-- **Next (playtester's order, 2026-11-21, after stop 63; updated 2026-11-24), each in its own fresh session:** FOV
-  together with depth of field ("Option: depth of field" below; a different feature: FOV is how wide the camera
+- **Next (playtester's order, 2026-11-21, after stop 63; updated 2026-11-24), each in its own fresh session:** ~~FOV~~
+  (done in stop 64, below) together with depth of field ("Option: depth of field" below; still to do, in the same
+  session as FOV; a different feature: FOV is how wide the camera
   sees, depth of field blurs what is out of focus; plan: [plans/fov-and-depth-of-field.md](plans/fov-and-depth-of-field.md));
   then texture dumping (below; simpler to set up); then the Rogue Galaxy settings comparison (below; prepared in
   [plans/rogue-galaxy-comparison.md](plans/rogue-galaxy-comparison.md)); then **an installer and a proper launcher exe** (below).
@@ -328,6 +329,13 @@ Each stage is "done" when it has a checkable result, not just code.
   `installer/doc-recomp.iss`. **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
   installer; the revolver as Inno Setup's `WizardImageFile` (`installer_banner_*`) and the heads as its
   `WizardSmallImageFile` (`installer_small_*`), at 100 % and 250 %. All original art, made for the project.
+- **Done 2026-11-25 (stop 64, `runtime/widescreen.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`, `runtime/launcher.cpp`):**
+  ~~FOV~~. The camera sets its field of view in degrees each frame with 0x40C6A0 (`swc1 $f12, 0x300($a0)`, view
+  0x4FAF50, so the word 0x4FB250), now replaced. Seen in play64_1: 73.5 normal camera, 57 / 52 / 45 aiming views,
+  37 / 25 sniper scope, 52 once at start. Field of view 75-150 % scales tan(angle/2) for angles >= 60, so aiming and
+  the scope stay the game's own (the playtester's choice). Slider in Insert > Graphics (live), row in the settings
+  window; settings.ini `fov`, `PS2TK_FOV`, `PS2TK_FOV_LOG=1`. Approved in game. Differs from the plan (seen only after): a percentage, not
+  degrees, and no "Also in cutscenes" switch; a cutscene camera at 73.5 degrees would widen too (not checked).
 - **Done 2026-11-21 (stop 63, `runtime/pcsx2gs/pcsx2gs_glue.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
   `runtime/launcher.cpp`, `patches/pcsx2gs/0012`):** ~~FSR and anti-aliasing~~. Anti-aliasing (Off / FXAA /
   Supersampling 2x / both) and AMD CAS sharpening (Off / 25-100 %), PCSX2's own passes, in the settings window and

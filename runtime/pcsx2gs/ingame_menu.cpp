@@ -43,6 +43,8 @@ int ps2tkRemoveBlurLevel();
 void ps2tkImageSet(int antiAlias, int sharpen); // pcsx2gs_glue.cpp (stop 63)
 int ps2tkAntiAlias();
 int ps2tkSharpen();
+void ps2tkFovSet(int percent); // widescreen.cpp (stop 64)
+int ps2tkFovPercent();
 void ps2tkKbmSetMode(int mode);      // usb_hid_host.cpp (stop 52): 0 off, 1 auto, 2 always
 int ps2tkKbmMode();
 bool ps2tkWidescreenActive();
@@ -138,6 +140,7 @@ namespace
         ps2tkRemoveBlurSet(v.removeBlur);
         if (v.antiAlias != ps2tkAntiAlias() || v.sharpen != ps2tkSharpen())
             ps2tkImageSet(v.antiAlias, v.sharpen);
+        ps2tkFovSet(v.fov);
         if ((v.kbm != 0) != (ps2tkKbmMode() != 0))
             ps2tkKbmSetMode(v.kbm);
     }
@@ -233,6 +236,10 @@ namespace
         "Sharpens the finished picture with AMD FidelityFX CAS (contrast adaptive sharpening, as in PCSX2), the "
         "sharpening that AMD's FSR builds on. Good with FXAA or the game's soft look; too strong brings out the PS2's "
         "rough textures.\n\nChanges at once.";
+    const char *const kHelpFov =
+        "How much of the world the normal camera shows. 100% is the game's own view; higher shows more around "
+        "Vincent, lower brings the camera's view in closer.\n\nAiming and the sniper scope keep the game's own "
+        "zoom.\n\nWorks with widescreen on or off. Changes at once.";
     const char *const kHelpStats =
         "Speed numbers at the top of the screen. Compact: frames per second, frame time, CPU use and sound gaps. "
         "Detailed adds a second row of numbers for testing.\n\nF1 switches between off, compact and detailed while "
@@ -312,6 +319,19 @@ namespace
             v.sharpen = sharpLevels[sharpNow];
             applyLive(v);
         }
+        ui->spacing();
+        if (g_focusRow == g_row++)
+        {
+            ui->focus_next();
+            g_focusRow = -1;
+        }
+        v.fov = std::clamp(v.fov, 75, 150);
+        if (ui->slider("Field of view", &v.fov, 75, 150, 5, "%d%%"))
+        {
+            g_dirty = true;
+            applyLive(v);
+        }
+        inHand(ui, "Field of view", kHelpFov);
     }
 
     void drawInterface(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
@@ -667,6 +687,7 @@ namespace
         loaded.removeBlur = ps2tkRemoveBlurLevel();
         loaded.antiAlias = ps2tkAntiAlias();
         loaded.sharpen = ps2tkSharpen();
+        loaded.fov = ps2tkFovPercent();
         loaded.kbm = ps2tkKbmMode() != 0 ? 1 : 0;
         ps2tkHdMovieCounts(g_moviesSaved, g_moviesHd);
         g_values = loaded;
