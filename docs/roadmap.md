@@ -311,7 +311,15 @@ Each stage is "done" when it has a checkable result, not just code.
 - **Next (playtester's order, 2026-11-21, after stop 63; updated 2026-11-24), each in its own fresh session:** FOV
   together with depth of field ("Option: depth of field" below; a different feature: FOV is how wide the camera
   sees, depth of field blurs what is out of focus); then texture dumping (below; simpler to set up); then the Rogue
-  Galaxy settings comparison (below).
+  Galaxy settings comparison (below); then **an installer and a proper launcher exe** (below).
+- **Planned (Armored Wheels, 2026-11-24), after the Rogue Galaxy comparison: an installer and a proper exe that
+  needs no PowerShell.** Today setup and build run through `scripts\setup_windows.ps1` and the other `.ps1` scripts.
+  Players should get a normal Windows installer (or the small builder from item 8) and a real `.exe` that does the
+  setup itself (find and check the ISO, fetch, recompile, build, launch) with its own window and progress, no
+  PowerShell window, execution-policy prompt or script to run by hand. The `.ps1` scripts can stay for development.
+  **With an icon:** the Cerberus relief charm (see "Icon" in item 8), embedded in the exe and the installer as a
+  multi-size `.ico`. Armored Wheels has a charm image in mind; the icon that ships in the repo must be original art
+  (our own drawing, not the game's texture or a copy of it), so check where that image comes from before using it.
 - **Done 2026-11-21 (stop 63, `runtime/pcsx2gs/pcsx2gs_glue.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
   `runtime/launcher.cpp`, `patches/pcsx2gs/0012`):** ~~FSR and anti-aliasing~~. Anti-aliasing (Off / FXAA /
   Supersampling 2x / both) and AMD CAS sharpening (Off / 25-100 %), PCSX2's own passes, in the settings window and
@@ -420,7 +428,12 @@ Each stage is "done" when it has a checkable result, not just code.
   Anon, swosho, June 2023) for the US disc and the International version. The launcher should accept a list of
   known-good hashes, including the undubbed US ISO, once we confirm the patch leaves the executable unchanged.
   The International version (Japanese disc, different executable) is a later, separate target.
-- **Option: depth of field** (playtester wish, 2026-11-04): a post-processing pass in the GPU renderer (needs
+- **Option: depth of field** (playtester wish, 2026-11-04; planned together with FOV, see "Next").
+  **One setting, agreed 2026-11-24:** "Depth of field" with **Original** (the game's own blur, what "Remove blur"
+  keeps today), **Off** (no blur at all) and **Custom** (the port's own pass below, with its strength slider and
+  "cutscenes only" / "always"). It replaces "Remove blur" in the settings window and Insert > Graphics, so there are
+  no two blur options working against each other; the glow stays its own on/off switch, and old `settings.ini`
+  values carry over. Custom: a post-processing pass in the GPU renderer (needs
   PCSX2's hardware GS for the depth buffer), tuned once to DoC's depth range, applied before the HUD so
   subtitles / crosshair / menus stay sharp. Optional and off by default, in the settings: an on/off toggle,
   a **strength slider** (how much blur), and modes "cutscenes only" and "always" (focus on what the crosshair
