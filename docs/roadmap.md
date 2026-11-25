@@ -308,7 +308,9 @@ Each stage is "done" when it has a checkable result, not just code.
   576-624, on some frames and not others. Neither causes it: the 4x capture without widescreen (mD) has the same steps at the same native columns (592,
   624), so it was there before stop 47; compare with the PCSX2 recording next (it may be in the original decode). The A/B
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
-- **Next (playtester's order, 2026-11-21, after stop 63), each in its own fresh session:** FOV; then the Rogue
+- **Next (playtester's order, 2026-11-21, after stop 63; updated 2026-11-24), each in its own fresh session:** FOV
+  together with depth of field ("Option: depth of field" below; a different feature: FOV is how wide the camera
+  sees, depth of field blurs what is out of focus); then texture dumping (below; simpler to set up); then the Rogue
   Galaxy settings comparison (below).
 - **Done 2026-11-21 (stop 63, `runtime/pcsx2gs/pcsx2gs_glue.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
   `runtime/launcher.cpp`, `patches/pcsx2gs/0012`):** ~~FSR and anti-aliasing~~. Anti-aliasing (Off / FXAA /
@@ -424,7 +426,7 @@ Each stage is "done" when it has a checkable result, not just code.
   a **strength slider** (how much blur), and modes "cutscenes only" and "always" (focus on what the crosshair
   points at, so aiming isn't hurt). A ReShade route on the DX11 renderer is a
   cheaper first experiment.
-- **Planned: texture dumping** (asked 2026-11-24; **next up, aiming for a pre-release on 2026-11-25**): save the textures the game draws, from the player's own disc,
+- **Planned: texture dumping** (asked 2026-11-24; after FOV and depth of field, before the Rogue Galaxy comparison, see "Next" above): save the textures the game draws, from the player's own disc,
   to a folder of the port's (`SLUS-21419\dumps\`, named by PCSX2's texture hash), so players and pack makers can
   make or fix HD textures, including the ones a pack does not cover. **The HD textures are never put inside an
   emulator:** the port loads them itself from its own texture folder (`PS2TK_GS_TEXTURES`). They only use the
