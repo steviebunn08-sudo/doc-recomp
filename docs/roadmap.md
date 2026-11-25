@@ -25,6 +25,9 @@ Each stage is "done" when it has a checkable result, not just code.
    Wishlist (2026-10-30), roughly cheapest first:
    - **Quality control (Armored Wheels, 2026-11-11).** A code-cleaning pass after each chapter's problems are
      cleared; weight trimming (smaller exe and generated code, unused debug paths) only once the whole game is done.
+     **The weight trim is the last step before the pre-alpha release** (2026-11-25): after every feature stop, take
+     out code that no longer works or is unused and bring the file size down. Checklist:
+     [plans/README.md](plans/README.md#last-step-before-the-pre-alpha-release-weight-trim).
    - **Performance stats box as a setting (Armored Wheels, 2026-11-11).** The corner stats box built for testing
      (`PS2TK_OSD=1`, F9) becomes an option in the settings GUI of the release.
    - **Settings window: started in stop 48** (`runtime/launcher.cpp`, playtester-approved): display, screen

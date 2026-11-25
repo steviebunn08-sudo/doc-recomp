@@ -12,6 +12,25 @@ section you need instead of reading them whole.
 | Texture dumping | [texture-dumping.md](texture-dumping.md) | Turn on PCSX2's texture dump in `pcsx2gs.dll`'s config; check a dumped file replaces itself |
 | Rogue Galaxy comparison | [rogue-galaxy-comparison.md](rogue-galaxy-comparison.md) | Vsync choice, fullscreen key, volume (items 1, 7, 2) |
 | Installer + launcher | [installer-and-launcher.md](installer-and-launcher.md) | The llvm-mingw spike (option A) |
+| **Weight trim (last, before pre-alpha)** | Below | Only once everything above is done and the game plays through |
+
+## Last step before the pre-alpha release: weight trim
+
+Armored Wheels' rule (2026-11-11, again 2026-11-25): the final pass before releasing to pre-alpha, after every
+feature stop. Nothing new goes in; things only come out.
+
+- **Dead code:** take out what no longer works or is no longer used: switches that do nothing in this port (the
+  README's "Does nothing in this port" `DOD_*` rows, e.g. `DOD_IPU_REPORT`), the old software GS path if PCSX2's GS
+  fully replaced it (`PS2TK_GS=soft`, kept only for comparisons), one-off diagnostics added for a single stop
+  (`*_diag` files, dump switches no longer needed), and patches superseded by later ones.
+- **File size:** a smaller exe and download: release build settings (optimisation, link-time code generation,
+  stripped symbols with a separate `.pdb` kept for crash reports), only the DLLs the game loads, no test or debug
+  files in the release folder. Measure the exe, the DLLs and the generated code before and after.
+- **Keep:** anything a player or the playtester still uses, and the debug switches useful for bug reports (logs,
+  the stats banner). When unsure, ask before removing.
+- **Check after:** a full clean build from the installer, then the title, chapter 1 and a chapter 2 save, so the
+  trim broke nothing.
+- Then update the README (remove the rows for what was taken out) and the roadmap's "Quality control" entry.
 
 ## Where things are
 
