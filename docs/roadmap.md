@@ -321,7 +321,8 @@ Each stage is "done" when it has a checkable result, not just code.
   Players should get a normal Windows installer (or the small builder from item 8) and a real `.exe` that does the
   setup itself (find and check the ISO, fetch, recompile, build, launch) with its own window and progress, no
   PowerShell window, execution-policy prompt or script to run by hand. The `.ps1` scripts can stay for development.
-  **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
+  **Plan and a draft Inno Setup script:** [plans/installer-and-launcher.md](plans/installer-and-launcher.md),
+  `installer/doc-recomp.iss`. **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
   installer; the revolver as Inno Setup's `WizardImageFile` (`installer_banner_*`) and the heads as its
   `WizardSmallImageFile` (`installer_small_*`), at 100 % and 250 %. All original art, made for the project.
 - **Done 2026-11-21 (stop 63, `runtime/pcsx2gs/pcsx2gs_glue.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
@@ -454,7 +455,8 @@ Each stage is "done" when it has a checkable result, not just code.
   (its "Dump Textures" / "Dump Mipmaps" / "Dump FMV textures" options): check it works through our `pcsx2gs.dll`,
   that the hashes match what `PS2TK_GS_TEXTURES` loads (a dumped texture dropped back in must replace itself), and
   that dumping does not drop the frame rate (write files off the game thread). Off by default; nothing dumped is
-  ever committed or shared. It is the first step of "make HD textures locally" below.
+  ever committed or shared. It is the first step of "make HD textures locally" below. Plan, upscaler licences and the README
+  section ready to paste: [plans/texture-dumping.md](plans/texture-dumping.md).
   **The dumper saves the original textures, not HD ones:** the player (or a pack maker) upscales them with a tool
   of their choice. **When it ships, the README gets an "HD textures" section** (after "HD movies"): how to dump,
   upscale and drop the results into the texture folder, with **upscaler suggestions** (check each tool's and

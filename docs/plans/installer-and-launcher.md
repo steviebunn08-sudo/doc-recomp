@@ -1,0 +1,69 @@
+# Plan: installer and a launcher exe without PowerShell
+
+Prepared 2026-11-25 without the PC. Comes after the Rogue Galaxy comparison in the roadmap's "Next" list. Draft
+installer script: [`installer/doc-recomp.iss`](../../installer/doc-recomp.iss) (Inno Setup 6, not yet compiled).
+
+## Goal
+
+A player downloads one `DoC-Recomp-Setup.exe`, clicks through a wizard with our art, points it at their ISO, and
+gets a desktop shortcut. The first start builds the game with a progress window; every later start shows the
+settings window and plays. No PowerShell window, no execution-policy prompt, no Visual Studio install by hand.
+
+## The pieces
+
+1. **Installer** (Inno Setup, free; script drafted): installs into `%LOCALAPPDATA%\Programs\DoC Recomp` without
+   admin rights (the build writes into the folder, so never Program Files), asks for the ISO on its own page, writes
+   it to `settings.ini`, makes Start menu and desktop shortcuts, starts the first build at the end. Uninstall removes
+   what the build made and asks before deleting saves, settings, texture packs and HD movies. Uses
+   `assets/branding/`: the revolver on the welcome and finish pages, the head in the corner, `app_icon.ico`.
+2. **`DoC Recomp.exe`, the launcher** (new, small, native Win32 C++): on start, if the game is not built, it runs the
+   build itself with a window showing the step, a progress bar and the last lines of the log; otherwise it shows the
+   existing settings window (`runtime/launcher.cpp`, moved into this exe) and starts `doc_recomp.exe`. The `.ps1`
+   scripts stay for development.
+3. **The build steps the launcher runs** (today's `setup_windows.ps1`, in C++): check the disc (SLUS-21419, by the
+   boot executable's hash: `runtime/iso9660.cpp` already reads the ISO), extract the executable, run the recompiler,
+   compile, link. Each step as a hidden child process (`CreateProcess` with `CREATE_NO_WINDOW`), output into
+   `install.log`, resumable (a step that finished is skipped), a clear message when one fails.
+
+## The big decision: what compiles the game on the player's PC
+
+Today the build needs Visual Studio's C++ tools, which players should not have to install by hand. Two ways:
+
+**A. Ship the parts that hold no game code prebuilt; compile only the game with a portable compiler.** The release
+zip carries `pcsx2gs.dll` (already a DLL with a C interface, `runtime/pcsx2gs/pcsx2gs_api.h`), the recompiler, and
+kzvu / kzipu (today static MSVC `.lib`s, so they would become DLLs with C interfaces too). On the player's PC only
+the generated game code and the thin runtime are compiled, with **llvm-mingw** (clang, free to redistribute or to
+download), CMake and Ninja, downloaded into the game's folder and checked by SHA-256. **Rogue Galaxy Recompiled does
+exactly this** (`tools/install/install.ps1`: llvm-mingw, standalone Python, MinGit, CMake, Ninja, about 300 MB, pinned
+URLs and hashes; it is also on PS2Recomp, so PS2Recomp's runtime is known to build with llvm-mingw). Smaller
+download, faster build (PCSX2 is not rebuilt), no Microsoft licence questions.
+
+**B. Install Microsoft's Build Tools for the player.** The launcher downloads `vs_BuildTools.exe` and runs it with
+the C++ workload, quiet. Works with today's build unchanged, but it is a 2-6 GB install into Windows, needs admin
+rights, and puts Microsoft's licence in front of the player.
+
+**Suggested: A**, with a spike first (one session on the PC):
+1. Build `doc_recomp.exe` with llvm-mingw against a prebuilt `pcsx2gs.dll`. Things likely to need fixing: MSVC-only
+   code in `runtime/` (`__cdecl` casts, `<intrin.h>`, `#pragma comment(lib, ...)`), and kzvu / kzipu as DLLs.
+2. Compare speed with the MSVC build (title, Kalm, a heavy fight): clang should be close; if it is clearly slower,
+   reconsider.
+3. If the spike fails, fall back to B for the first release.
+
+## Steps once decided (for the PC session)
+
+1. Release build: a script that fills `installer\payload\` (launcher, DLLs, recompiler, build files, `LICENSE`,
+   third-party licences).
+2. The launcher's build window and its steps, moved from `setup_windows.ps1`.
+3. `iscc installer\doc-recomp.iss`; install on the playtester's PC and on a clean Windows (a VM, or a second user
+   account), with a path with spaces in it.
+4. Later: the auto-update and "Add to Steam" items in the roadmap plug into the same launcher.
+
+## Things to check in the draft script
+
+- `WizardImageFile` with two files (100 % and 250 %): Inno Setup 6 takes a comma-separated list. Check that the
+  installed Inno version does.
+- `[INI]` writes `iso=` under a `[doc]` section. `runtime/launcher.cpp` skips lines without `=` and reads `iso=`
+  wherever it is, so this should work; if the launcher ever rewrites the file, the section line goes, which is fine.
+- `AppId` is new and fixed: never change it, or upgrades install side by side.
+- Unsigned installers trigger SmartScreen ("Windows protected your PC"). Code signing costs money; for a
+  pre-release, say so in the README.
