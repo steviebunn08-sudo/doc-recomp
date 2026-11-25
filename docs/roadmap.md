@@ -88,7 +88,10 @@ Each stage is "done" when it has a checkable result, not just code.
      icons/title art read from the user's ISO at runtime.
    - **Icon: the Cerberus charm** from Vincent's gun. The icon embedded in the
      exe ships in the repo, so it must be original art: our own three-headed-dog
-     charm (SVG → multi-size `.ico`), not traced from the game. At runtime the
+     charm (SVG → multi-size `.ico`), not traced from the game. **Made 2026-11-25:** `assets/branding/` (three
+     snarling heads on a spiked iron medallion, in the game's crimson, black, gunmetal and brass; `app_icon.ico`),
+     plus a triple-barrel revolver for the installer's large wizard image. Chosen split: heads = icon, revolver =
+     installer art. At runtime the
      launcher can use the real charm texture read from the user's ISO for the
      window/taskbar icon and the Steam shortcut icon.
    - **Fullscreen**: borderless works and is the default since stop 48 (`PS2TK_DISPLAY`, stop 47; black-with-focus
@@ -317,9 +320,9 @@ Each stage is "done" when it has a checkable result, not just code.
   Players should get a normal Windows installer (or the small builder from item 8) and a real `.exe` that does the
   setup itself (find and check the ISO, fetch, recompile, build, launch) with its own window and progress, no
   PowerShell window, execution-policy prompt or script to run by hand. The `.ps1` scripts can stay for development.
-  **With an icon:** the Cerberus relief charm (see "Icon" in item 8), embedded in the exe and the installer as a
-  multi-size `.ico`. Armored Wheels has a charm image in mind; the icon that ships in the repo must be original art
-  (our own drawing, not the game's texture or a copy of it), so check where that image comes from before using it.
+  **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
+  installer; the revolver as Inno Setup's `WizardImageFile` (`installer_banner_*`) and the heads as its
+  `WizardSmallImageFile` (`installer_small_*`), at 100 % and 250 %. All original art, made for the project.
 - **Done 2026-11-21 (stop 63, `runtime/pcsx2gs/pcsx2gs_glue.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
   `runtime/launcher.cpp`, `patches/pcsx2gs/0012`):** ~~FSR and anti-aliasing~~. Anti-aliasing (Off / FXAA /
   Supersampling 2x / both) and AMD CAS sharpening (Off / 25-100 %), PCSX2's own passes, in the settings window and
