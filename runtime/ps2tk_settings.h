@@ -11,7 +11,9 @@ struct Ps2tkMenuSettings
     bool compact = false;               // the menu as a side panel (on) or over the whole screen (off)
     int opacity = 65;                   // how solid the menu's backgrounds are, 20..100 %
     bool saveMovies = false;            // stop 50: save each movie as it plays (movies_original), from the next movie
-    int removeBlur = 0;                 // stop 51: 0 off, 1 the depth-of-field blur, 2 that and the glow
+    int dof = 0;                        // stop 64: depth of field: 0 the game's, 1 off, 2 custom (was stop 51's remove_blur)
+    int dofStrength = 50;               // stop 64: Custom's strength of the gameplay blur, 0..100 % of the game's
+    bool glow = true;                   // stop 64: the game's glow around bright lights (remove_blur=2 turned it off)
     int kbm = 1;                        // stop 52: keyboard and mouse (the game's own USB support): 0 off, 1 auto
     int antiAlias = 0;                  // stop 63: 0 off, 1 FXAA, 2 supersampling 2x, 3 supersampling 2x and FXAA
     int sharpen = 0;                    // stop 63: AMD CAS sharpening strength, 0 (off) .. 100

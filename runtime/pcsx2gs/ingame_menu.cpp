@@ -38,8 +38,10 @@
 #include <vector>
 
 void ps2tkWidescreenSet(bool on); // widescreen.cpp
-void ps2tkRemoveBlurSet(int level); // dod_pcsx2_gs.cpp (stop 51)
-int ps2tkRemoveBlurLevel();
+void ps2tkDofSet(int dof, int strength, bool glow); // dod_pcsx2_gs.cpp (stops 51 and 64)
+int ps2tkDof();
+int ps2tkDofStrength();
+bool ps2tkGlow();
 void ps2tkImageSet(int antiAlias, int sharpen); // pcsx2gs_glue.cpp (stop 63)
 int ps2tkAntiAlias();
 int ps2tkSharpen();
@@ -139,7 +141,7 @@ namespace
         ps2tkWidescreenSet(v.widescreen);
         g_ps2tkOsdWant.store(v.osd);
         ps2tkHdMovieSaveSet(v.saveMovies);
-        ps2tkRemoveBlurSet(v.removeBlur);
+        ps2tkDofSet(v.dof, v.dofStrength, v.glow);
         if (v.antiAlias != ps2tkAntiAlias() || v.sharpen != ps2tkSharpen())
             ps2tkImageSet(v.antiAlias, v.sharpen);
         ps2tkFovSetTenths(v.fov);
@@ -226,10 +228,17 @@ namespace
         "replaces it.\n\nUpscale the saved movies with the Upscale button in the settings window before the game (or "
         "any video upscaler) and the game plays the HD versions from \"movies_hd\" in their place.\n\nChanges from "
         "the next movie.";
-    const char *const kHelpBlur =
-        "Turns off the game's own soft-focus effects for a sharper picture.\n\nDepth blur: the depth-of-field blur that "
-        "softens distant things. And glow: also the soft glow around bright lights.\n\nThe blur also hid some of the "
-        "PS2's rough edges in the distance. Changes at once.";
+    const char *const kHelpDof =
+        "The game's own depth of field: the blur that softens distant things in play and what is out of focus in the "
+        "in-engine cutscenes.\n\nOriginal: as on the PS2. Off: no blur, a sharper picture (the blur also hid some of the "
+        "PS2's rough edges in the distance). Custom: the blur in play at the strength below, 0 to 100% of the game's; "
+        "cutscenes keep the game's own blur (it is set per pixel there, which cannot be scaled).\n\nChanges at once.";
+    const char *const kHelpDofStrength =
+        "How strong the blur in play is with Depth of field on Custom: 100% is the game's own, 0% none. Cutscenes keep "
+        "the game's. Changes at once.";
+    const char *const kHelpGlow =
+        "The game's soft glow around bright lights and shiny things.\n\nOn: as on the PS2. Off: a plainer, sharper "
+        "picture. Changes at once.";
     const char *const kHelpAntiAlias =
         "Smooths the jagged edges of 3D objects.\n\nFXAA: a quick filter over the finished picture; edges are smoother "
         "but the picture gets a little soft. Supersampling 2x: the game is drawn at twice the resolution and shrunk to "
@@ -305,8 +314,29 @@ namespace
             ui->note(line);
         }
         ui->spacing();
-        static const char *const blur[] = {"Off (the original look)", "Depth blur", "Depth blur and glow"};
-        if (choose(ui, "Remove blur", v.removeBlur, blur, 3, kHelpBlur))
+        static const char *const dof[] = {"Original (the game's own)", "Off (no blur)", "Custom (choose the strength)"};
+        v.dof = std::clamp(v.dof, 0, 2);
+        if (choose(ui, "Depth of field", v.dof, dof, 3, kHelpDof))
+            applyLive(v);
+        if (v.dof == 2)
+        {
+            if (g_focusRow == g_row++)
+            {
+                ui->focus_next();
+                g_focusRow = -1;
+            }
+            int strength = std::clamp(v.dofStrength, 0, 100) / 5;
+            char strengthLabel[32];
+            std::snprintf(strengthLabel, sizeof(strengthLabel), "%d%%%%%s", strength * 5, strength == 20 ? " (the game's)" : strength == 0 ? " (none)" : "");
+            if (ui->slider("Blur strength", &strength, 0, 20, 1, strengthLabel))
+            {
+                v.dofStrength = strength * 5;
+                g_dirty = true;
+                applyLive(v);
+            }
+            inHand(ui, "Blur strength", kHelpDofStrength);
+        }
+        if (chooseBool(ui, "Glow", v.glow, "Off", "On (the game's own)", kHelpGlow))
             applyLive(v);
         ui->spacing();
         static const char *const aa[] = {"Off", "FXAA", "Supersampling 2x", "Supersampling 2x and FXAA"};
@@ -698,7 +728,9 @@ namespace
         loaded.widescreen = ps2tkWidescreenActive();
         loaded.osd = g_ps2tkOsdShown.load();
         loaded.saveMovies = ps2tkHdMovieSaving();
-        loaded.removeBlur = ps2tkRemoveBlurLevel();
+        loaded.dof = ps2tkDof();
+        loaded.dofStrength = ps2tkDofStrength();
+        loaded.glow = ps2tkGlow();
         loaded.antiAlias = ps2tkAntiAlias();
         loaded.sharpen = ps2tkSharpen();
         loaded.fov = ps2tkFovTenths();

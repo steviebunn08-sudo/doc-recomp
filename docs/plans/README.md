@@ -8,7 +8,6 @@ section you need instead of reading them whole.
 
 | Stop | Plan | First thing to do |
 |---|---|---|
-| FOV + depth of field | [fov-and-depth-of-field.md](fov-and-depth-of-field.md) | Log 0x4FB248 / 0x4FB250 while walking, aiming, in a cutscene; find their reads in `generated/` |
 | Texture dumping | [texture-dumping.md](texture-dumping.md) | Turn on PCSX2's texture dump in `pcsx2gs.dll`'s config; check a dumped file replaces itself |
 | Rogue Galaxy comparison | [rogue-galaxy-comparison.md](rogue-galaxy-comparison.md) | Vsync choice, fullscreen key, volume (items 1, 7, 2) |
 | Bug reports (with the comparison stop, or right after) | [bug-reports.md](bug-reports.md) | `last-run.log` next to the exe, then the 5-second rolling capture |
@@ -38,7 +37,7 @@ feature stop. Nothing new goes in; things only come out.
 | What | Where |
 |---|---|
 | Widescreen / the FOV values | `runtime/widescreen.cpp` |
-| Remove blur (game's DoF and glow) | `patches/pcsx2gs/0006-skip-dirge-post-effects.patch`, `ps2tkRemoveBlurSet` in `runtime/pcsx2gs/dod_pcsx2_gs.cpp` |
+| Depth of field and glow (the game's) | `patches/pcsx2gs/0006-skip-dirge-post-effects.patch`, `0013-dirge-dof-strength.patch`, `ps2tkDofSet` in `runtime/pcsx2gs/dod_pcsx2_gs.cpp` |
 | Settings window, `settings.ini` | `runtime/launcher.cpp` |
 | Insert menu | `runtime/pcsx2gs/ingame_menu.cpp` |
 | Live graphics options (AA, sharpening) | `patches/pcsx2gs/0012-live-image-options.patch`, `runtime/pcsx2gs/pcsx2gs_glue.cpp` |

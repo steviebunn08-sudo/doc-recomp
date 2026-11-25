@@ -65,8 +65,10 @@ namespace dodpcsx2
     bool rawSuppressed() { return t_suppress != 0; }
 }
 
-void ps2tkRemoveBlurSet(int level); // stop 51, below
-int ps2tkRemoveBlurLevel();
+void ps2tkDofSet(int dof, int strength, bool glow); // stops 51 and 64, below
+int ps2tkDof();
+int ps2tkDofStrength();
+bool ps2tkGlow();
 void ps2tkKbmHostTick(void *childHwnd); // usb_hid_host.cpp (stop 52)
 void ps2tkPromptsTick();                 // button_prompts.cpp (stop 57)
 
@@ -357,7 +359,7 @@ namespace dodpcsx2
                         std::memory_order_release);
         g_dodCapture.store(reinterpret_cast<Pcsx2GsDodCaptureFn>(GetProcAddress(module, "pcsx2gs_dod_capture")),
                            std::memory_order_release);
-        ::ps2tkRemoveBlurSet(::ps2tkRemoveBlurLevel()); // stop 51: the starting "Remove blur" choice
+        ::ps2tkDofSet(::ps2tkDof(), ::ps2tkDofStrength(), ::ps2tkGlow()); // stops 51 and 64: the starting choice
         if (!g_api || !g_gifPath)
         {
             std::fprintf(stderr, "[pcsx2-gs] pcsx2gs.dll lacks pcsx2gs_get_api v%u / pcsx2gs_gif_path; using the CPU raster\n",
@@ -1384,41 +1386,71 @@ namespace dodpcsx2
     }
 }
 
-// Stop 51: "Remove blur" (settings window, Insert menu, PS2TK_REMOVE_BLUR=off|on|all): the game's own full-screen
-// passes, skipped in PCSX2's GS (patches/pcsx2gs/0006): 0 none, 1 the depth-of-field blur, 2 that and the glow.
+// Stop 51 "Remove blur", stop 64 "Depth of field" and "Glow" (settings window, Insert menu): the game's own
+// full-screen passes in PCSX2's GS (patches/pcsx2gs/0006 skips them, 0013 sets the gameplay blur's strength).
+// dof 0 the game's, 1 off, 2 custom (the gameplay blur at strength %, the cutscene blur as the game's).
+// PS2TK_DOF=original|off|custom, PS2TK_DOF_STRENGTH=0..100, PS2TK_GLOW=on|off; PS2TK_REMOVE_BLUR=on|all still works.
 namespace
 {
     using PostEffectsFn = void(__cdecl *)(uint32_t off);
-    std::atomic<int> g_removeBlur{[]
-                                  {
-                                      const char *v = std::getenv("PS2TK_REMOVE_BLUR");
-                                      if (!v || !*v || !std::strcmp(v, "0") || !std::strcmp(v, "off"))
-                                          return 0;
-                                      return (!std::strcmp(v, "2") || !std::strcmp(v, "all")) ? 2 : 1;
-                                  }()};
+    using DofStrengthFn = void(__cdecl *)(uint32_t percent);
+    bool envIs(const char *name, const char *a, const char *b)
+    {
+        const char *v = std::getenv(name);
+        return v && (!std::strcmp(v, a) || !std::strcmp(v, b));
+    }
+    int dofAtStart()
+    {
+        int dof = (envIs("PS2TK_REMOVE_BLUR", "on", "1") || envIs("PS2TK_REMOVE_BLUR", "all", "2")) ? 1 : 0;
+        if (envIs("PS2TK_DOF", "off", "1"))
+            dof = 1;
+        else if (envIs("PS2TK_DOF", "custom", "2"))
+            dof = 2;
+        else if (envIs("PS2TK_DOF", "original", "0"))
+            dof = 0;
+        return dof;
+    }
+    std::atomic<int> g_dof{dofAtStart()};
+    std::atomic<int> g_dofStrength{[]
+                                   {
+                                       const char *v = std::getenv("PS2TK_DOF_STRENGTH");
+                                       const int s = v && *v ? std::atoi(v) : 50;
+                                       return s < 0 ? 0 : (s > 100 ? 100 : s);
+                                   }()};
+    std::atomic<bool> g_glow{!envIs("PS2TK_REMOVE_BLUR", "all", "2") && !envIs("PS2TK_GLOW", "off", "0")};
 }
 
-void ps2tkRemoveBlurSet(int level)
+void ps2tkDofSet(int dof, int strength, bool glow)
 {
-    level = level < 0 ? 0 : (level > 2 ? 2 : level);
-    g_removeBlur.store(level);
-    static PostEffectsFn fn = nullptr; // looked up once the DLL is in (the bridge calls this again after loading it)
-    if (!fn)
-        if (HMODULE m = GetModuleHandleA("pcsx2gs.dll"))
-            fn = reinterpret_cast<PostEffectsFn>(GetProcAddress(m, "pcsx2gs_doc_post_effects"));
-    if (fn)
-        fn(level == 0 ? 0u : (level == 1 ? 1u : 3u));
+    dof = dof < 0 ? 0 : (dof > 2 ? 2 : dof);
+    strength = strength < 0 ? 0 : (strength > 100 ? 100 : strength);
+    g_dof.store(dof);
+    g_dofStrength.store(strength);
+    g_glow.store(glow);
+    static PostEffectsFn skip = nullptr; // looked up once the DLL is in (the bridge calls this again after loading it)
+    static DofStrengthFn power = nullptr;
+    if (HMODULE m = (!skip || !power) ? GetModuleHandleA("pcsx2gs.dll") : nullptr)
+    {
+        skip = reinterpret_cast<PostEffectsFn>(GetProcAddress(m, "pcsx2gs_doc_post_effects"));
+        power = reinterpret_cast<DofStrengthFn>(GetProcAddress(m, "pcsx2gs_doc_dof_strength"));
+    }
+    if (skip)
+        skip((dof == 1 ? 1u : 0u) | (glow ? 0u : 2u));
+    if (power)
+        power(dof == 2 ? static_cast<uint32_t>(strength) : 100u);
     static int logged = -1;
-    if (logged != level)
-        std::fprintf(stderr, "[pcsx2-gs] remove blur: %s%s\n", level == 0 ? "off" : (level == 1 ? "depth blur" : "depth blur and glow"),
-                     fn ? "" : " (pcsx2gs.dll lacks pcsx2gs_doc_post_effects)");
-    logged = level;
+    const int key = dof | (strength << 2) | (glow ? 1 << 10 : 0);
+    if (logged != key)
+        std::fprintf(stderr, "[pcsx2-gs] depth of field: %s, glow %s%s\n",
+                     dof == 0 ? "the game's" : dof == 1 ? "off" : (std::to_string(strength) + "% in gameplay (cutscenes the game's)").c_str(),
+                     glow ? "on" : "off",
+                     !skip ? " (pcsx2gs.dll lacks pcsx2gs_doc_post_effects)" : (!power && dof == 2) ? " (pcsx2gs.dll lacks pcsx2gs_doc_dof_strength)" : "");
+    logged = key;
 }
 
-int ps2tkRemoveBlurLevel()
-{
-    return g_removeBlur.load();
-}
+int ps2tkDof() { return g_dof.load(); }
+int ps2tkDofStrength() { return g_dofStrength.load(); }
+bool ps2tkGlow() { return g_glow.load(); }
 
 #else // not Windows: the CPU raster only
 
@@ -1456,7 +1488,9 @@ namespace dodpcsx2
     void menuInput(uint32_t, uint32_t, float) {}
 }
 
-void ps2tkRemoveBlurSet(int) {}
-int ps2tkRemoveBlurLevel() { return 0; }
+void ps2tkDofSet(int, int, bool) {}
+int ps2tkDof() { return 0; }
+int ps2tkDofStrength() { return 50; }
+bool ps2tkGlow() { return true; }
 
 #endif

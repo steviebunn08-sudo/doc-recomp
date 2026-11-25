@@ -1,0 +1,92 @@
+Stop 64 (2026-11-25), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+"Depth of field: Custom": the game's gameplay depth-of-field pass at a chosen strength.
+- That pass (patch 0006: a CT24 half-width copy blended back with source alpha, GEQUAL depth test) blends by an
+  alpha that is the same for the whole draw: the copy has no alpha of its own (TCC 0), so it is the vertex alpha,
+  32 (a quarter) in play (play64_8). GSRendererHW::Draw does that draw with the blend's factor fixed
+  (ALPHA.C = FIX) at that alpha times the strength, and puts the register back after it. 100 % leaves it untouched.
+- The cutscene pass blends by the frame's own alpha, per pixel, which the GS blend cannot scale: it is left alone.
+- pcsx2gs_doc_dof_strength(percent): 0..200, 100 = the game's; may be called from any thread.
+
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+index 1732a06..d92f388 100644
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+@@ -705,6 +705,14 @@ extern "C" __declspec(dllexport) void pcsx2gs_doc_post_effects(uint32_t off)
+     g_docPostEffectsOff.store(off, std::memory_order_relaxed);
+ }
+ 
++// [doc-recomp] patch 0013 (stop 64): the strength of the game's gameplay depth of field, percent (100 = the game's);
++// read by GSRendererHW::Draw on the GS thread, so it may be set from any thread at any time.
++extern std::atomic<uint32_t> g_docDofStrength;
++extern "C" __declspec(dllexport) void pcsx2gs_doc_dof_strength(uint32_t percent)
++{
++    g_docDofStrength.store(percent > 200u ? 200u : percent, std::memory_order_relaxed);
++}
++
+ // [doc-recomp] patch 0012 (stop 63): changes image options while the game runs: fxaa 0/1, cas 0 off / 1 sharpen /
+ // 2 sharpen and resize, sharpness 0..100 (-1 = leave each as it is), scale = internal resolution multiplier (0 = leave
+ // it). Only stores the request (later calls merge into it), so any thread may call it; the GS thread applies it at
+diff --git a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+index 4a16694..cae00ae 100644
+--- a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
++++ b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+@@ -3087,6 +3087,22 @@ static bool DocIsSkippedPostEffect(u32 off, const GSDrawingContext* ctx, const G
+ 	return false;
+ }
+ 
++// [doc-recomp] patch 0013 (stop 64): "Depth of field: Custom", the gameplay depth-of-field pass at a chosen strength
++// (pcsx2gs_doc_dof_strength, percent, 100 = the game's). That pass blends by the copy's alpha, the same for the whole
++// draw (a CT24 texture takes its alpha from TEXA), so the draw is done once with that alpha as a fixed factor
++// (ALPHA.C = FIX) scaled by the strength. The cutscene pass blends by the frame's own alpha per pixel, which the GS
++// blend cannot scale: it stays the game's.
++std::atomic<u32> g_docDofStrength{100};
++
++static bool DocIsGameplayDof(const GSDrawingContext* ctx, const GIFRegPRIM* prim, int primclass)
++{
++	if (primclass != GS_SPRITE_CLASS || !prim->TME || !prim->ABE || ctx->TEX0.TBW * 2 != ctx->FRAME.FBW || ctx->FRAME.FBW == 0)
++		return false;
++	const GIFRegALPHA& a = ctx->ALPHA;
++	const GIFRegTEST& t = ctx->TEST;
++	return ctx->TEX0.PSM == PSMCT24 && a.A == 0 && a.B == 1 && a.C == 0 && a.D == 1 && ctx->ZBUF.ZMSK && t.ZTE && t.ZTST == ZTST_GEQUAL;
++}
++
+ void GSRendererHW::Draw()
+ {
+     const auto cgSavedNativeScaling = GSConfig.UserHacks_NativeScaling;
+@@ -3107,6 +3123,36 @@ void GSRendererHW::Draw()
+ 	if (DocIsSkippedPostEffect(g_docPostEffectsOff.load(std::memory_order_relaxed), context, PRIM, m_vt.m_primclass))
+ 		return; // [doc-recomp] patch 0006
+ 
++	// [doc-recomp] patch 0013 (stop 64): the gameplay depth-of-field pass at the chosen strength (put back after the draw).
++	GIFRegALPHA docSavedAlpha = m_context->ALPHA;
++	bool docAlphaChanged = false;
++	const ScopedGuard docRestoreAlpha([&] { if (docAlphaChanged) m_context->ALPHA = docSavedAlpha; });
++	if (const u32 pct = g_docDofStrength.load(std::memory_order_relaxed); pct != 100u && DocIsGameplayDof(context, PRIM, m_vt.m_primclass))
++	{
++		const GIFRegTEXA& texa = m_draw_env->TEXA;
++		const u32 af = m_vertex->buff[m_index->buff[1]].RGBAQ.A;
++		const u32 at = texa.TA0;
++		u32 as = at;
++		if (!context->TEX0.TCC)
++			as = af;
++		else if (context->TEX0.TFX == TFX_MODULATE)
++			as = (at * af) >> 7;
++		else if (context->TEX0.TFX == TFX_HIGHLIGHT)
++			as = std::min(at + af, 255u);
++		const u32 fix = std::min((as * pct + 50u) / 100u, 128u);
++		static u32 logged = ~0u;
++		if (logged != pct)
++		{
++			logged = pct;
++			std::fprintf(stderr, "[doc-blur] gameplay depth of field at %u%%: alpha %u (TA0 %u AEM %u TCC %u TFX %u vertex %u) -> fixed %u\n",
++				pct, as, at, static_cast<unsigned>(texa.AEM), static_cast<unsigned>(context->TEX0.TCC),
++				static_cast<unsigned>(context->TEX0.TFX), af, fix);
++		}
++		m_context->ALPHA.C = 2;
++		m_context->ALPHA.FIX = fix;
++		docAlphaChanged = true;
++	}
++
+ 	if (IsBadFrame())
+ 	{
+ 		GL_INS("HW: Warning skipping a draw call (%lld)", s_n);

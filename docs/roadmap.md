@@ -315,9 +315,7 @@ Each stage is "done" when it has a checkable result, not just code.
   624), so it was there before stop 47; compare with the PCSX2 recording next (it may be in the original decode). The A/B
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
 - **Next (playtester's order, 2026-11-21, after stop 63; updated 2026-11-24), each in its own fresh session:** ~~FOV~~
-  (done in stop 64, below) together with depth of field ("Option: depth of field" below; still to do, in the same
-  session as FOV; a different feature: FOV is how wide the camera
-  sees, depth of field blurs what is out of focus; plan: [plans/fov-and-depth-of-field.md](plans/fov-and-depth-of-field.md));
+  and ~~depth of field~~ (both done in stop 64, below; plan: [plans/fov-and-depth-of-field.md](plans/fov-and-depth-of-field.md));
   then texture dumping (below; simpler to set up); then the Rogue Galaxy settings comparison (below; prepared in
   [plans/rogue-galaxy-comparison.md](plans/rogue-galaxy-comparison.md)); then **an installer and a proper launcher exe** (below).
 - **Planned (Armored Wheels, 2026-11-24), after the Rogue Galaxy comparison: an installer and a proper exe that
@@ -338,7 +336,14 @@ Each stage is "done" when it has a checkable result, not just code.
   nothing, play64_3); in an in-engine cutscene only 0x3ED7D0 does (play64_6), so the angle goes to 0x3299C8 and
   "Field of view in cutscenes" (off by default) adds 0x3ED7D0. Slider and switch in Insert > Graphics (live), rows
   in the settings window; settings.ini `fov=<degrees>`, `fov_cutscenes`, `PS2TK_FOV`, `PS2TK_FOV_CUTSCENES`,
-  `PS2TK_FOV_LOG=1`. Approved in game (walking, aiming, scope, a cutscene; play64_7). Depth of field still to do.
+  `PS2TK_FOV_LOG=1`. Approved in game (walking, aiming, scope, a cutscene; play64_7).
+  **And depth of field (phase A of the plan):** "Depth of field" Original / Off / Custom and "Glow" on/off replace
+  "Remove blur" (settings window and Insert > Graphics, live). Custom = the gameplay blur at 0-100 % (the
+  playtester chose no stronger than the game's): that pass blends by the vertex alpha, 32 of 128, the same for the
+  whole draw, so `patches/pcsx2gs/0013` draws it with ALPHA.C = FIX at alpha x strength. The cutscene pass blends by
+  the frame's alpha per pixel, which the GS blend cannot scale: Custom keeps it (the plan's fallback). settings.ini
+  `dof`, `dof_strength`, `glow`, carried over from `remove_blur`; `PS2TK_DOF`, `PS2TK_DOF_STRENGTH`, `PS2TK_GLOW`.
+  Approved in game (play64_8). Phase B (our own pass, "Always" with the focus on the crosshair) stays below.
 - **Done 2026-11-21 (stop 63, `runtime/pcsx2gs/pcsx2gs_glue.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
   `runtime/launcher.cpp`, `patches/pcsx2gs/0012`):** ~~FSR and anti-aliasing~~. Anti-aliasing (Off / FXAA /
   Supersampling 2x / both) and AMD CAS sharpening (Off / 25-100 %), PCSX2's own passes, in the settings window and
@@ -450,7 +455,8 @@ Each stage is "done" when it has a checkable result, not just code.
   Anon, swosho, June 2023) for the US disc and the International version. The launcher should accept a list of
   known-good hashes, including the undubbed US ISO, once we confirm the patch leaves the executable unchanged.
   The International version (Japanese disc, different executable) is a later, separate target.
-- **Option: depth of field** (playtester wish, 2026-11-04; planned together with FOV, see "Next").
+- **Option: depth of field** (playtester wish, 2026-11-04; planned together with FOV, see "Next"). **Phase A done in
+  stop 64** (Original / Off / Custom strength of the game's blur, Glow its own switch); what follows is phase B.
   **One setting, agreed 2026-11-24:** "Depth of field" with **Original** (the game's own blur, what "Remove blur"
   keeps today), **Off** (no blur at all) and **Custom** (the port's own pass below, with its strength slider and
   "cutscenes only" / "always"). It replaces "Remove blur" in the settings window and Insert > Graphics, so there are
