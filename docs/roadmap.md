@@ -313,8 +313,9 @@ Each stage is "done" when it has a checkable result, not just code.
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
 - **Next (playtester's order, 2026-11-21, after stop 63; updated 2026-11-24), each in its own fresh session:** FOV
   together with depth of field ("Option: depth of field" below; a different feature: FOV is how wide the camera
-  sees, depth of field blurs what is out of focus); then texture dumping (below; simpler to set up); then the Rogue
-  Galaxy settings comparison (below); then **an installer and a proper launcher exe** (below).
+  sees, depth of field blurs what is out of focus; plan: [plans/fov-and-depth-of-field.md](plans/fov-and-depth-of-field.md));
+  then texture dumping (below; simpler to set up); then the Rogue Galaxy settings comparison (below; prepared in
+  [plans/rogue-galaxy-comparison.md](plans/rogue-galaxy-comparison.md)); then **an installer and a proper launcher exe** (below).
 - **Planned (Armored Wheels, 2026-11-24), after the Rogue Galaxy comparison: an installer and a proper exe that
   needs no PowerShell.** Today setup and build run through `scripts\setup_windows.ps1` and the other `.ps1` scripts.
   Players should get a normal Windows installer (or the small builder from item 8) and a real `.exe` that does the
