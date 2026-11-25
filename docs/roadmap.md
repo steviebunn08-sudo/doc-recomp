@@ -424,6 +424,18 @@ Each stage is "done" when it has a checkable result, not just code.
   a **strength slider** (how much blur), and modes "cutscenes only" and "always" (focus on what the crosshair
   points at, so aiming isn't hurt). A ReShade route on the DX11 renderer is a
   cheaper first experiment.
+- **Planned: texture dumping** (asked 2026-11-24): save the textures the game draws, from the player's own disc,
+  to a folder of the port's (`SLUS-21419\dumps\`, named by PCSX2's texture hash), so players and pack makers can
+  make or fix HD textures, including the ones a pack does not cover. **The HD textures are never put inside an
+  emulator:** the port loads them itself from its own texture folder (`PS2TK_GS_TEXTURES`). They only use the
+  same file names and folder layout as PCSX2's packs, so a PCSX2-format pack works here and textures made from
+  the port's dumps work there too. Like the HD movie dump: an
+  env var (e.g. `PS2TK_GS_TEXTURE_DUMP=<folder>`), a box in the settings window and in the in-game menu (Insert >
+  Graphics) with a count of textures saved, and a `settings.ini` key. PCSX2's GS already has the dumping code
+  (its "Dump Textures" / "Dump Mipmaps" / "Dump FMV textures" options): check it works through our `pcsx2gs.dll`,
+  that the hashes match what `PS2TK_GS_TEXTURES` loads (a dumped texture dropped back in must replace itself), and
+  that dumping does not drop the frame rate (write files off the game thread). Off by default; nothing dumped is
+  ever committed or shared. It is the first step of "make HD textures locally" below.
 - **Option: make HD textures locally** (2026-11-03, potential): ship a tool,
   not a pack. An optional launcher step dumps the textures the game draws
   (from the player's own disc), upscales them on the player's PC with a free
