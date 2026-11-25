@@ -43,8 +43,10 @@ int ps2tkRemoveBlurLevel();
 void ps2tkImageSet(int antiAlias, int sharpen); // pcsx2gs_glue.cpp (stop 63)
 int ps2tkAntiAlias();
 int ps2tkSharpen();
-void ps2tkFovSet(int percent); // widescreen.cpp (stop 64)
-int ps2tkFovPercent();
+void ps2tkFovSetTenths(int tenths); // widescreen.cpp (stop 64)
+int ps2tkFovTenths();
+void ps2tkFovCutscenesSet(bool on);
+bool ps2tkFovCutscenes();
 void ps2tkKbmSetMode(int mode);      // usb_hid_host.cpp (stop 52): 0 off, 1 auto, 2 always
 int ps2tkKbmMode();
 bool ps2tkWidescreenActive();
@@ -140,7 +142,8 @@ namespace
         ps2tkRemoveBlurSet(v.removeBlur);
         if (v.antiAlias != ps2tkAntiAlias() || v.sharpen != ps2tkSharpen())
             ps2tkImageSet(v.antiAlias, v.sharpen);
-        ps2tkFovSet(v.fov);
+        ps2tkFovSetTenths(v.fov);
+        ps2tkFovCutscenesSet(v.fovCutscenes);
         if ((v.kbm != 0) != (ps2tkKbmMode() != 0))
             ps2tkKbmSetMode(v.kbm);
     }
@@ -237,9 +240,12 @@ namespace
         "sharpening that AMD's FSR builds on. Good with FXAA or the game's soft look; too strong brings out the PS2's "
         "rough textures.\n\nChanges at once.";
     const char *const kHelpFov =
-        "How much of the world the normal camera shows. 100% is the game's own view; higher shows more around "
-        "Vincent, lower brings the camera's view in closer.\n\nAiming and the sniper scope keep the game's own "
-        "zoom.\n\nWorks with widescreen on or off. Changes at once.";
+        "How much of the world the normal camera shows, as its angle. 73.5 degrees is the game's own view; higher "
+        "shows more around Vincent, lower brings the view in closer.\n\nAiming, the sniper scope and the game's "
+        "special cameras keep their own zoom. Works with widescreen on or off. Changes at once.";
+    const char *const kHelpFovCutscenes =
+        "Off: cutscenes keep the game's own view, as they were framed by hand (a wider view can show the edges of "
+        "the sets).\n\nOn: the field of view above is used in cutscenes too. Changes at once.";
     const char *const kHelpStats =
         "Speed numbers at the top of the screen. Compact: frames per second, frame time, CPU use and sound gaps. "
         "Detailed adds a second row of numbers for testing.\n\nF1 switches between off, compact and detailed while "
@@ -325,13 +331,21 @@ namespace
             ui->focus_next();
             g_focusRow = -1;
         }
-        v.fov = std::clamp(v.fov, 75, 150);
-        if (ui->slider("Field of view", &v.fov, 75, 150, 5, "%d%%"))
+        // Half degrees, so the game's 73.5 is on the slider; the label is written out (no number for ImGui to print).
+        int half = (std::clamp(v.fov, 590, 1030) + 2) / 5;
+        char fovLabel[48];
+        std::snprintf(fovLabel, sizeof(fovLabel), half * 5 == 735 ? "%.1f" "\xC2\xB0" " (the game's own)" : (half % 2 ? "%.1f" "\xC2\xB0" : "%.0f" "\xC2\xB0"),
+                      half / 2.0);
+        if (ui->slider("Field of view", &half, 118, 206, 1, fovLabel))
         {
+            v.fov = half * 5;
             g_dirty = true;
             applyLive(v);
         }
         inHand(ui, "Field of view", kHelpFov);
+        ui->spacing();
+        if (chooseBool(ui, "Field of view in cutscenes", v.fovCutscenes, "Off (the game's own view)", "On", kHelpFovCutscenes))
+            applyLive(v);
     }
 
     void drawInterface(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
@@ -687,7 +701,8 @@ namespace
         loaded.removeBlur = ps2tkRemoveBlurLevel();
         loaded.antiAlias = ps2tkAntiAlias();
         loaded.sharpen = ps2tkSharpen();
-        loaded.fov = ps2tkFovPercent();
+        loaded.fov = ps2tkFovTenths();
+        loaded.fovCutscenes = ps2tkFovCutscenes();
         loaded.kbm = ps2tkKbmMode() != 0 ? 1 : 0;
         ps2tkHdMovieCounts(g_moviesSaved, g_moviesHd);
         g_values = loaded;

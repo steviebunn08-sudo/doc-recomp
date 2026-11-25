@@ -332,10 +332,13 @@ Each stage is "done" when it has a checkable result, not just code.
 - **Done 2026-11-25 (stop 64, `runtime/widescreen.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`, `runtime/launcher.cpp`):**
   ~~FOV~~. The camera sets its field of view in degrees each frame with 0x40C6A0 (`swc1 $f12, 0x300($a0)`, view
   0x4FAF50, so the word 0x4FB250), now replaced. Seen in play64_1: 73.5 normal camera, 57 / 52 / 45 aiming views,
-  37 / 25 sniper scope, 52 once at start. Field of view 75-150 % scales tan(angle/2) for angles >= 60, so aiming and
-  the scope stay the game's own (the playtester's choice). Slider in Insert > Graphics (live), row in the settings
-  window; settings.ini `fov`, `PS2TK_FOV`, `PS2TK_FOV_LOG=1`. Approved in game. Differs from the plan (seen only after): a percentage, not
-  degrees, and no "Also in cutscenes" switch; a cutscene camera at 73.5 degrees would widen too (not checked).
+  37 / 25 sniper scope, 52 once at start. Field of view 59-103 degrees (the game's 73.5 marked) replaces only the
+  73.5, so aiming and the scope stay the game's own (the playtester's choice), as the plan has it. In gameplay
+  0x3ED7D0 and then 0x3299C8 both ask for 73.5 each frame and 0x3299C8's is drawn (widening only 0x3ED7D0 changed
+  nothing, play64_3); in an in-engine cutscene only 0x3ED7D0 does (play64_6), so the angle goes to 0x3299C8 and
+  "Field of view in cutscenes" (off by default) adds 0x3ED7D0. Slider and switch in Insert > Graphics (live), rows
+  in the settings window; settings.ini `fov=<degrees>`, `fov_cutscenes`, `PS2TK_FOV`, `PS2TK_FOV_CUTSCENES`,
+  `PS2TK_FOV_LOG=1`. Approved in game (walking, aiming, scope, a cutscene; play64_7). Depth of field still to do.
 - **Done 2026-11-21 (stop 63, `runtime/pcsx2gs/pcsx2gs_glue.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
   `runtime/launcher.cpp`, `patches/pcsx2gs/0012`):** ~~FSR and anti-aliasing~~. Anti-aliasing (Off / FXAA /
   Supersampling 2x / both) and AMD CAS sharpening (Off / 25-100 %), PCSX2's own passes, in the settings window and

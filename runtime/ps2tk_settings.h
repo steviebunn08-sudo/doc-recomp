@@ -15,7 +15,8 @@ struct Ps2tkMenuSettings
     int kbm = 1;                        // stop 52: keyboard and mouse (the game's own USB support): 0 off, 1 auto
     int antiAlias = 0;                  // stop 63: 0 off, 1 FXAA, 2 supersampling 2x, 3 supersampling 2x and FXAA
     int sharpen = 0;                    // stop 63: AMD CAS sharpening strength, 0 (off) .. 100
-    int fov = 100;                      // stop 64: field of view of the normal camera, 75..150 % (100 = the game's)
+    int fov = 735;                      // stop 64: the normal camera's field of view, tenths of a degree (735 = the game's)
+    bool fovCutscenes = false;          // stop 64: the field of view also in cutscenes
     // At the next start.
     int display = 0;                    // 0 borderless fullscreen, 1 window
     int screen = 0;                     // index into screens (0 = the main screen)

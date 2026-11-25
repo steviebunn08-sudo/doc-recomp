@@ -69,38 +69,74 @@ namespace
 
 // Stop 64: the game's camera sets its horizontal field of view (degrees, 73.5 for the normal camera) each frame with
 // 0x40C6A0 (one `swc1 $f12, 0x300($a0)` into the view at 0x4FAF50, so the word 0x4FB250). Replaced here so the FOV
-// setting can widen the normal camera. PS2TK_FOV_LOG=1 logs each value the game sends.
+// setting can widen the normal camera. PS2TK_FOV_LOG=1 logs each value the game sends, with the path it came by.
 // Seen in play64_1 (chapter 1): 73.5 the normal camera, 57 / 52 / 45 the closer aiming views, 37 / 25 the sniper
-// scope, 52 once at start. Only angles from kFovMinScaled up are widened, so aiming and the scope stay the game's own.
-// The setting is a percentage of the view's width (the tangent of half the angle): 100 % = the game's own.
+// scope, 52 once at start, all through 0x3ED7D0 -> 0x3ED540 (ra 0x3ED6B8).
+// As Rogue Galaxy Recompiled does (victor-takai, src/camera_view.cpp, viewSetProjection; the idea only, no code): only
+// the game's own default angle is changed, to the chosen one, so aiming, the scope and special cameras keep theirs.
+// Cutscenes keep it too unless "Also in cutscenes" is on. play64_3: in play BOTH 0x3ED7D0 and 0x3299C8 set 73.5
+// every frame (0x3299C8 last, so its angle is the one drawn: widening only 0x3ED7D0 changed nothing). Both are
+// gameplay. What a cutscene runs is still being checked: the log names the paths seen in each field when they change.
 namespace
 {
     bool g_fovLog = false;
     float g_fovLastIn = -1.0f;
-    uint32_t g_fovLastRa = 0u;
-    std::atomic<int> g_fovPercent{100};
-    constexpr float kFovMinScaled = 60.0f;
-    constexpr int kFovMin = 75, kFovMax = 150;
+    int g_fovLastPath = -1;
+    constexpr int kFovGame = 735;                  // the game's normal camera, tenths of a degree
+    constexpr int kFovMinTenths = 590, kFovMaxTenths = 1030; // about 0.8x to 1.4x the game's
+    std::atomic<int> g_fovTenths{kFovGame};
+    std::atomic<bool> g_fovCutscenes{false};
+    int g_camPath = 0; // 0 none, 1 0x3ED7D0 (gameplay and cutscenes), 2 0x3299C8 (gameplay), 3 0x3EDE60 (game thread only)
+    std::atomic<unsigned> g_pathsThisField{0u}; // bit per path that asked for the default angle since the last vblank
+    unsigned g_pathsLogged = ~0u;
+    const char *const kPathName[] = {"other", "0x3ED7D0", "0x3299C8", "0x3EDE60"};
 
     float fovFor(float gameDegrees)
     {
-        const int pct = g_fovPercent.load(std::memory_order_relaxed);
-        if (pct == 100 || !(gameDegrees >= kFovMinScaled) || gameDegrees >= 179.0f)
+        const int tenths = g_fovTenths.load(std::memory_order_relaxed);
+        if (tenths == kFovGame || std::fabs(gameDegrees - kFovGame / 10.0f) > 0.25f)
             return gameDegrees;
-        constexpr float kRad = 3.14159265f / 180.0f;
-        const float half = std::atan(std::tan(gameDegrees * 0.5f * kRad) * static_cast<float>(pct) / 100.0f);
-        return std::fmin(2.0f * half / kRad, 170.0f);
+        // play64_6: in gameplay both 0x3ED7D0 and then 0x3299C8 ask for 73.5 each frame (the later one is drawn);
+        // in an in-engine cutscene only 0x3ED7D0 does. So 0x3299C8 alone means "gameplay".
+        if (g_camPath != 2 && !g_fovCutscenes.load(std::memory_order_relaxed))
+            return gameDegrees;
+        return static_cast<float>(tenths) / 10.0f;
     }
 }
 
-void ps2tkFovSet(int percent)
+void sub_003ED7D0_0x3ed7d0(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+void sub_003299C8_0x3299c8(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+void sub_003EDE60_0x3ede60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+namespace
 {
-    g_fovPercent.store(percent < kFovMin ? kFovMin : percent > kFovMax ? kFovMax : percent);
+    template <int Path, void (*Original)(uint8_t *, R5900Context *, PS2Runtime *)>
+    void cameraPath(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const int before = g_camPath;
+        g_camPath = Path;
+        Original(rdram, ctx, runtime);
+        g_camPath = before;
+    }
 }
 
-int ps2tkFovPercent()
+void ps2tkFovSetTenths(int tenths)
 {
-    return g_fovPercent.load();
+    g_fovTenths.store(tenths < kFovMinTenths ? kFovMinTenths : tenths > kFovMaxTenths ? kFovMaxTenths : tenths);
+}
+
+int ps2tkFovTenths()
+{
+    return g_fovTenths.load();
+}
+
+void ps2tkFovCutscenesSet(bool on)
+{
+    g_fovCutscenes.store(on);
+}
+
+bool ps2tkFovCutscenes()
+{
+    return g_fovCutscenes.load();
 }
 
 void ps2tk_fov_sub_0040C6A0(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -108,16 +144,14 @@ void ps2tk_fov_sub_0040C6A0(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runti
     (void)runtime;
     const float in = ctx->f[12];
     const float out = fovFor(in);
-    if (g_fovLog && (std::fabs(in - g_fovLastIn) > 0.01f || GPR_U32(ctx, 31) != g_fovLastRa))
+    if (std::fabs(in - kFovGame / 10.0f) <= 0.25f)
+        g_pathsThisField.fetch_or(1u << (g_camPath & 3), std::memory_order_relaxed);
+    if (g_fovLog && std::fabs(in - g_fovLastIn) > 0.01f)
     {
-        uint32_t cur = 0u;
-        std::memcpy(&cur, rdram + 0x4FB250u, 4);
-        float curF = 0.0f;
-        std::memcpy(&curF, &cur, 4);
-        std::fprintf(stderr, "[fov] game %.3f -> %.3f (ra 0x%X, view 0x%X, word was %.3f)\n", in, out, GPR_U32(ctx, 31),
-                     GPR_U32(ctx, 4), curF);
+        std::fprintf(stderr, "[fov] game %.3f -> %.3f (path %s, ra 0x%X)\n", in, out, kPathName[g_camPath & 3],
+                     GPR_U32(ctx, 31));
         g_fovLastIn = in;
-        g_fovLastRa = GPR_U32(ctx, 31);
+        g_fovLastPath = g_camPath;
     }
     uint32_t bits = 0u;
     std::memcpy(&bits, &out, 4);
@@ -146,13 +180,21 @@ void ps2tkWidescreenInstall(PS2Runtime &runtime)
         runtime.replaceFunction(kWideFunction, ps2tk_widescreen_sub_0040C570);
     if (runtime.hasFunction(0x40C6A0u))
         runtime.replaceFunction(0x40C6A0u, ps2tk_fov_sub_0040C6A0);
+    if (runtime.hasFunction(0x3ED7D0u))
+        runtime.replaceFunction(0x3ED7D0u, cameraPath<1, sub_003ED7D0_0x3ed7d0>);
+    if (runtime.hasFunction(0x3299C8u))
+        runtime.replaceFunction(0x3299C8u, cameraPath<2, sub_003299C8_0x3299c8>);
+    if (runtime.hasFunction(0x3EDE60u))
+        runtime.replaceFunction(0x3EDE60u, cameraPath<3, sub_003EDE60_0x3ede60>);
     if (const char *v = std::getenv("PS2TK_FOV_LOG"))
         g_fovLog = v[0] == '1';
-    if (const char *v = std::getenv("PS2TK_FOV"))
-        ps2tkFovSet(std::atoi(v));
-    if (g_fovPercent.load() != 100)
-        std::fprintf(stderr, "[fov] %d%% (normal camera %.1f -> %.1f degrees; aiming and the scope unchanged)\n",
-                     g_fovPercent.load(), 73.5f, fovFor(73.5f));
+    if (const char *v = std::getenv("PS2TK_FOV")) // degrees, as settings.ini fov=
+        ps2tkFovSetTenths(static_cast<int>(std::lround(std::atof(v) * 10.0)));
+    if (const char *v = std::getenv("PS2TK_FOV_CUTSCENES"))
+        g_fovCutscenes.store(v[0] == '1');
+    if (g_fovTenths.load() != kFovGame)
+        std::fprintf(stderr, "[fov] %.1f degrees (the game's 73.5; aiming and the scope unchanged; cutscenes %s)\n",
+                     g_fovTenths.load() / 10.0, g_fovCutscenes.load() ? "too" : "kept");
     std::fprintf(stderr, "[widescreen] %s\n", on ? "16:9 on (field of view from Gabominated's PCSX2 patch)" : "off (4:3)");
 }
 
@@ -177,6 +219,13 @@ void ps2tkWidescreenField()
     const bool wide = g_wide.load(std::memory_order_relaxed);
     if (g_fovLog)
     {
+        const unsigned paths = g_pathsThisField.exchange(0u, std::memory_order_relaxed);
+        if (paths != g_pathsLogged)
+        {
+            std::fprintf(stderr, "[fov] default angle this field from:%s%s%s%s\n", paths ? "" : " none", (paths & 2u) ? " 0x3ED7D0" : "",
+                         (paths & 4u) ? " 0x3299C8" : "", (paths & 8u) ? " 0x3EDE60" : (paths & 1u) ? " other" : "");
+            g_pathsLogged = paths;
+        }
         // Stop 64: the view's words as the game left them (0x2F4 base, 0x2F8 shape, 0x300 FOV degrees), on change.
         static float last[3] = {-1.0f, -1.0f, -1.0f};
         float now[3];
