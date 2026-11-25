@@ -48,6 +48,16 @@ never go into the repo or public places. So:
   issue. The report window says so, and the zip keeps the capture in its own folder so it is easy to leave out.
 - The issue template (later) asks for `report.txt` and the logs, and says how to send the capture privately.
 
+## When a report's bug is fixed (agreed 2026-11-25)
+
+- **Delete the report's pictures** (the `capture\` folder, and any F8 or dump folders made while chasing it), on the
+  developer's PC and the playtester's. Once the fix is confirmed they are no longer needed, and they are game art.
+  The logs can go too.
+- **Keep a short summary**, in text only: what the player saw, the cause, the fix (files or patch numbers) and the
+  stop it was fixed in. It goes where fixes are already recorded: the roadmap's "Known issues" list (as a
+  `**Fixed:** ~~...~~` line) and the stop's entry in ps2-recomp-toolkit's game note. No pictures, no game data in it.
+- A report that turns out not to be a bug (or a duplicate) gets the same treatment: one line saying so, then delete.
+
 ## Steps (PC session)
 
 1. `last-run.log` / `last-run.prev.log` next to the exe (also wanted by the comparison stop).
