@@ -17,11 +17,29 @@ available). It writes one zip into `reports\` next to the exe, named with the da
 
 | In the zip | Where it comes from |
 |---|---|
-| `report.txt` | Version and build date, Windows version, GPU and driver, CPU, the game's chapter / area if known, and a box for the player's own words ("what were you doing?") filled in before saving |
+| `description.txt` | **The player's own words** about the bug (see below). First in the zip, so it is read first |
+| `report.txt` | Version and build date, Windows version, GPU and driver, CPU, the game's chapter / area if known |
 | `settings.ini` | As it is |
 | `last-run.log`, `last-run.prev.log` | The stderr log, written to a file next to the exe from now on, the previous run's kept (as Rogue Galaxy Recompiled does) |
 | `capture\` | **The last 5 seconds before the key**, plus the next 2: see below |
 | `stats.txt` | The F1 banner's numbers over the same seconds (fields/s, waits) |
+
+## The player's description (Armored Wheels, 2026-11-25)
+
+The report window has its own section where the player describes the bug in their own words, before the zip is
+saved. A big text box with these prompts as greyed hints (all optional, any length):
+
+- **What happened?** (what you saw or heard)
+- **What were you doing just before?** (where in the game, what you pressed)
+- **What did you expect instead?**
+- **Does it happen again?** Every time / sometimes / once, and how to make it happen if known.
+- **Anything else?** (does it also happen in PCSX2 or on a real PS2, if they know)
+
+It is saved as `description.txt`. If the box is left empty, the window asks once ("Add a few words? They help a
+lot"), then saves anyway. A player on a controller only, with no keyboard to type on, can save now and write the
+description later: the window says "you can also open `description.txt` in the zip's folder and type it there", and
+the zip is written to a folder first, so the text can be added before sending. Text only: the description can go
+into a public issue with `report.txt` and the logs.
 
 ## The capture: the seconds before, not after
 
