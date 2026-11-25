@@ -350,6 +350,9 @@ Each stage is "done" when it has a checkable result, not just code.
   but theirs has options ours does not, e.g. **force vsync**. List what it offers against our launcher, settings window
   and Insert menu, and bring over what fits (as our own code; reuse its code only if its licence allows, with
   credit).
+  **Bug reports (Armored Wheels, 2026-11-25):** a "Report a problem" item that zips the logs, settings and the last
+  5 seconds of pictures (the F8 capture, made a rolling buffer); the pictures are sent privately, never in public
+  issues. Plan: [plans/bug-reports.md](plans/bug-reports.md).
 - **Fixed 2026-11-21 (stop 61, `patches/pcsx2gs/0011`, `runtime/pcsx2gs/button_prompts.cpp`):** ~~the "skip" prompt
   over the IPU story movies keeps the game's glyph~~ (noted in stop 57). An F8 draw capture over movie 11 showed it is
   drawn from the movie player's own 128x256 PSMT8 texture (TBP 0x1404, PCSX2 hash `a7b3789b10910dda`, no HD pack

@@ -1,0 +1,57 @@
+# Plan: bug reports, with the F8 capture
+
+Idea from Armored Wheels, 2026-11-25: tie the F8 five-second capture into a bug report, so a player can send what
+went wrong in one step. Fits the Rogue Galaxy comparison stop (its item 17, `last-run.log`), or just after it.
+
+## What F8 does today
+
+`runtime/pcsx2gs/pcsx2gs_glue.cpp` (stop 45): with `PS2TK_FIELD_KEY=<dir>` set, F8 saves **the next** 300 fields
+(5 s, `PS2TK_FIELD_KEY_COUNT`) as pictures into `<dir>/k<n>`, through `dodpcsx2::requestFieldShots`; with
+`PS2TK_FIELD_KEY_DRAWS=1` also the draw list and PCSX2's dump of each draw. It is a developer tool: off unless the
+environment variable is set, and it records what comes **after** the key, not the glitch the player just saw.
+
+## The report
+
+**One key or menu item, "Report a problem"** (Insert > a new "Help" tab, or F8 itself once the capture is always
+available). It writes one zip into `reports\` next to the exe, named with the date and time, and opens the folder:
+
+| In the zip | Where it comes from |
+|---|---|
+| `report.txt` | Version and build date, Windows version, GPU and driver, CPU, the game's chapter / area if known, and a box for the player's own words ("what were you doing?") filled in before saving |
+| `settings.ini` | As it is |
+| `last-run.log`, `last-run.prev.log` | The stderr log, written to a file next to the exe from now on, the previous run's kept (as Rogue Galaxy Recompiled does) |
+| `capture\` | **The last 5 seconds before the key**, plus the next 2: see below |
+| `stats.txt` | The F1 banner's numbers over the same seconds (fields/s, waits) |
+
+## The capture: the seconds before, not after
+
+A bug is usually seen before the player reacts, so the report needs a **rolling buffer**: the port keeps the last
+5 s of pictures in memory all the time and writes them out when asked.
+
+- **Memory:** at the GS scale, 300 full pictures are gigabytes. Keep them small: every other field (30 a second),
+  at the game's own 640x448, compressed in the background (JPEG or a fast PNG) = roughly 150 pictures × 50-100 KB =
+  under 15 MB. Check the cost in fields/s at 4K; if it shows, make the buffer a setting ("Keep a replay for bug
+  reports", on by default).
+- **Writing:** on the key, freeze the buffer, keep recording 2 more seconds, write all of it on a worker thread, then
+  zip. The game keeps running.
+- **Later, optional:** a short `.mp4` instead of loose pictures (FFmpeg is already in the build for HD movies), so a
+  report is one small file to watch.
+- The developer F8 (`PS2TK_FIELD_KEY`, full scale, draw dumps) stays as it is for debugging.
+
+## The rule about game art
+
+The README's "Screenshots and dumps stay local": pictures and logs contain Square Enix's game data and art, and
+never go into the repo or public places. So:
+
+- `report.txt` and the logs can go into a **public GitHub issue** (check the logs carry no dumps).
+- The **capture is sent privately** (to the developer directly, e.g. a Discord message), never attached to a public
+  issue. The report window says so, and the zip keeps the capture in its own folder so it is easy to leave out.
+- The issue template (later) asks for `report.txt` and the logs, and says how to send the capture privately.
+
+## Steps (PC session)
+
+1. `last-run.log` / `last-run.prev.log` next to the exe (also wanted by the comparison stop).
+2. The rolling buffer in `pcsx2gs_glue.cpp` beside the existing F8 code, reusing `requestFieldShots`' picture path
+   at native size; measure the cost.
+3. The "Report a problem" item and window (Insert menu), `report.txt`, the zip.
+4. The playtester tries it on a known glitch and sends the zip privately; check it shows the glitch.

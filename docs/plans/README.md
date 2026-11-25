@@ -11,6 +11,7 @@ section you need instead of reading them whole.
 | FOV + depth of field | [fov-and-depth-of-field.md](fov-and-depth-of-field.md) | Log 0x4FB248 / 0x4FB250 while walking, aiming, in a cutscene; find their reads in `generated/` |
 | Texture dumping | [texture-dumping.md](texture-dumping.md) | Turn on PCSX2's texture dump in `pcsx2gs.dll`'s config; check a dumped file replaces itself |
 | Rogue Galaxy comparison | [rogue-galaxy-comparison.md](rogue-galaxy-comparison.md) | Vsync choice, fullscreen key, volume (items 1, 7, 2) |
+| Bug reports (with the comparison stop, or right after) | [bug-reports.md](bug-reports.md) | `last-run.log` next to the exe, then the 5-second rolling capture |
 | Installer + launcher | [installer-and-launcher.md](installer-and-launcher.md) | The llvm-mingw spike (option A) |
 | **Weight trim (last, before pre-alpha)** | Below | Only once everything above is done and the game plays through |
 
