@@ -361,17 +361,20 @@ Each stage is "done" when it has a checkable result, not just code.
   in its first entries (the Config shows only the first); one-sided D-pad glyphs in the tab
   (`tools/kenney_dpad_sides.py`); while the Config is open the prompt cells show their own button (keyboard: the key
   of the action bound to it, page arrows Shift+Tab / Tab); arrow key caps were mojibake (non-ASCII literals).
+- **Open (found in stop 66's playtests, next stop 67): the Field of view slider does nothing with widescreen on.**
+  Widescreen writes 90 degrees into the camera's angle word (0x4FB250) at every vblank and that is what is drawn, so
+  the setting (written there by the 0x40C6A0 hook, 59-103 in play66_4's `PS2TK_FOV_LOG`) is lost. Stop 64's approval
+  was mistaken (the playtester: the camera was still moving). Fix idea: widen the setting the same way (73.5 -> 90).
 - **Done 2026-11-25 (stop 66, `runtime/pcsx2gs/pcsx2gs_glue.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
   `runtime/pcsx2gs/dod_pcsx2_gs.cpp`, `runtime/launcher.cpp`, `runtime/usb_hid_host.cpp`, `patches/pcsx2gs/0015`,
   `patches/ps2recomp/0072`):** ~~the Rogue Galaxy comparison~~, items 1, 2, 5, 7, 10 and 17 of the plan. **Vertical
   sync** Off / On / Fast (PCSX2's mailbox) in the settings window (on the Display row) and live in Insert > Display
   (0015: `pcsx2gs_doc_vsync`, PCSX2's `GSSetVSyncMode` at the next Vsync); `vsync=` in settings.ini. **Volume** 0-100 %
   (squared gain, raylib's master volume) and **Mute**, a new Insert > Sound tab (live) and a Sound row in the settings
-  window; `volume=`, `mute=`, `PS2TK_VOLUME`, `PS2TK_MUTE`. **F11 / Alt+Enter** switch borderless fullscreen and a
+  window; `volume=`, `mute=`, `PS2TK_VOLUME`, `PS2TK_MUTE`. **Alt+Enter** switches borderless fullscreen and a
   window while playing (a window goes back where it was; started fullscreen, three quarters of the screen's height),
   saved to settings.ini; Insert > Display switches at once now; Enter is not a game key while Alt is held (0072,
-  `usb_hid_host.cpp`). **F12** saves the GS picture as `screenshots\DoC_<date>_<time>.png` with a 2 s note. The
-  keyboard's F11 / F12 no longer reach the game's own keyboard (the mouse's side buttons still send them). **Greyed
+  `usb_hid_host.cpp`). **F10** (and Insert > "Take a screenshot") saves the GS picture as `screenshots\DoC_<date>_<time>.png` with a 2 s note. First on F11 / F12, moved after the first playtest: the game's keyboard has F11 / F12 for the mouse's side buttons (stop 52), and F12 never reached the game on the playtester's PC. The keyboard's F10 no longer reaches the game. **Greyed
   options with the reason:** Blur strength (needs Custom), Field of view in cutscenes (at 73.5), Volume (muted); the
   settings window's cutscenes box too. **`last-run.log`** (and `last-run.prev.log`) next to the exe when stderr is
   not already a file or pipe (`PS2TK_LAST_RUN_LOG=off`). Also: the settings window's Upscale button was drawn as a

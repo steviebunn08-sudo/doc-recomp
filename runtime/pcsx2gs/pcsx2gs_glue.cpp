@@ -221,7 +221,14 @@ void ps2tkVolumeSet(int percent, bool mute)
 int ps2tkVolume() { return g_volume.load(); }
 bool ps2tkMuted() { return g_mute.load(); }
 
-// Stop 66: the Insert menu learns of an F11 / Alt+Enter switch (ingame_menu.cpp), settings.ini keeps it (launcher.cpp).
+// Stop 66: the Insert menu's "Take a screenshot" (taken by the next host frame, pcsx2gs_glue.cpp's F10 code).
+namespace
+{
+    std::atomic<bool> g_screenshotAsked{false};
+}
+void ps2tkScreenshotRequest() { g_screenshotAsked.store(true); }
+
+// Stop 66: the Insert menu learns of an Alt+Enter switch (ingame_menu.cpp), settings.ini keeps it (launcher.cpp).
 void ps2tkMenuDisplaySwitched(int display);
 void ps2tkSettingsSaveDisplay(bool window);
 
@@ -299,11 +306,11 @@ namespace
             }
             g_ps2tkOsdShown.store(osd);
             f1Was = f1;
-            // Stop 66: F11 or Alt+Enter switch between fullscreen and a window (kept in settings.ini for the next
-            // start). Enter does not reach the game while Alt is held (patch 0072, usb_hid_host.cpp).
+            // Stop 66: Alt+Enter switches between fullscreen and a window (kept in settings.ini for the next start).
+            // Enter does not reach the game while Alt is held (patch 0072, usb_hid_host.cpp). Not F11: the game's
+            // keyboard has F11 / F12 for the mouse's side buttons (stop 52), which players bind (melee).
             static bool switchWas = false;
-            const bool switchKey = (GetAsyncKeyState(VK_F11) & 0x8000) != 0 ||
-                                   ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0 && (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0);
+            const bool switchKey = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 && (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
             if (switchKey && !switchWas)
             {
                 DWORD pid = 0;
@@ -318,17 +325,35 @@ namespace
             }
             switchWas = switchKey;
             applyVolume(); // stop 66
-            // Stop 66: F12 saves the picture (the GS's image at its internal resolution, without this note or the
-            // menu) as screenshots\DoC_<date>_<time>.png next to the exe; a note shows at the top left for 2 s. The
-            // keyboard's F12 does not reach the game (the mouse's Forward button still does, usb_hid_host.cpp).
-            static bool f12Was = false;
+            // Stop 66: F10 (or the Insert menu's "Take a screenshot") saves the picture (the GS's image at its internal
+            // resolution, without this note or the menu) as screenshots\DoC_<date>_<time>.png next to the exe; a note
+            // shows at the top left for 2 s. The keyboard's F10 does not reach the game (usb_hid_host.cpp).
+            // PS2TK_KEY_LOG=1 (tests): the virtual-key code of each key that goes down while the game is in front
+            // (only then), to see what a keyboard really sends (stop 66: F12 did nothing on the playtester's).
+            static const bool keyLog = std::getenv("PS2TK_KEY_LOG") != nullptr;
+            if (keyLog)
+            {
+                static bool keyWas[256] = {};
+                DWORD pid = 0;
+                GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+                const bool front = pid == GetCurrentProcessId();
+                for (int vk = 1; vk < 255; ++vk)
+                {
+                    const bool down = front && (GetAsyncKeyState(vk) & 0x8000) != 0;
+                    if (down && !keyWas[vk])
+                        std::fprintf(stderr, "[keys] down vk 0x%02X\n", vk);
+                    keyWas[vk] = down;
+                }
+            }
+            static bool f10Was = false;
             static std::chrono::steady_clock::time_point noteUntil{};
-            const bool f12 = (GetAsyncKeyState(VK_F12) & 0x8000) != 0;
-            if (f12 && !f12Was)
+            const bool f10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+            const bool asked = g_screenshotAsked.exchange(false);
+            if ((f10 && !f10Was) || asked)
             {
                 DWORD pid = 0;
                 GetWindowThreadProcessId(GetForegroundWindow(), &pid);
-                if (pid == GetCurrentProcessId() && dodpcsx2::active())
+                if ((asked || pid == GetCurrentProcessId()) && dodpcsx2::active())
                 {
                     const std::string dir = exeDirUtf8() + "\\screenshots";
                     std::error_code ec;
@@ -349,7 +374,7 @@ namespace
                     noteUntil = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                 }
             }
-            f12Was = f12;
+            f10Was = f10;
             if (noteUntil != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= noteUntil)
             {
                 noteUntil = {};

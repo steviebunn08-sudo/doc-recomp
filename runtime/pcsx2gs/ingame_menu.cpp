@@ -64,6 +64,7 @@ bool ps2tkHdMovieSaving();
 void ps2tkHdMovieCounts(int &saved, int &hd);
 void ps2tkTextureDumpSet(bool on);         // pcsx2gs_glue.cpp (stop 65)
 void ps2tkVsyncSet(int mode);              // pcsx2gs_glue.cpp (stop 66)
+void ps2tkScreenshotRequest();             // pcsx2gs_glue.cpp (stop 66): taken at the next host frame
 int ps2tkVsync();
 void ps2tkVolumeSet(int percent, bool mute); // pcsx2gs_glue.cpp (stop 66)
 int ps2tkVolume();
@@ -221,7 +222,7 @@ namespace
 
     const char *const kHelpDisplay =
         "Borderless fullscreen covers the whole screen without changing its mode, so switching to other windows is "
-        "quick. Window shows the game in a normal window.\n\nF11 or Alt+Enter switch between the two while you play. "
+        "quick. Window shows the game in a normal window.\n\nAlt+Enter switches between the two while you play. "
         "Changes at once, and the next start opens the same way.";
     const char *const kHelpVsync =
         "Vertical sync shows each picture when the screen is ready for it, so the picture never tears.\n\nOn: no "
@@ -636,7 +637,7 @@ namespace
             {"Square / Triangle", "Z / V"},     {"L1 / R1", "Q / E"},
             {"L2 / R2", "Left / Right Shift"},  {"Start / Select", "Enter / Tab"},
             {"This menu", "Insert (or a controller's Home)"}, {"Stats", "F1"},
-            {"Fullscreen / window", "F11 or Alt+Enter"}, {"Screenshot", "F12 (into \"screenshots\")"},
+            {"Fullscreen / window", "Alt+Enter"}, {"Screenshot", "F10 (into \"screenshots\")"},
         };
         for (const auto &row : rows)
         {
@@ -749,6 +750,13 @@ namespace
             ui->text_colored(0xFF546CDEu, "Some changes take effect when you next start the game.");
         if (button(ui, "Back to the game", "back", "Back to the game", "Closes this menu; the game goes on where it stopped. Insert or Esc does the same."))
             g_closeRequest = true;
+        if (button(ui, "Take a screenshot", "screenshot", "Take a screenshot",
+                   "Closes this menu and saves the game's picture (without this menu) as a PNG in the \"screenshots\" folder "
+                   "next to the game. F10 does the same while you play."))
+        {
+            ps2tkScreenshotRequest(); // stop 66
+            g_closeRequest = true;
+        }
         if (button(ui, g_restartArmed ? "Press again to restart (progress since your last save is lost)" : "Restart the game",
                    "restart", "Restart the game",
                    "Closes the game and starts it again with the settings saved here, straight into the game. Anything "
@@ -858,7 +866,7 @@ namespace
     }
 }
 
-// Stop 66, main thread: F11 / Alt+Enter switched the display (pcsx2gs_glue.cpp, which also saves settings.ini), so an
+// Stop 66, main thread: Alt+Enter switched the display (pcsx2gs_glue.cpp, which also saves settings.ini), so an
 // open menu shows it and a later save keeps it. display: 0 borderless fullscreen, 1 window.
 void ps2tkMenuDisplaySwitched(int display)
 {

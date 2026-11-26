@@ -62,8 +62,8 @@ the short-path trick, and the Quiver Launcher entry. Ours goes further: no `.bat
 
 ## Done in stop 66 (2026-11-25)
 
-Built: 1 Vertical sync (Off / On / Fast), 2 Volume and Mute (Insert > Sound, the settings window's Sound row), 7 F11
-and Alt+Enter (live, remembered), 5 F12 screenshots (no pause key: the playtester left pausing to the game), 10 greyed
+Built: 1 Vertical sync (Off / On / Fast), 2 Volume and Mute (Insert > Sound, the settings window's Sound row), 7
+Alt+Enter (live, remembered; not F11, the mouse's Back button in the game), 5 F10 and Insert menu screenshots (no pause key: the playtester left pausing to the game), 10 greyed
 options with the reason (Blur strength, Field of view in cutscenes, Volume), 17 `last-run.log`. Reused no Rogue
 Galaxy code: each is our own, after their idea. Deferred, with the reason:
 
