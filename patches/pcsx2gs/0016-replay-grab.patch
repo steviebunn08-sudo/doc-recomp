@@ -1,0 +1,160 @@
+Stop 68 (2026-11-26), ours (doc-recomp; written by Claude, an AI). GPL-3.0 like PCSX2.
+The bug-report replay's pictures (runtime/pcsx2gs/bug_replay.cpp: the last 5 seconds kept in memory).
+- pcsx2gs_doc_replay_grab(height, pixels, capacity, &w, &h), on the GS thread after a Vsync: queues a copy of the
+  picture now shown, scaled to <height> lines at its aspect ratio (borders cropped, as a screenshot), into one of two
+  read-back textures, and returns the copy queued at the previous call. By then the GPU has finished it, so the GS
+  does not wait (SaveSnapshotToMemory, used by the snapshot call, flushes and waits every time).
+- Close frees the two textures; height 0 with no pixels frees them too (the replay turned off).
+
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+index c285ae9..07b070d 100644
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+@@ -355,6 +355,8 @@ namespace
+         ResetParticleSession();
+         if (!g_open)
+             return;
++        if (g_gs_renderer)
++            g_gs_renderer->DocReplayRelease(); // [doc-recomp] patch 0016
+         DoDHdCg::Clear();
+         DoDHdStatic::Clear();
+         GSclose();
+@@ -747,6 +749,29 @@ extern "C" __declspec(dllexport) void pcsx2gs_doc_vsync(int mode)
+     g_docImagePending = true;
+ }
+ 
++// [doc-recomp] patch 0016 (stop 68): the bug-report replay. On the GS thread, after a Vsync: queues a copy of the
++// picture now shown at <height> lines (its aspect ratio, borders cropped) and writes the one queued at the previous
++// call into <pixels> (RGBA, R in the low byte, <capacity> pixels at most). Returns 1 with its size, 0 when there was
++// none (the first call, or no picture). height 0 only collects the last one; pixels null frees the textures.
++extern "C" __declspec(dllexport) int pcsx2gs_doc_replay_grab(uint32_t height, uint32_t *pixels, uint32_t capacity,
++                                                            uint32_t *width_out, uint32_t *height_out)
++{
++    uint32_t w = 0, h = 0;
++    int got = 0;
++    if (g_open && g_gs_renderer)
++    {
++        if (!pixels && height == 0)
++            g_gs_renderer->DocReplayRelease();
++        else
++            got = g_gs_renderer->DocReplayGrab(height, pixels, capacity, &w, &h);
++    }
++    if (width_out)
++        *width_out = w;
++    if (height_out)
++        *height_out = h;
++    return got;
++}
++
+ // [doc-recomp] patch 0012 (stop 63): changes image options while the game runs: fxaa 0/1, cas 0 off / 1 sharpen /
+ // 2 sharpen and resize, sharpness 0..100 (-1 = leave each as it is), scale = internal resolution multiplier (0 = leave
+ // it). Only stores the request (later calls merge into it), so any thread may call it; the GS thread applies it at
+diff --git a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.cpp b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+index 7fec22e..28b6670 100644
+--- a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.cpp
++++ b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+@@ -1342,3 +1342,89 @@ void DumpGSPrivRegs(const GSPrivRegSet& r, const std::string& filename)
+ 
+ 	std::fprintf(fp.get(), "EXTWRITE: { EN: %u }\n", r.EXTWRITE.WRITE);
+ }
++
++// [doc-recomp] patch 0016 (stop 68): the bug-report replay (doc-recomp keeps the last seconds of pictures in memory).
++// Each call queues a copy of the picture now shown, scaled to <height> lines at the picture's aspect ratio (as a
++// screenshot, borders cropped), into one of two read-back textures, and returns the copy queued at the previous call:
++// by then the GPU has finished it, so the read does not wait for the frame being drawn (SaveSnapshotToMemory does).
++namespace
++{
++	struct DocReplaySlot
++	{
++		GSTexture* rt = nullptr;
++		std::unique_ptr<GSDownloadTexture> dl;
++		u32 width = 0, height = 0;
++		bool queued = false;
++	};
++	DocReplaySlot s_doc_replay[2];
++	u32 s_doc_replay_next = 0;
++
++	void DocReplayFree(DocReplaySlot& s)
++	{
++		if (s.rt && g_gs_device)
++			g_gs_device->Recycle(s.rt);
++		s.rt = nullptr;
++		s.dl.reset();
++		s.width = s.height = 0;
++		s.queued = false;
++	}
++} // namespace
++
++void GSRenderer::DocReplayRelease()
++{
++	for (DocReplaySlot& s : s_doc_replay)
++		DocReplayFree(s);
++	s_doc_replay_next = 0;
++}
++
++int GSRenderer::DocReplayGrab(u32 height, u32* pixels, u32 capacity, u32* width_out, u32* height_out)
++{
++	int got = 0;
++	*width_out = 0;
++	*height_out = 0;
++	DocReplaySlot& prev = s_doc_replay[s_doc_replay_next ^ 1u];
++	if (prev.queued && prev.dl)
++	{
++		prev.queued = false;
++		const GSVector4i rc(0, 0, static_cast<int>(prev.width), static_cast<int>(prev.height));
++		if (pixels && static_cast<u64>(prev.width) * prev.height <= capacity &&
++			prev.dl->ReadTexels(rc, pixels, prev.width * sizeof(u32)))
++		{
++			*width_out = prev.width;
++			*height_out = prev.height;
++			got = 1;
++		}
++		prev.dl->Unmap();
++	}
++	GSTexture* const current = g_gs_device ? g_gs_device->GetCurrent() : nullptr;
++	if (!current || height == 0)
++		return got;
++	// The shape the picture is shown at: the host sets it with pcsx2gs_set_aspect (widescreen), not GSConfig.
++	const float aspect = EmuConfig.CurrentAspectRatio == AspectRatioType::R16_9 ? 16.0f / 9.0f :
++		EmuConfig.CurrentAspectRatio == AspectRatioType::R4_3 ? 4.0f / 3.0f :
++		GetCurrentAspectRatioFloat(GetVideoMode() == GSVideoMode::SDTV_480P);
++	const u32 width = std::max(2u, static_cast<u32>(static_cast<float>(height) * aspect + 0.5f) & ~1u);
++	DocReplaySlot& s = s_doc_replay[s_doc_replay_next];
++	if (!s.rt || !s.dl || s.width != width || s.height != height)
++	{
++		DocReplayFree(s);
++		s.rt = g_gs_device->CreateRenderTarget(width, height, GSTexture::Format::Color, false);
++		if (s.rt)
++			s.dl = g_gs_device->CreateDownloadTexture(width, height, GSTexture::Format::Color);
++		if (!s.rt || !s.dl)
++		{
++			DocReplayFree(s);
++			return got;
++		}
++		s.width = width;
++		s.height = height;
++	}
++	const GSVector4i src_rect(CalculateDrawSrcRect(current, m_real_size));
++	const GSVector4 src_uv(GSVector4(src_rect) / GSVector4(current->GetSize()).xyxy());
++	const GSVector4i rc(0, 0, static_cast<int>(width), static_cast<int>(height));
++	g_gs_device->StretchRect(current, src_uv, s.rt, GSVector4(rc), ShaderConvert::TRANSPARENCY_FILTER, Biln);
++	s.dl->CopyFromTexture(rc, s.rt, rc, 0);
++	s.queued = true;
++	s_doc_replay_next ^= 1u;
++	return got;
++}
+diff --git a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.h b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.h
+index e4a428d..d22bb3d 100644
+--- a/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.h
++++ b/third_party/src/pcsx2gs/pcsx2/pcsx2/GS/Renderers/Common/GSRenderer.h
+@@ -55,6 +55,10 @@ public:
+ 	bool SaveSnapshotToMemory(u32 window_width, u32 window_height, bool apply_aspect, bool crop_borders,
+ 		u32* width, u32* height, std::vector<u32>* pixels);
+ 
++	// [doc-recomp] patch 0016 (stop 68): the bug-report replay's small pictures, read back one call late (no stall).
++	int DocReplayGrab(u32 height, u32* pixels, u32 capacity, u32* width_out, u32* height_out);
++	void DocReplayRelease();
++
+ 	void QueueSnapshot(const std::string& path, const u32 gsdump_frames);
+ 	void StopGSDump();
+ 	void StartSavingMetrics(u32 seconds);

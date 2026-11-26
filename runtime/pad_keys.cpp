@@ -30,7 +30,7 @@ namespace
     // raylib (GLFW) key codes: letters and digits are their ASCII capitals.
     enum : int { kSpace = 32, kEsc = 256, kEnter = 257, kTab = 258, kBackspace = 259, kInsert = 260, kDelete = 261,
                  kRight = 262, kLeft = 263, kDown = 264, kUp = 265, kPgUp = 266, kPgDn = 267, kHome = 268, kEnd = 269,
-                 kF1 = 290, kF8 = 297, kF9 = 298, kKp0 = 320, kLShift = 340, kLCtrl = 341, kLAlt = 342,
+                 kF1 = 290, kF7 = 296, kF8 = 297, kF9 = 298, kKp0 = 320, kLShift = 340, kLCtrl = 341, kLAlt = 342,
                  kRShift = 344, kRCtrl = 345, kRAlt = 346 };
 
     const char *const kNames[24] = {"up", "down", "left", "right", "cross", "circle", "square", "triangle", "l1", "r1",
@@ -153,7 +153,7 @@ namespace
                     if (parts[j].empty())
                         continue;
                     codes[j] = keyCode(parts[j]);
-                    ok = codes[j] >= 0 && codes[j] != kInsert && codes[j] != kF1 && codes[j] != kF8 && codes[j] != kF9;
+                    ok = codes[j] >= 0 && codes[j] != kInsert && codes[j] != kF1 && codes[j] != kF7 && codes[j] != kF8 && codes[j] != kF9;
                 }
                 if (!ok)
                 {
@@ -185,7 +185,7 @@ int ps2tkPadKeySlot(int code)
 // Puts a key on a button or stick direction (-1 = nothing), at once. A button with two keys already loses its second.
 void ps2tkPadKeySet(int code, int slot)
 {
-    if (code <= 0 || code == kInsert || code == kF1 || code == kF8 || code == kF9)
+    if (code <= 0 || code == kInsert || code == kF1 || code == kF7 || code == kF8 || code == kF9)
         return;
     unbind(code);
     if (slot >= 0 && slot < 24)

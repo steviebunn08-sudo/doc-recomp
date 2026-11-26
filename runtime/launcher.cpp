@@ -246,6 +246,7 @@ namespace
         int vsync = 1;                      // stop 66: vertical sync 0 off, 1 on, 2 fast (PCSX2's mailbox)
         int volume = 100;                   // stop 66: the game's sound, 0..100 %
         bool mute = false;                  // stop 66
+        bool replay = true;                 // stop 68: the bug-report replay (the last 5 s kept in memory)
         std::string upscaler;               // stop 50: video2x.exe, empty = found by itself
         std::string upscaleModel = "fast"; // stop 50: fast (realesr-animevideov3, the default: playtester saw no difference) / detail (realesrgan-plus, ~18x slower)
         std::string iso;                    // the disc image (UTF-8 path); one on the command line is shown first
@@ -306,6 +307,7 @@ namespace
             else if (k == "vsync") s.vsync = v == "off" || v == "0" ? 0 : v == "fast" || v == "mailbox" || v == "2" ? 2 : 1;
             else if (k == "volume") s.volume = std::clamp(std::atoi(v.c_str()), 0, 100);
             else if (k == "mute") s.mute = on;
+            else if (k == "replay") s.replay = on;
             else if (k == "upscaler") s.upscaler = v;
             else if (k == "upscale_model") s.upscaleModel = v == "detail" ? "detail" : "fast";
             else if (k == "iso") s.iso = v;
@@ -346,6 +348,7 @@ namespace
             << "vsync=" << (s.vsync == 0 ? "off" : s.vsync == 2 ? "fast" : "on") << "\n"
             << "volume=" << std::clamp(s.volume, 0, 100) << "\n"
             << "mute=" << (s.mute ? 1 : 0) << "\n"
+            << "replay=" << (s.replay ? 1 : 0) << "\n"
             << "upscaler=" << s.upscaler << "\n"
             << "upscale_model=" << s.upscaleModel << "\n"
             << "iso=" << s.iso << "\n"
@@ -389,6 +392,8 @@ namespace
             set("PS2TK_VOLUME", std::to_string(std::clamp(s.volume, 0, 100)));
         if (s.mute)
             set("PS2TK_MUTE", "1");
+        if (!s.replay)
+            set("PS2TK_REPLAY", "off");
         if (s.dof)
             set("PS2TK_DOF", s.dof == 1 ? "off" : "custom");
         if (s.dof == 2)
@@ -1445,6 +1450,7 @@ Ps2tkMenuSettings ps2tkMenuSettingsLoad()
     m.vsync = std::clamp(s.vsync, 0, 2);
     m.volume = std::clamp(s.volume, 0, 100);
     m.mute = s.mute;
+    m.replay = s.replay;
     const std::vector<Monitor> list = monitors();
     for (size_t i = 0; i < list.size(); ++i)
     {
@@ -1492,6 +1498,7 @@ void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &m)
     s.vsync = std::clamp(m.vsync, 0, 2);
     s.volume = std::clamp(m.volume, 0, 100);
     s.mute = m.mute;
+    s.replay = m.replay;
     const std::vector<Monitor> list = monitors();
     s.monitor = (m.screen > 0 && static_cast<size_t>(m.screen) < list.size()) ? utf8(list[static_cast<size_t>(m.screen)].device) : "";
     s.resolution = utf8(kResolutions[(m.resolution >= 0 && m.resolution < kResolutionCount) ? m.resolution : 0][0]);

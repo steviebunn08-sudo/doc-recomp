@@ -131,8 +131,9 @@ namespace
         {VK_OEM_MINUS, 0x2D}, {VK_OEM_PLUS, 0x2E}, {VK_OEM_4, 0x2F}, {VK_OEM_6, 0x30}, {VK_OEM_5, 0x31},
         {VK_OEM_1, 0x33}, {VK_OEM_7, 0x34}, {VK_OEM_3, 0x35}, {VK_OEM_COMMA, 0x36}, {VK_OEM_PERIOD, 0x37},
         {VK_OEM_2, 0x38}, {VK_CAPITAL, 0x39},
-        {VK_F2, 0x3B}, {VK_F3, 0x3C}, {VK_F4, 0x3D}, {VK_F5, 0x3E}, {VK_F6, 0x3F}, {VK_F7, 0x40},
-        {VK_F11, 0x44}, {VK_F12, 0x45}, // F1 (stats), F8 (frame capture), F9 and F10 (screenshot, stop 66) stay ours
+        {VK_F2, 0x3B}, {VK_F3, 0x3C}, {VK_F4, 0x3D}, {VK_F5, 0x3E}, {VK_F6, 0x3F},
+        {VK_F11, 0x44}, {VK_F12, 0x45}, // F1 (stats), F7 (bug replay, stop 68), F8 (frame capture), F9 and F10
+                                        // (screenshot, stop 66) stay ours
         {VK_SNAPSHOT, 0x46}, {VK_SCROLL, 0x47}, {VK_PAUSE, 0x48}, // Insert (the menu) stays ours
         {VK_HOME, 0x4A}, {VK_PRIOR, 0x4B}, {VK_DELETE, 0x4C}, {VK_END, 0x4D}, {VK_NEXT, 0x4E},
         {VK_RIGHT, 0x4F}, {VK_LEFT, 0x50}, {VK_DOWN, 0x51}, {VK_UP, 0x52},

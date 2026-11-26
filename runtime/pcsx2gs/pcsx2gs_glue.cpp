@@ -36,6 +36,7 @@ bool ps2tkWidescreenOn();     // widescreen.cpp (stop 47)
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <mutex>
 #include <string>
 #include <chrono>
 #include <vector>
@@ -228,6 +229,24 @@ namespace
 }
 void ps2tkScreenshotRequest() { g_screenshotAsked.store(true); }
 
+// Stop 68: a note at the top left for a few seconds from any thread (the bug-report replay, bug_replay.cpp), shown
+// by the next host frame like the screenshot's.
+namespace
+{
+    std::mutex g_noteMutex;
+    std::string g_noteText;
+    double g_noteSeconds = 0.0;
+    bool g_notePending = false;
+}
+void ps2tkOsdNote(const std::string &text, double seconds)
+{
+    std::lock_guard<std::mutex> lock(g_noteMutex);
+    g_noteText = text;
+    g_noteSeconds = seconds;
+    g_notePending = true;
+}
+void ps2tkReplaySave(int how); // bug_replay.cpp (stop 68): 0 F7, 1 the Insert menu
+
 // Stop 66: the Insert menu learns of an Alt+Enter switch (ingame_menu.cpp), settings.ini keeps it (launcher.cpp).
 void ps2tkMenuDisplaySwitched(int display);
 void ps2tkSettingsSaveDisplay(bool window);
@@ -375,6 +394,28 @@ namespace
                 }
             }
             f10Was = f10;
+            // Stop 68: F7 saves the bug-report replay (the last 5 s and the next 2, bug_replay.cpp); the keyboard's F7
+            // does not reach the game (usb_hid_host.cpp) and cannot be a controller key (pad_keys.cpp).
+            static bool f7Was = false;
+            const bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
+            if (f7 && !f7Was)
+            {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+                if (pid == GetCurrentProcessId() && dodpcsx2::active())
+                    ps2tkReplaySave(0);
+            }
+            f7Was = f7;
+            {
+                std::lock_guard<std::mutex> lock(g_noteMutex);
+                if (g_notePending)
+                {
+                    g_notePending = false;
+                    dodpcsx2::setOsd(g_noteText.c_str(), 0x000F102Eu, 0.85f, nullptr);
+                    noteUntil = std::chrono::steady_clock::now() +
+                                std::chrono::milliseconds(static_cast<int>(g_noteSeconds * 1000.0));
+                }
+            }
             if (noteUntil != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= noteUntil)
             {
                 noteUntil = {};

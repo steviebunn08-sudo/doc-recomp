@@ -24,6 +24,7 @@ struct Ps2tkMenuSettings
     int vsync = 1;                      // stop 66: vertical sync 0 off, 1 on, 2 fast (PCSX2's mailbox)
     int volume = 100;                   // stop 66: the game's sound, 0..100 %
     bool mute = false;                  // stop 66
+    bool replay = true;                 // stop 68: keep the last 5 s for bug reports (F7 / the menu save them)
     // At the next start.
     int screen = 0;                     // index into screens (0 = the main screen)
     int resolution = 0;                 // index into resolutions

@@ -80,7 +80,16 @@ never go into the repo or public places. So:
 
 1. ~~`last-run.log` / `last-run.prev.log` next to the exe~~ (done in stop 66, `runtime/launcher.cpp`
    `startLastRunLog`: only when stderr is not already a file or pipe, `PS2TK_LAST_RUN_LOG=off`).
-2. The rolling buffer in `pcsx2gs_glue.cpp` beside the existing F8 code, reusing `requestFieldShots`' picture path
-   at native size; measure the cost.
-3. The "Report a problem" item and window (Insert menu), `report.txt`, the zip.
+2. ~~The rolling buffer~~ (done in stop 68, `runtime/pcsx2gs/bug_replay.cpp`, `patches/pcsx2gs/0016`): every other
+   field at 448 lines (596x448 at 4:3, 796x448 at 16:9), grabbed one call late so the GS never waits (0.11 ms per
+   grab on the GS thread, also at GS scale 8), JPEG quality 85 on its own thread (~2 ms, 10-40 KB), 150 kept (2-10 MB).
+   F7 or Insert > "Save the last 5 seconds" writes them, plus 2 s after, into `reports\DoC_<date>_<time>\capture`
+   (numbered JPEGs, `replay.txt` with each picture's field and seconds from the key). On by default; Insert >
+   Interface "Keep a replay for bug reports", settings.ini `replay=`, `PS2TK_REPLAY=off`. Not recorded while the
+   Insert menu is open. **Found:** the pictures are the GS's output before the present, so a flicker made in the
+   present (or the movie weave) may not show in them (play68_3: the boot flicker the playtester sees in every run
+   did not show in the saved seconds).
+3. The "Report a problem" item and window (Insert menu), `report.txt`, the zip. Agreed in stop 68: the description
+   is typed **in the in-game menu** (a text box in the Insert menu's look; needs a pcsx2gs patch for text input and
+   the typed characters passed from the window), and the report folder is the replay's `reports\DoC_<date>_<time>`.
 4. The playtester tries it on a known glitch and sends the zip privately; check it shows the glitch.

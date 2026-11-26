@@ -362,11 +362,13 @@ namespace
     KeyNow keyNow(const char *name, bool kbm, const KeyUse *uses, int useCount)
     {
         static const bool fieldKey = std::getenv("PS2TK_FIELD_KEY") != nullptr;
-        static const KeyUse portKeys[] = {{"Insert", "This\nmenu", true}, {"F1", "Stats", true}, {"F8", "Frame\ncapture", true}};
+        static const KeyUse portKeys[] = {{"Insert", "This\nmenu", true}, {"F1", "Stats", true}, {"F7", "Bug\nreplay", true},
+                                          {"F8", "Frame\ncapture", true}};
         for (const KeyUse &p : portKeys)
             if (!std::strcmp(p.name, name) && (fieldKey || std::strcmp(p.name, "F8")))
                 return {p.action, true, true, false};
-        if (!std::strcmp(name, "Insert") || !std::strcmp(name, "F1") || !std::strcmp(name, "F8") || !std::strcmp(name, "F9"))
+        if (!std::strcmp(name, "Insert") || !std::strcmp(name, "F1") || !std::strcmp(name, "F7") || !std::strcmp(name, "F8") ||
+            !std::strcmp(name, "F9"))
             return {"", false, true, false};
         if (kbm)
         {

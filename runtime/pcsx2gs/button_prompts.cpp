@@ -562,7 +562,7 @@ void ps2tkPromptsTick()
         GetWindowThreadProcessId(GetForegroundWindow(), &pid);
         if (pid == GetCurrentProcessId())
             for (int vk = 0x08; vk <= 0xFE; ++vk)
-                if (vk != VK_F8 && vk != VK_F9 && (GetAsyncKeyState(vk) & 0x8000))
+                if (vk != VK_F7 && vk != VK_F8 && vk != VK_F9 && (GetAsyncKeyState(vk) & 0x8000))
                 {
                     g_ps2tkKbmInputMs.store(now, std::memory_order_relaxed);
                     break;

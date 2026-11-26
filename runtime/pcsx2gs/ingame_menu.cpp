@@ -65,6 +65,9 @@ void ps2tkHdMovieCounts(int &saved, int &hd);
 void ps2tkTextureDumpSet(bool on);         // pcsx2gs_glue.cpp (stop 65)
 void ps2tkVsyncSet(int mode);              // pcsx2gs_glue.cpp (stop 66)
 void ps2tkScreenshotRequest();             // pcsx2gs_glue.cpp (stop 66): taken at the next host frame
+void ps2tkReplaySave(int how);             // bug_replay.cpp (stop 68): 1 = from this menu
+void ps2tkReplaySet(bool on);
+bool ps2tkReplayOn();
 int ps2tkVsync();
 void ps2tkVolumeSet(int percent, bool mute); // pcsx2gs_glue.cpp (stop 66)
 int ps2tkVolume();
@@ -166,6 +169,7 @@ namespace
         ps2tkVsyncSet(v.vsync);
         if (v.volume != ps2tkVolume() || v.mute != ps2tkMuted())
             ps2tkVolumeSet(v.volume, v.mute);
+        ps2tkReplaySet(v.replay); // stop 68
     }
 
     bool restartPending(const Ps2tkMenuSettings &v)
@@ -230,6 +234,11 @@ namespace
         "when the camera turns. Fast: no tearing with less delay than On (PCSX2's \"mailbox\"), if your screen and "
         "graphics card allow it; else it acts like On.\n\nThe game runs at its own speed whatever you choose. Changes "
         "at once.";
+    const char *const kHelpReplay =
+        "Keeps the last 5 seconds of pictures in memory (small ones, about 10 MB), so when something goes wrong you "
+        "can save what led up to it: press F7 while you play, or \"Save the last 5 seconds\" below. It also records "
+        "2 seconds more, then writes the pictures into the \"reports\" folder next to the game.\n\nThe pictures "
+        "are the game's own art: send them to the developer privately, never in a public post. Changes at once.";
     const char *const kHelpVolume =
         "How loud the whole game is: music, voices, effects and movies. 100% is the game's own level.\n\nThe sound "
         "pauses while this menu is open, so you hear the change when you go back to the game.";
@@ -474,6 +483,9 @@ namespace
         if (chooseBool(ui, "Compact mode", v.compact, "Off (full screen)", "On (side panel)", kHelpCompact))
             g_layoutChanged = true; // the other layout opens on this tab, on this row
         ui->spacing();
+        if (chooseBool(ui, "Keep a replay for bug reports", v.replay, "Off", "On (the last 5 seconds)", kHelpReplay))
+            applyLive(v); // stop 68
+        ui->spacing();
         if (g_focusRow == g_row++)
         {
             ui->focus_next();
@@ -638,6 +650,7 @@ namespace
             {"L2 / R2", "Left / Right Shift"},  {"Start / Select", "Enter / Tab"},
             {"This menu", "Insert (or a controller's Home)"}, {"Stats", "F1"},
             {"Fullscreen / window", "Alt+Enter"}, {"Screenshot", "F10 (into \"screenshots\")"},
+            {"Save a bug replay", "F7 (the last 5 seconds, into \"reports\")"},
         };
         for (const auto &row : rows)
         {
@@ -757,6 +770,14 @@ namespace
             ps2tkScreenshotRequest(); // stop 66
             g_closeRequest = true;
         }
+        if (v.replay && button(ui, "Save the last 5 seconds (bug replay)", "replay", "Save the last 5 seconds",
+                               "Closes this menu and saves the last 5 seconds before it opened, and the 2 seconds after "
+                               "you go back to the game, into the \"reports\" folder next to the game. F7 does the "
+                               "same while you play.\n\nThe pictures are the game's own art: send them privately."))
+        {
+            ps2tkReplaySave(1); // stop 68
+            g_closeRequest = true;
+        }
         if (button(ui, g_restartArmed ? "Press again to restart (progress since your last save is lost)" : "Restart the game",
                    "restart", "Restart the game",
                    "Closes the game and starts it again with the settings saved here, straight into the game. Anything "
@@ -837,6 +858,7 @@ namespace
         loaded.vsync = ps2tkVsync();
         loaded.volume = ps2tkVolume();
         loaded.mute = ps2tkMuted();
+        loaded.replay = ps2tkReplayOn();
         ps2tkHdMovieCounts(g_moviesSaved, g_moviesHd);
         g_texturesSaved = ps2tkTextureDumpCount();
         g_values = loaded;

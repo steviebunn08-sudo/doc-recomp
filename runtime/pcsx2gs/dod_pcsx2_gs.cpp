@@ -71,6 +71,7 @@ int ps2tkDofStrength();
 bool ps2tkGlow();
 void ps2tkKbmHostTick(void *childHwnd); // usb_hid_host.cpp (stop 52)
 void ps2tkPromptsTick();                 // button_prompts.cpp (stop 57)
+void ps2tkReplayField(uint64_t field, int(__cdecl *grab)(uint32_t, uint32_t *, uint32_t, uint32_t *, uint32_t *)); // bug_replay.cpp (stop 68)
 
 #if DOD_HAS_PCSX2_GS
 
@@ -94,6 +95,10 @@ namespace
     using OsdBannerFn = void(__cdecl *)(const char *segments); // ours (stop 49, patches/pcsx2gs/0005)
     std::atomic<OsdBannerFn> g_osdBanner{nullptr};
     using PrefetchSceneFn = void(__cdecl *)(uint32_t scene);
+    // Ours (stop 68): pcsx2gs_doc_replay_grab (patches/pcsx2gs/0016), the bug-report replay's pictures (bug_replay.cpp).
+    using ReplayGrabFn = int(__cdecl *)(uint32_t height, uint32_t *pixels, uint32_t capacity, uint32_t *width,
+                                        uint32_t *heightOut);
+    std::atomic<ReplayGrabFn> g_replayGrab{nullptr};
 
     const Pcsx2GsApi *g_api = nullptr;
     GifPathFn g_gifPath = nullptr;
@@ -426,6 +431,7 @@ namespace dodpcsx2
         g_movieHalf.store(reinterpret_cast<MovieHalfFn>(GetProcAddress(module, "pcsx2gs_doc_movie_half")), std::memory_order_release);
         g_setAspect.store(reinterpret_cast<SetAspectFn>(GetProcAddress(module, "pcsx2gs_set_aspect")), std::memory_order_release);
         g_osdBanner.store(reinterpret_cast<OsdBannerFn>(GetProcAddress(module, "pcsx2gs_doc_osd_banner")), std::memory_order_release);
+        g_replayGrab.store(reinterpret_cast<ReplayGrabFn>(GetProcAddress(module, "pcsx2gs_doc_replay_grab")), std::memory_order_release);
         g_prefetchScene.store(reinterpret_cast<PrefetchSceneFn>(GetProcAddress(module, "pcsx2gs_dod_prefetch_scene")),
                               std::memory_order_release);
         g_dumpNow.store(reinterpret_cast<DumpNowFn>(GetProcAddress(module, "pcsx2gs_dod_dump_now")),
@@ -596,6 +602,7 @@ namespace dodpcsx2
         cgtrace::vsync(fields, priv, std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - presentStart).count());
         captureField(fields);
+        ps2tkReplayField(fields, g_replayGrab.load(std::memory_order_acquire)); // stop 68 (bug_replay.cpp)
         {
             // [DoD] DOD_FPS=1: the game's frame rate = display flips (DISPFB changes) per second, every 300 fields.
             static const bool fpsLog = std::getenv("DOD_FPS") != nullptr;

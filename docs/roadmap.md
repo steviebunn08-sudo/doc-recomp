@@ -361,6 +361,19 @@ Each stage is "done" when it has a checkable result, not just code.
   in its first entries (the Config shows only the first); one-sided D-pad glyphs in the tab
   (`tools/kenney_dpad_sides.py`); while the Config is open the prompt cells show their own button (keyboard: the key
   of the action bound to it, page arrows Shift+Tab / Tab); arrow key caps were mojibake (non-ASCII literals).
+- **Done 2026-11-26 (stop 68, `runtime/pcsx2gs/bug_replay.cpp`, `patches/pcsx2gs/0016`):** ~~bug reports, step 2:
+  the rolling replay~~ ([plans/bug-reports.md](plans/bug-reports.md)). The last 5 s are kept in memory: every other
+  field at 448 lines, read back one call late through `pcsx2gs_doc_replay_grab` (two GPU read-back textures, so the
+  GS never waits: 0.11 ms per grab, also at GS scale 8; fields/s unchanged), JPEG on its own thread (~2 ms each,
+  2-10 MB for 150). **F7** (kept from the game's keyboard and the controller keys) or Insert > **"Save the last 5
+  seconds"** writes them and 2 s more into `reports\DoC_<date>_<time>\capture` with `replay.txt`; a note shows while
+  saving and when saved. Insert > Interface "Keep a replay for bug reports" (`replay=`, `PS2TK_REPLAY=off`), on by
+  default (the playtester's choice). Not recorded while the menu holds the game. Tested by scripted boots
+  (`PS2TK_REPLAY_TEST_SAVE`) and the playtester's menu saves (play68_2, play68_3); card unchanged. **Not verified:**
+  F7 by the playtester (no F7 reached the game in their runs: their keyboard may need Fn), the 16:9 size (796x448)
+  in a level. **Found:** a short flicker in every run, also with the replay off (play68 runs; not from this stop), in the opening frames of the game and sometimes the first frames of the opening movie (playtester); the saved seconds did not show it, so it may be made in the present or the movie weave, after the picture
+  the replay copies. To check against PCSX2 and chase on its own. Next: step 3, the report window with a text box in
+  the Insert menu (agreed), `report.txt`, the zip.
 - **Done 2026-11-25 (stop 67, `runtime/widescreen.cpp`): ~~the Field of view slider does nothing with widescreen
   on~~** (found in stop 66's playtests). Widescreen wrote 90 degrees into the camera's angle word (0x4FB250 = view
   0x4FAF50 + 0x300) at every vblank, and 0x40C058 (once a frame per view: copies 0x300 to 0x2FC, 0x304 = half width /
