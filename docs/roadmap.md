@@ -316,8 +316,9 @@ Each stage is "done" when it has a checkable result, not just code.
   captures of the opening movie are in `out\s47\ab` (mA wide+3x, mB 3x, mC wide+4x, mD 4x).
 - **Next (playtester's order, 2026-11-21, after stop 63; updated 2026-11-24), each in its own fresh session:** ~~FOV~~
   and ~~depth of field~~ (both done in stop 64, below; plan: [plans/fov-and-depth-of-field.md](plans/fov-and-depth-of-field.md));
-  then ~~texture dumping~~ (done in stop 65, below); then the Rogue Galaxy settings comparison (below; prepared in
-  [plans/rogue-galaxy-comparison.md](plans/rogue-galaxy-comparison.md)); then **an installer and a proper launcher exe** (below).
+  then ~~texture dumping~~ (done in stop 65, below); then ~~the Rogue Galaxy settings comparison~~ (done in stop 66,
+  below; [plans/rogue-galaxy-comparison.md](plans/rogue-galaxy-comparison.md)); then bug reports
+  ([plans/bug-reports.md](plans/bug-reports.md), its step 1 done in stop 66); then **an installer and a proper launcher exe** (below).
 - **Planned (Armored Wheels, 2026-11-24), after the Rogue Galaxy comparison: an installer and a proper exe that
   needs no PowerShell.** Today setup and build run through `scripts\setup_windows.ps1` and the other `.ps1` scripts.
   Players should get a normal Windows installer (or the small builder from item 8) and a real `.exe` that does the
@@ -360,7 +361,28 @@ Each stage is "done" when it has a checkable result, not just code.
   in its first entries (the Config shows only the first); one-sided D-pad glyphs in the tab
   (`tools/kenney_dpad_sides.py`); while the Config is open the prompt cells show their own button (keyboard: the key
   of the action bound to it, page arrows Shift+Tab / Tab); arrow key caps were mojibake (non-ASCII literals).
-- **To do (playtester, 2026-11-21: after FOV): look at the Rogue Galaxy recompilation's launcher / settings
+- **Done 2026-11-25 (stop 66, `runtime/pcsx2gs/pcsx2gs_glue.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
+  `runtime/pcsx2gs/dod_pcsx2_gs.cpp`, `runtime/launcher.cpp`, `runtime/usb_hid_host.cpp`, `patches/pcsx2gs/0015`,
+  `patches/ps2recomp/0072`):** ~~the Rogue Galaxy comparison~~, items 1, 2, 5, 7, 10 and 17 of the plan. **Vertical
+  sync** Off / On / Fast (PCSX2's mailbox) in the settings window (on the Display row) and live in Insert > Display
+  (0015: `pcsx2gs_doc_vsync`, PCSX2's `GSSetVSyncMode` at the next Vsync); `vsync=` in settings.ini. **Volume** 0-100 %
+  (squared gain, raylib's master volume) and **Mute**, a new Insert > Sound tab (live) and a Sound row in the settings
+  window; `volume=`, `mute=`, `PS2TK_VOLUME`, `PS2TK_MUTE`. **F11 / Alt+Enter** switch borderless fullscreen and a
+  window while playing (a window goes back where it was; started fullscreen, three quarters of the screen's height),
+  saved to settings.ini; Insert > Display switches at once now; Enter is not a game key while Alt is held (0072,
+  `usb_hid_host.cpp`). **F12** saves the GS picture as `screenshots\DoC_<date>_<time>.png` with a 2 s note. The
+  keyboard's F11 / F12 no longer reach the game's own keyboard (the mouse's side buttons still send them). **Greyed
+  options with the reason:** Blur strength (needs Custom), Field of view in cutscenes (at 73.5), Volume (muted); the
+  settings window's cutscenes box too. **`last-run.log`** (and `last-run.prev.log`) next to the exe when stderr is
+  not already a file or pipe (`PS2TK_LAST_RUN_LOG=off`). Also: the settings window's Upscale button was drawn as a
+  check box. No pause key: the playtester left pausing to the game. Tested with scripted key runs (`out\s66`); not
+  yet seen by the playtester. **Deferred, each for later:** 4 camera distance (the camera's distance word not found
+  yet; its own stop), 8 integer scaling / Sharp-Smooth filter and 9 borders (changes to the GS present, patch
+  work), 11 "a newer version is out" (needs a first release to compare with: with the pre-alpha), 12 skip the
+  opening (needs the boot flow traced), 13 undub / other languages (large), 14 per-pack switches and a `packs`
+  folder (with a texture-pack follow-up), 15 menu size (needs ImGui scaling in pcsx2gs.dll), 16 remembering the
+  window's place across starts (with the installer and launcher stop). 3 (FOV) was done in stop 64; 6 needs nothing.
+- **Was to do (playtester, 2026-11-21: after FOV): look at the Rogue Galaxy recompilation's launcher / settings
   for features ours lacks.** The playtester installed it in Quiver Launcher
   (`C:\QuiverLauncher-win-Portable\Apps\RogueGalaxy-RogueGalaxyRecompiled`). Their view: our GUI is more polished,
   but theirs has options ours does not, e.g. **force vsync**. List what it offers against our launcher, settings window

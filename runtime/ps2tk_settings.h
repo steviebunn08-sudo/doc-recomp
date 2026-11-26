@@ -20,8 +20,11 @@ struct Ps2tkMenuSettings
     int fov = 735;                      // stop 64: the normal camera's field of view, tenths of a degree (735 = the game's)
     bool fovCutscenes = false;          // stop 64: the field of view also in cutscenes
     bool saveTextures = false;          // stop 65: PCSX2's texture dump into <textures folder>\dumps
+    int display = 0;                    // 0 borderless fullscreen, 1 window (live since stop 66; F11 / Alt+Enter too)
+    int vsync = 1;                      // stop 66: vertical sync 0 off, 1 on, 2 fast (PCSX2's mailbox)
+    int volume = 100;                   // stop 66: the game's sound, 0..100 %
+    bool mute = false;                  // stop 66
     // At the next start.
-    int display = 0;                    // 0 borderless fullscreen, 1 window
     int screen = 0;                     // index into screens (0 = the main screen)
     int resolution = 0;                 // index into resolutions
     bool textures = true;               // the HD texture pack, when one is found or chosen

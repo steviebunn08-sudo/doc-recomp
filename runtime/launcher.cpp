@@ -39,6 +39,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <io.h>
 #include <map>
 #include <string>
 #include <vector>
@@ -242,6 +243,9 @@ namespace
         int menuOpacity = 65;               // stop 49: how solid the Insert menu's backgrounds are, 20..100 %
         bool saveMovies = false;            // stop 50: save each movie as it plays (movies_original next to the exe)
         bool saveTextures = false;          // stop 65: save each texture as it is drawn (textures\SLUS-21419\dumps)
+        int vsync = 1;                      // stop 66: vertical sync 0 off, 1 on, 2 fast (PCSX2's mailbox)
+        int volume = 100;                   // stop 66: the game's sound, 0..100 %
+        bool mute = false;                  // stop 66
         std::string upscaler;               // stop 50: video2x.exe, empty = found by itself
         std::string upscaleModel = "fast"; // stop 50: fast (realesr-animevideov3, the default: playtester saw no difference) / detail (realesrgan-plus, ~18x slower)
         std::string iso;                    // the disc image (UTF-8 path); one on the command line is shown first
@@ -299,6 +303,9 @@ namespace
             else if (k == "menu_opacity") s.menuOpacity = std::clamp(std::atoi(v.c_str()), 20, 100);
             else if (k == "save_movies") s.saveMovies = on;
             else if (k == "texture_dump") s.saveTextures = on;
+            else if (k == "vsync") s.vsync = v == "off" || v == "0" ? 0 : v == "fast" || v == "mailbox" || v == "2" ? 2 : 1;
+            else if (k == "volume") s.volume = std::clamp(std::atoi(v.c_str()), 0, 100);
+            else if (k == "mute") s.mute = on;
             else if (k == "upscaler") s.upscaler = v;
             else if (k == "upscale_model") s.upscaleModel = v == "detail" ? "detail" : "fast";
             else if (k == "iso") s.iso = v;
@@ -336,6 +343,9 @@ namespace
             << "menu_opacity=" << s.menuOpacity << "\n"
             << "save_movies=" << (s.saveMovies ? 1 : 0) << "\n"
             << "texture_dump=" << (s.saveTextures ? 1 : 0) << "\n"
+            << "vsync=" << (s.vsync == 0 ? "off" : s.vsync == 2 ? "fast" : "on") << "\n"
+            << "volume=" << std::clamp(s.volume, 0, 100) << "\n"
+            << "mute=" << (s.mute ? 1 : 0) << "\n"
             << "upscaler=" << s.upscaler << "\n"
             << "upscale_model=" << s.upscaleModel << "\n"
             << "iso=" << s.iso << "\n"
@@ -373,6 +383,12 @@ namespace
             set("PS2TK_SAVE_MOVIES", "on");
         if (s.saveTextures)
             set("PS2TK_GS_TEXTURE_DUMP", "1");
+        if (s.vsync != 1)
+            set("PS2TK_GS_VSYNC", s.vsync == 0 ? "0" : "2");
+        if (s.volume != 100)
+            set("PS2TK_VOLUME", std::to_string(std::clamp(s.volume, 0, 100)));
+        if (s.mute)
+            set("PS2TK_MUTE", "1");
         if (s.dof)
             set("PS2TK_DOF", s.dof == 1 ? "off" : "custom");
         if (s.dof == 2)
@@ -769,8 +785,18 @@ namespace
     enum : int
     {
         kDisplay = 101, kMonitor, kResolution, kWidescreen, kOsd, kGlow, kShowAtStart, kIsoText, kIsoBrowse, kTexText,
-        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kAntiAliasBox, kSharpenBox, kFovBox, kFovCutscenes, kDofBox, kSaveTextures, kPlay = IDOK, kQuit = IDCANCEL
+        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kAntiAliasBox, kSharpenBox, kFovBox, kFovCutscenes, kDofBox, kSaveTextures, kVsyncBox, kVolumeBox, kPlay = IDOK, kQuit = IDCANCEL
     };
+
+    // Stop 66: the cutscenes box does nothing at the game's own field of view, so it is greyed with the reason then.
+    void showFovCutscenes(HWND wnd, bool usable)
+    {
+        HWND box = GetDlgItem(wnd, kFovCutscenes);
+        EnableWindow(box, usable);
+        SetWindowTextW(box, usable ? L"Field of view also in cutscenes (they are framed for the game's own view)"
+                                   : L"Field of view also in cutscenes (choose a field of view other than the game's first)");
+        InvalidateRect(box, nullptr, FALSE);
+    }
 
     std::wstring shownPath(const std::string &p, const wchar_t *none) { return p.empty() ? std::wstring(none) : wide(p); }
 
@@ -795,10 +821,28 @@ namespace
                                         {L"native", L"Native (the PS2's own 640x448, scaled up)"}};
     constexpr int kResolutionCount = static_cast<int>(std::size(kResolutions));
 
+    // Stop 66: vertical sync (index = the setting) and the volume list (100% .. 10%, then Muted).
+    const wchar_t *kVsyncLabels[] = {L"Vsync off (least delay, may tear)", L"Vsync on (no tearing)",
+                                     L"Vsync fast (no tearing, less delay)"};
+    constexpr int kVolumeSteps = 10;
+    int volumeIndex(const Settings &s)
+    {
+        return s.mute ? kVolumeSteps : std::clamp((100 - std::clamp(s.volume, 0, 100) + 5) / 10, 0, kVolumeSteps - 1);
+    }
+
     void readControls(Ui &ui)
     {
         Settings &s = ui.settings;
         s.display = SendDlgItemMessageW(ui.wnd, kDisplay, CB_GETCURSEL, 0, 0) == 1 ? "window" : "borderless";
+        const LRESULT vs = SendDlgItemMessageW(ui.wnd, kVsyncBox, CB_GETCURSEL, 0, 0);
+        s.vsync = (vs >= 0 && vs <= 2) ? static_cast<int>(vs) : 1;
+        const LRESULT vol = SendDlgItemMessageW(ui.wnd, kVolumeBox, CB_GETCURSEL, 0, 0);
+        if (vol >= 0 && vol <= kVolumeSteps && vol != volumeIndex(s)) // keeps a level set in the Insert menu
+        {
+            s.mute = vol == kVolumeSteps;
+            if (!s.mute)
+                s.volume = 100 - static_cast<int>(vol) * 10;
+        }
         const LRESULT mon = SendDlgItemMessageW(ui.wnd, kMonitor, CB_GETCURSEL, 0, 0);
         s.monitor = (mon > 0 && static_cast<size_t>(mon) < ui.screens.size()) ? utf8(ui.screens[static_cast<size_t>(mon)].device) : "";
         const LRESULT res = SendDlgItemMessageW(ui.wnd, kResolution, CB_GETCURSEL, 0, 0);
@@ -885,7 +929,7 @@ namespace
         fill(dc, r, kBg);
         wchar_t label[256] = L"";
         GetWindowTextW(d.hwndItem, label, static_cast<int>(std::size(label)));
-        if (id == kPlay || id == kQuit || id == kIsoBrowse || id == kTexBrowse || id == kTexClear)
+        if (id == kPlay || id == kQuit || id == kIsoBrowse || id == kTexBrowse || id == kTexClear || id == kUpscale) // stop 66: Upscale was drawn as a check box
         {
             const bool pressed = (d.itemState & ODS_SELECTED) != 0;
             fill(dc, r, id == kPlay ? (pressed ? kPanelHi : RGB(150, 46, 36)) : (pressed ? kPanelHi : kPanel));
@@ -957,6 +1001,12 @@ namespace
                 readControls(ui);
                 if (startUpscale(h, ui.settings))
                     SetDlgItemTextW(h, kMovieText, L"Upscaling in its own window (you can play meanwhile)");
+                return 0;
+            }
+            if (id == kFovBox && HIWORD(wp) == CBN_SELCHANGE)
+            {
+                const LRESULT fv = SendDlgItemMessageW(h, kFovBox, CB_GETCURSEL, 0, 0);
+                showFovCutscenes(h, fv >= 0 && fv < kFovCount && kFovLevels[fv] != kFovGame);
                 return 0;
             }
             if (id == kPlay && ui.settings.iso.empty())
@@ -1052,14 +1102,14 @@ namespace
         ui.font = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         ui.bold = CreateFontW(-px(24), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         const int w = px(600), labelW = px(110), field = px(450), x0 = px(20), x1 = x0 + labelW, rowH = px(36);
-        RECT frameRect{0, 0, w, px(772)}; // stop 63: two rows more (568 + 2 x 36); stop 64: two rows and a check box (Remove blur's box is Glow now); stop 65: a check box
+        RECT frameRect{0, 0, w, px(800)}; // stop 63: two rows more (568 + 2 x 36); stop 64: two rows and a check box (Remove blur's box is Glow now); stop 65: a check box; stop 66: a row (Sound), 8 less padding
         const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         AdjustWindowRectExForDpi(&frameRect, style, FALSE, 0, static_cast<UINT>(ui.dpi));
         RECT work{};
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
         const int ww = frameRect.right - frameRect.left, wh = frameRect.bottom - frameRect.top;
         ui.wnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"DoC Recomp - settings", style,
-                                 work.left + (work.right - work.left - ww) / 2, work.top + (work.bottom - work.top - wh) / 2,
+                                 work.left + (work.right - work.left - ww) / 2, std::max<LONG>(work.top, work.top + (work.bottom - work.top - wh) / 2), // stop 66: the title bar stays on a short screen
                                  ww, wh, nullptr, nullptr, inst, nullptr);
         if (!ui.wnd)
             return true; // no window: just play with the saved settings
@@ -1098,6 +1148,14 @@ namespace
         SendMessageW(display, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Borderless fullscreen"));
         SendMessageW(display, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Window"));
         SendMessageW(display, CB_SETCURSEL, s.display == "window" ? 1 : 0, 0);
+        // Stop 66: vertical sync shares the row (also in the Insert menu's Display tab, live there).
+        const int halfField = (field - px(8)) / 2;
+        SetWindowPos(display, nullptr, 0, 0, halfField, px(220), SWP_NOMOVE | SWP_NOZORDER);
+        HWND vsyncBox = combo(kVsyncBox);
+        SetWindowPos(vsyncBox, nullptr, x1 + field - halfField, y, halfField, px(220), SWP_NOZORDER);
+        for (const wchar_t *t : kVsyncLabels)
+            SendMessageW(vsyncBox, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(t));
+        SendMessageW(vsyncBox, CB_SETCURSEL, std::clamp(s.vsync, 0, 2), 0);
         y += rowH;
 
         label(L"Screen");
@@ -1156,6 +1214,15 @@ namespace
             SendMessageW(dofBox, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(kDofChoices[i].label));
         SendMessageW(dofBox, CB_SETCURSEL, dofIndex(s), 0);
         y += rowH;
+        // Stop 66: the game's volume (also in the Insert menu's Sound tab, a slider there, live).
+        label(L"Sound");
+        HWND volBox = combo(kVolumeBox);
+        for (int i = 0; i < kVolumeSteps; ++i)
+            SendMessageW(volBox, CB_ADDSTRING, 0,
+                         reinterpret_cast<LPARAM>((L"Volume " + std::to_wstring(100 - i * 10) + L"%" + (i == 0 ? L" (full)" : L"")).c_str()));
+        SendMessageW(volBox, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Muted"));
+        SendMessageW(volBox, CB_SETCURSEL, volumeIndex(s), 0);
+        y += rowH;
 
         // Files: the disc image and an HD texture pack (both chosen with Windows' own pickers).
         const int sb = px(84), gap = px(8);
@@ -1192,14 +1259,14 @@ namespace
         };
         check(kWidescreen, L"Widescreen (16:9)", s.widescreen, true);
         check(kFovCutscenes, L"Field of view also in cutscenes (they are framed for the game's own view)", s.fovCutscenes, true);
+        showFovCutscenes(ui.wnd, s.fov != kFovGame);
         check(kOsd, L"Performance stats (F1 switches compact / detailed / off)", s.osd != 0, true);
         check(kSaveMovies, L"Save movies as they play (for HD movies; about 400 MB a minute)", s.saveMovies, true);
         check(kSaveTextures, L"Save textures as they are drawn (to make HD textures; into the textures folder's \"dumps\")", s.saveTextures, true);
         check(kGlow, L"Glow (the game's soft light around bright things)", s.glow, true);
-        y += px(4);
         check(kShowAtStart, L"Show this window at every start (hold Shift to see it again)", s.showAtStart, true);
 
-        y += px(10);
+        y += px(6);
         ui.buttonsTop = y;
         y += px(14);
         const int bw = px(120), bh = px(36);
@@ -1226,6 +1293,31 @@ namespace
         return ui.play;
     }
 
+    // Stop 66 (as Rogue Galaxy Recompiled does): the log goes to last-run.log next to the exe, the run before kept as
+    // last-run.prev.log, for bug reports. Only when nothing else takes stderr: a pipe or a file given by whoever
+    // started the game (the test scripts, a terminal's 2>) keeps it. Unbuffered, so a crash loses nothing.
+    // PS2TK_LAST_RUN_LOG=off: never.
+    void startLastRunLog()
+    {
+        if (const char *v = std::getenv("PS2TK_LAST_RUN_LOG"); v && (std::strcmp(v, "off") == 0 || std::strcmp(v, "0") == 0))
+            return;
+        const HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+        const DWORD type = (err && err != INVALID_HANDLE_VALUE) ? GetFileType(err) : FILE_TYPE_UNKNOWN;
+        if (type == FILE_TYPE_DISK || type == FILE_TYPE_PIPE)
+            return;
+        const std::filesystem::path log = exeDir() / "last-run.log";
+        MoveFileExW(log.c_str(), (exeDir() / "last-run.prev.log").c_str(), MOVEFILE_REPLACE_EXISTING);
+        FILE *f = nullptr;
+        if (_wfreopen_s(&f, log.c_str(), L"w", stderr) != 0 || !f)
+            return;
+        std::setvbuf(stderr, nullptr, _IONBF, 0);
+        SetStdHandle(STD_ERROR_HANDLE, reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stderr))));
+        SYSTEMTIME t{};
+        GetLocalTime(&t);
+        std::fprintf(stderr, "[log] DoC Recomp, started %04u-%02u-%02u %02u:%02u:%02u\n", t.wYear, t.wMonth, t.wDay, t.wHour,
+                     t.wMinute, t.wSecond);
+    }
+
     struct Launcher
     {
         Launcher()
@@ -1243,6 +1335,7 @@ namespace
                 _putenv_s("PS2TK_WAIT_PID", "");
                 SetEnvironmentVariableA("PS2TK_WAIT_PID", nullptr);
             }
+            startLastRunLog(); // after the wait: a restarted game's old process still writes the log until it closes
             Ui ui;
             ui.settings = load();
             const char *mode = std::getenv("PS2TK_LAUNCHER");
@@ -1322,6 +1415,14 @@ void ps2tkSettingsSaveControls()
     save(s);
 }
 
+// Stop 66: F11 / Alt+Enter while playing (pcsx2gs_glue.cpp): the next start opens the same way.
+void ps2tkSettingsSaveDisplay(bool window)
+{
+    Settings s = load();
+    s.display = window ? "window" : "borderless";
+    save(s);
+}
+
 Ps2tkMenuSettings ps2tkMenuSettingsLoad()
 {
     const Settings s = load();
@@ -1341,6 +1442,9 @@ Ps2tkMenuSettings ps2tkMenuSettingsLoad()
     m.fovCutscenes = s.fovCutscenes;
     m.kbm = s.kbm == "off" ? 0 : 1;
     m.display = s.display == "window" ? 1 : 0;
+    m.vsync = std::clamp(s.vsync, 0, 2);
+    m.volume = std::clamp(s.volume, 0, 100);
+    m.mute = s.mute;
     const std::vector<Monitor> list = monitors();
     for (size_t i = 0; i < list.size(); ++i)
     {
@@ -1385,6 +1489,9 @@ void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &m)
     else if (s.kbm == "off")
         s.kbm = "auto";
     s.display = m.display == 1 ? "window" : "borderless";
+    s.vsync = std::clamp(m.vsync, 0, 2);
+    s.volume = std::clamp(m.volume, 0, 100);
+    s.mute = m.mute;
     const std::vector<Monitor> list = monitors();
     s.monitor = (m.screen > 0 && static_cast<size_t>(m.screen) < list.size()) ? utf8(list[static_cast<size_t>(m.screen)].device) : "";
     s.resolution = utf8(kResolutions[(m.resolution >= 0 && m.resolution < kResolutionCount) ? m.resolution : 0][0]);

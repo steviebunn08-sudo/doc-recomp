@@ -9,8 +9,8 @@ section you need instead of reading them whole.
 | Stop | Plan | First thing to do |
 |---|---|---|
 | ~~Texture dumping~~ (done, stop 65) | [texture-dumping.md](texture-dumping.md) | Left: frame rate while saving in a level, the Insert switch in game |
-| Rogue Galaxy comparison | [rogue-galaxy-comparison.md](rogue-galaxy-comparison.md) | Vsync choice, fullscreen key, volume (items 1, 7, 2) |
-| Bug reports (with the comparison stop, or right after) | [bug-reports.md](bug-reports.md) | `last-run.log` next to the exe, then the 5-second rolling capture |
+| ~~Rogue Galaxy comparison~~ (done, stop 66) | [rogue-galaxy-comparison.md](rogue-galaxy-comparison.md) | Left: the playtester's look at the new options; the deferred items are listed in the plan |
+| Bug reports | [bug-reports.md](bug-reports.md) | The 5-second rolling capture (`last-run.log` done in stop 66) |
 | Installer + launcher | [installer-and-launcher.md](installer-and-launcher.md) | The llvm-mingw spike (option A) |
 | **Weight trim (last, before pre-alpha)** | Below | Only once everything above is done and the game plays through |
 

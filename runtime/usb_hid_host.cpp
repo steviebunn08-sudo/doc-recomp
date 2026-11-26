@@ -132,7 +132,7 @@ namespace
         {VK_OEM_1, 0x33}, {VK_OEM_7, 0x34}, {VK_OEM_3, 0x35}, {VK_OEM_COMMA, 0x36}, {VK_OEM_PERIOD, 0x37},
         {VK_OEM_2, 0x38}, {VK_CAPITAL, 0x39},
         {VK_F2, 0x3B}, {VK_F3, 0x3C}, {VK_F4, 0x3D}, {VK_F5, 0x3E}, {VK_F6, 0x3F}, {VK_F7, 0x40},
-        {VK_F10, 0x43}, {VK_F11, 0x44}, {VK_F12, 0x45}, // F1 (stats), F8 (frame capture) and F9 stay ours
+        {VK_F10, 0x43}, // F1 (stats), F8 (frame capture), F9, F11 (fullscreen) and F12 (screenshot, stop 66) stay ours
         {VK_SNAPSHOT, 0x46}, {VK_SCROLL, 0x47}, {VK_PAUSE, 0x48}, // Insert (the menu) stays ours
         {VK_HOME, 0x4A}, {VK_PRIOR, 0x4B}, {VK_DELETE, 0x4C}, {VK_END, 0x4D}, {VK_NEXT, 0x4E},
         {VK_RIGHT, 0x4F}, {VK_LEFT, 0x50}, {VK_DOWN, 0x51}, {VK_UP, 0x52},
@@ -144,6 +144,9 @@ namespace
 
     inline bool down(int vk)
     {
+        // Stop 66: Alt+Enter switches fullscreen (pcsx2gs_glue.cpp), so Enter does not reach the game while Alt is held.
+        if (vk == VK_RETURN && (GetAsyncKeyState(VK_MENU) & 0x8000) != 0)
+            return false;
         return (GetAsyncKeyState(vk) & 0x8000) != 0;
     }
 
@@ -282,9 +285,9 @@ void ps2tkKbmKeyboardReport(uint8_t report[8], uint8_t &leds)
             add(k.usage);
     // The game's mouse has three buttons and the wheel (it keeps buttons & 7), so its controls menu can't take the
     // side buttons: they reach it as keys instead, Back as F11 and Forward as F12 (the playtester maps melee to one).
-    if (!down(VK_F11) && down(VK_XBUTTON1))
+    if (down(VK_XBUTTON1)) // stop 66: the keyboard's F11 is the fullscreen key, so only Back sends F11
         add(0x44);
-    if (!down(VK_F12) && down(VK_XBUTTON2))
+    if (down(VK_XBUTTON2)) // stop 66: the keyboard's F12 is the screenshot key, so only Forward sends F12
         add(0x45);
     if (n > 2 || mods != 0u)
         g_ps2tkKbmInputMs.store(ps2tkInputNowMs(), std::memory_order_relaxed);

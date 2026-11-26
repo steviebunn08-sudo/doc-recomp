@@ -60,6 +60,24 @@ around long or non-English paths with a short path in `C:\RogueGalaxyBuild`, wri
 Quiver Launcher's Play button runs the install the first time. Worth matching: resumable install, a log to send,
 the short-path trick, and the Quiver Launcher entry. Ours goes further: no `.bat` or PowerShell window at all.
 
+## Done in stop 66 (2026-11-25)
+
+Built: 1 Vertical sync (Off / On / Fast), 2 Volume and Mute (Insert > Sound, the settings window's Sound row), 7 F11
+and Alt+Enter (live, remembered), 5 F12 screenshots (no pause key: the playtester left pausing to the game), 10 greyed
+options with the reason (Blur strength, Field of view in cutscenes, Volume), 17 `last-run.log`. Reused no Rogue
+Galaxy code: each is our own, after their idea. Deferred, with the reason:
+
+| # | Why later |
+|---|---|
+| 4 | The camera's distance word is not found yet: its own stop, with the camera work |
+| 8, 9 | Integer scaling, a Sharp / Smooth filter and borders change PCSX2's present: a GS patch stop of their own |
+| 11 | "A newer version is out" needs a first release to compare with: with the pre-alpha |
+| 12 | Skip the opening needs the boot flow traced first |
+| 13 | Undub and other languages: large (DoC's International build differs) |
+| 14 | Per-pack switches and a `packs` folder: a texture-pack follow-up |
+| 15 | Menu size needs ImGui scaling inside pcsx2gs.dll |
+| 16 | The window's place across starts: with the installer and launcher stop (F11 back to a window already returns to where it was in the run) |
+
 ## Suggested order for the comparison stop
 
 Vsync (1), fullscreen key (7) and volume (2) together, since they are small and the playtester asked for vsync; then

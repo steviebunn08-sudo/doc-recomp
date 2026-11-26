@@ -11,7 +11,8 @@ extern "C" void ps2_ipu_report(void) {}         // Fixer's IPU report (DOD_IPU_R
 // Ours: DoC's external-GS install (main.cpp patch 0035 calls it before PS2Runtime::run). PCSX2's GS is used when
 // pcsx2gs.dll sits next to the exe (the default; PS2TK_GS=soft keeps the software GS). Settings:
 //   PS2TK_GS_SCALE   internal resolution 1..8 (default 4)
-//   PS2TK_GS_VSYNC   0 off / 1 on (default) / 2 mailbox
+//   PS2TK_GS_VSYNC   0 off / 1 on (default) / 2 mailbox ("Fast"); settings.ini vsync=, the Insert menu (stop 66)
+//   PS2TK_VOLUME     0..100 (default 100), PS2TK_MUTE=1: the game's sound (stop 66; settings.ini volume=, mute=)
 //   PS2TK_GS_TEXTURES  folder holding replacements/ (an HD texture pack in PCSX2's layout, e.g. ...\SLUS-21419)
 //   PS2TK_GS_TEXTURE_DUMP  1: save every texture drawn (PCSX2's dump) into <that folder, or textures\SLUS-21419
 //                    next to the exe>\dumps, named as PCSX2 names them (stop 65; the Insert menu switches it live)
@@ -164,6 +165,66 @@ void ps2tkImageSet(int antiAlias, int sharpen)
 int ps2tkAntiAlias() { return g_antiAlias.load(); }
 int ps2tkSharpen() { return g_sharpen.load(); }
 
+// Stop 66: vertical sync (0 off, 1 on, 2 fast = PCSX2's mailbox), changed while the game runs (patches/pcsx2gs/0015).
+namespace
+{
+    std::atomic<int> g_vsync{envInt("PS2TK_GS_VSYNC", 1, 0, 2)};
+}
+void ps2tkVsyncSet(int mode)
+{
+    mode = std::clamp(mode, 0, 2);
+    if (g_vsync.exchange(mode) == mode)
+        return;
+    using VsyncFn = void(__cdecl *)(int mode);
+    static VsyncFn fn = nullptr;
+    if (!fn)
+        if (HMODULE m = GetModuleHandleA("pcsx2gs.dll"))
+            fn = reinterpret_cast<VsyncFn>(GetProcAddress(m, "pcsx2gs_doc_vsync"));
+    if (fn)
+        fn(mode);
+    std::fprintf(stderr, "[gs] vertical sync %s%s\n", mode == 0 ? "off" : mode == 1 ? "on" : "fast (mailbox)",
+                 fn ? "" : " (pcsx2gs.dll lacks pcsx2gs_doc_vsync)");
+}
+int ps2tkVsync() { return g_vsync.load(); }
+
+// Stop 66: volume (PS2TK_VOLUME=0..100, default 100) and mute (PS2TK_MUTE=1), for all the game's sound (raylib's
+// master volume over the speaker stream). Any thread; the main thread applies it at its next host frame.
+extern "C" void SetMasterVolume(float volume); // raylib
+extern "C" bool IsAudioDeviceReady(void);      // raylib
+namespace
+{
+    std::atomic<int> g_volume{envInt("PS2TK_VOLUME", 100, 0, 100)};
+    std::atomic<bool> g_mute{[] { const char *v = std::getenv("PS2TK_MUTE"); return v && (std::strcmp(v, "1") == 0 || std::strcmp(v, "on") == 0); }()};
+    std::atomic<bool> g_volumeDirty{true};
+
+    void applyVolume()
+    {
+        if (!g_volumeDirty.load(std::memory_order_acquire) || !IsAudioDeviceReady())
+            return;
+        g_volumeDirty.store(false, std::memory_order_release);
+        const int percent = g_volume.load();
+        // Squared: the slider's middle sounds about half as loud (-12 dB) rather than barely quieter.
+        const float gain = g_mute.load() ? 0.0f : (percent / 100.0f) * (percent / 100.0f);
+        SetMasterVolume(gain);
+        static bool first = true;
+        if (!first || percent != 100 || g_mute.load())
+            std::fprintf(stderr, "[sound] volume %d%%%s\n", percent, g_mute.load() ? ", muted" : "");
+        first = false;
+    }
+}
+void ps2tkVolumeSet(int percent, bool mute)
+{
+    g_volume.store(std::clamp(percent, 0, 100));
+    g_mute.store(mute);
+    g_volumeDirty.store(true, std::memory_order_release);
+}
+int ps2tkVolume() { return g_volume.load(); }
+bool ps2tkMuted() { return g_mute.load(); }
+
+// Stop 66: the Insert menu learns of an F11 / Alt+Enter switch (ingame_menu.cpp), settings.ini keeps it (launcher.cpp).
+void ps2tkMenuDisplaySwitched(int display);
+void ps2tkSettingsSaveDisplay(bool window);
+
 // Stop 49: the stats box as the Insert menu sees it: Want = -1 (nothing asked) / 0 / 1, Shown = on screen now.
 std::atomic<int> g_ps2tkOsdWant{-1};
 std::atomic<int> g_ps2tkOsdShown{0};
@@ -238,6 +299,62 @@ namespace
             }
             g_ps2tkOsdShown.store(osd);
             f1Was = f1;
+            // Stop 66: F11 or Alt+Enter switch between fullscreen and a window (kept in settings.ini for the next
+            // start). Enter does not reach the game while Alt is held (patch 0072, usb_hid_host.cpp).
+            static bool switchWas = false;
+            const bool switchKey = (GetAsyncKeyState(VK_F11) & 0x8000) != 0 ||
+                                   ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0 && (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0);
+            if (switchKey && !switchWas)
+            {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+                if (pid == GetCurrentProcessId() && dodpcsx2::active())
+                {
+                    const bool toWindow = dodpcsx2::displayMode() != 0;
+                    dodpcsx2::switchDisplay(toWindow ? 0 : 1);
+                    ps2tkMenuDisplaySwitched(toWindow ? 1 : 0);
+                    ps2tkSettingsSaveDisplay(toWindow);
+                }
+            }
+            switchWas = switchKey;
+            applyVolume(); // stop 66
+            // Stop 66: F12 saves the picture (the GS's image at its internal resolution, without this note or the
+            // menu) as screenshots\DoC_<date>_<time>.png next to the exe; a note shows at the top left for 2 s. The
+            // keyboard's F12 does not reach the game (the mouse's Forward button still does, usb_hid_host.cpp).
+            static bool f12Was = false;
+            static std::chrono::steady_clock::time_point noteUntil{};
+            const bool f12 = (GetAsyncKeyState(VK_F12) & 0x8000) != 0;
+            if (f12 && !f12Was)
+            {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+                if (pid == GetCurrentProcessId() && dodpcsx2::active())
+                {
+                    const std::string dir = exeDirUtf8() + "\\screenshots";
+                    std::error_code ec;
+                    std::filesystem::create_directories(std::filesystem::path(wideFromUtf8(dir)), ec);
+                    SYSTEMTIME t{};
+                    GetLocalTime(&t);
+                    char name[64];
+                    std::snprintf(name, sizeof(name), "DoC_%04u-%02u-%02u_%02u-%02u-%02u", t.wYear, t.wMonth, t.wDay,
+                                  t.wHour, t.wMinute, t.wSecond);
+                    std::string path = dir + "\\" + name + ".png";
+                    for (int n = 2; std::filesystem::exists(std::filesystem::path(wideFromUtf8(path)), ec) && n < 100; ++n)
+                        path = dir + "\\" + name + "_" + std::to_string(n) + ".png";
+                    dodpcsx2::requestSnapshot(path.c_str());
+                    std::fprintf(stderr, "[screenshot] %s\n", path.c_str());
+                    const std::string note = std::string("Screenshot saved: screenshots\\") +
+                                             path.substr(path.find_last_of('\\') + 1);
+                    dodpcsx2::setOsd(note.c_str(), 0x000F102Eu, 0.85f, nullptr); // the menus' maroon, R in the low byte
+                    noteUntil = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                }
+            }
+            f12Was = f12;
+            if (noteUntil != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= noteUntil)
+            {
+                noteUntil = {};
+                dodpcsx2::setOsd(nullptr, 0u, 0.0f, nullptr);
+            }
             // Ours (stop 45): PS2TK_FIELD_KEY=<dir>: F8 saves every one of the next 300 fields there (see the jitter
             // frame by frame), each in its own numbered sub-folder.
             static const char *fieldKeyDir = std::getenv("PS2TK_FIELD_KEY");
@@ -543,7 +660,7 @@ void ps2tkGsInstall()
     std::fprintf(stderr, "[display] %s, %s, picture %ux%u, GS scale %d%s, FXAA %s, sharpening %d%%\n",
                  display == 2 ? "exclusive fullscreen" : display == 1 ? "borderless fullscreen" : "window",
                  wide ? "16:9" : "4:3", width, height, scale, aa >= 2 ? " (supersampling 2x)" : "", (aa & 1) ? "on" : "off", sharpen);
-    dodpcsx2::configure("pcsx2", scale, envInt("PS2TK_GS_VSYNC", 1, 0, 2), options.c_str());
+    dodpcsx2::configure("pcsx2", scale, g_vsync.load(), options.c_str()); // stop 66: the Insert menu changes it later
     ps2tk_gs::Hooks &h = ps2tk_gs::hooks();
     h.attach = &attachGs;
     h.hostTick = &hostTickWithSnapshots;

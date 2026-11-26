@@ -1,0 +1,21 @@
+ps2-recomp-toolkit patch 0072 (Dirge of Cerberus stop 66, 2026-11-25; ours, written by Claude, an AI). GPL-3.0.
+Pad keyboard map (patch 0069): Enter is not a game key while Alt is held, so Alt+Enter (the port's fullscreen
+switch) does not also press the button bound to Enter (Start by default).
+
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+index 6561319..64c3a5f 100644
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -269,8 +269,10 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+         static const uint16_t kMasks[16] = {PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_CROSS, PAD_CIRCLE, PAD_SQUARE,
+                                             PAD_TRIANGLE, PAD_L1, PAD_R1, PAD_L2, PAD_R2, PAD_START, PAD_SELECT,
+                                             PAD_L3, PAD_R3};
+-        auto held = [](const int keys[2])
+-        { return (keys[0] && IsKeyDown(keys[0])) || (keys[1] && IsKeyDown(keys[1])); };
++        // Patch 0072: Enter is not a game key while Alt is held (Alt+Enter switches fullscreen).
++        const bool alt = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);
++        auto key = [alt](int k) { return k && !(alt && k == KEY_ENTER) && IsKeyDown(k); };
++        auto held = [&key](const int keys[2]) { return key(keys[0]) || key(keys[1]); };
+         for (int i = 0; i < 16; ++i)
+             if (held(g_padKeyButtons[i]))
+                 clearBit(kMasks[i]);

@@ -78,7 +78,8 @@ never go into the repo or public places. So:
 
 ## Steps (PC session)
 
-1. `last-run.log` / `last-run.prev.log` next to the exe (also wanted by the comparison stop).
+1. ~~`last-run.log` / `last-run.prev.log` next to the exe~~ (done in stop 66, `runtime/launcher.cpp`
+   `startLastRunLog`: only when stderr is not already a file or pipe, `PS2TK_LAST_RUN_LOG=off`).
 2. The rolling buffer in `pcsx2gs_glue.cpp` beside the existing F8 code, reusing `requestFieldShots`' picture path
    at native size; measure the cost.
 3. The "Report a problem" item and window (Insert menu), `report.txt`, the zip.

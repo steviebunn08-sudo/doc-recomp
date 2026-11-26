@@ -27,6 +27,10 @@ namespace dodpcsx2
     // Ours (stop 47), before attach: the game window's client size (0 = leave it) and display mode (0 window,
     // 1 borderless fullscreen, 2 exclusive fullscreen; both fullscreen modes cover the window's whole monitor).
     void requestDisplay(uint32_t width, uint32_t height, int mode);
+    // Ours (stop 66), any thread: switch between fullscreen (1, or the run's own 2) and a window (0) while playing;
+    // applied by the next hostTick on the main thread. displayMode() is the mode now (or the one asked for).
+    void switchDisplay(int mode);
+    int displayMode();
 
     // Main thread, after the window exists and before the game thread starts: loads pcsx2gs.dll and creates the
     // child window. False when the CPU raster stays in use.

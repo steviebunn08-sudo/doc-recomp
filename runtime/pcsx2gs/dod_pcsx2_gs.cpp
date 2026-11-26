@@ -229,6 +229,7 @@ namespace
 }
 
 HMONITOR ps2tkChosenMonitor(); // launcher.cpp (stop 48)
+bool ps2tkWidescreenOn();      // widescreen.cpp (stop 47)
 
 namespace dodpcsx2
 {
@@ -328,6 +329,78 @@ namespace dodpcsx2
         g_displayMode = mode;
     }
 
+    // Ours (stop 66): F11 / Alt+Enter and the Insert menu's Display switch fullscreen and window while playing.
+    std::atomic<int> g_displayRequest{-1};   // asked for (any thread), -1 = nothing
+    std::atomic<int> g_displayNow{-1};       // the mode in use, -1 before attach
+    int g_fullscreenMode = 1;                // what fullscreen means this run (exclusive stays exclusive)
+    LONG_PTR g_windowStyle = 0;              // the window as it was before fullscreen (0 = never a window yet)
+    RECT g_windowRect{};
+
+    void switchDisplay(int mode)
+    {
+        g_displayRequest.store(mode == 0 ? 0 : 1, std::memory_order_release);
+    }
+
+    int displayMode()
+    {
+        const int asked = g_displayRequest.load(std::memory_order_acquire);
+        if (asked >= 0)
+            return asked == 0 ? 0 : g_fullscreenMode;
+        const int now = g_displayNow.load(std::memory_order_acquire);
+        return now >= 0 ? now : g_displayMode;
+    }
+
+    // Main thread (hostTick): applies a switch asked for with switchDisplay.
+    void applyDisplaySwitch()
+    {
+        int asked = g_displayRequest.exchange(-1, std::memory_order_acq_rel);
+        if (asked < 0 || !g_parent)
+            return;
+        asked = asked == 0 ? 0 : g_fullscreenMode;
+        if ((asked != 0) == (g_displayMode != 0))
+            return;
+        if (asked != 0)
+        {
+            g_windowStyle = GetWindowLongPtrW(g_parent, GWL_STYLE);
+            GetWindowRect(g_parent, &g_windowRect);
+            g_displayMode = asked;
+            placeWindow();
+        }
+        else
+        {
+            g_displayMode = 0;
+            const bool had = g_windowStyle != 0;
+            LONG_PTR style = had ? g_windowStyle
+                                 : ((GetWindowLongPtrW(g_parent, GWL_STYLE) & ~static_cast<LONG_PTR>(WS_POPUP)) |
+                                    WS_OVERLAPPEDWINDOW);
+            SetWindowLongPtrW(g_parent, GWL_STYLE, style | WS_CLIPCHILDREN);
+            if (had)
+                SetWindowPos(g_parent, HWND_NOTOPMOST, g_windowRect.left, g_windowRect.top,
+                             g_windowRect.right - g_windowRect.left, g_windowRect.bottom - g_windowRect.top,
+                             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            else
+            {
+                // Started fullscreen: a window three quarters of the screen's height, the picture's shape, centred.
+                SetWindowPos(g_parent, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+                if (g_wantWidth == 0u || g_wantHeight == 0u)
+                {
+                    MONITORINFO info{};
+                    info.cbSize = sizeof(info);
+                    GetMonitorInfoW(MonitorFromWindow(g_parent, MONITOR_DEFAULTTOPRIMARY), &info);
+                    g_wantHeight = static_cast<uint32_t>((info.rcWork.bottom - info.rcWork.top) * 3 / 4);
+                    g_wantWidth = ::ps2tkWidescreenOn() ? (g_wantHeight * 16u + 8u) / 9u : g_wantHeight * 4u / 3u;
+                }
+                placeWindow();
+            }
+        }
+        g_displayNow.store(g_displayMode, std::memory_order_release);
+        RECT got{};
+        GetWindowRect(g_parent, &got);
+        std::fprintf(stderr, "[display] switched to %s; window %ld,%ld %ldx%ld\n",
+                     g_displayMode == 0 ? "a window" : g_displayMode == 2 ? "exclusive fullscreen" : "borderless fullscreen",
+                     got.left, got.top, got.right - got.left, got.bottom - got.top);
+    }
+
     bool attach(void *parentHwnd)
     {
         if (g_child || !parentHwnd)
@@ -370,7 +443,10 @@ namespace dodpcsx2
         g_parent = static_cast<HWND>(parentHwnd);
         // The game window must not paint over its child (GLFW sets WS_CLIPCHILDREN; made sure here).
         SetWindowLongPtrW(g_parent, GWL_STYLE, GetWindowLongPtrW(g_parent, GWL_STYLE) | WS_CLIPCHILDREN);
+        if (g_displayMode != 0)
+            g_fullscreenMode = g_displayMode; // stop 66: F11 goes back to this
         placeWindow();
+        g_displayNow.store(g_displayMode, std::memory_order_release);
         WNDCLASSW wc{};
         wc.lpfnWndProc = ChildProc;
         wc.hInstance = GetModuleHandleW(nullptr);
@@ -402,6 +478,7 @@ namespace dodpcsx2
             return;
         ::ps2tkKbmHostTick(g_child); // stop 52: the pointer, while the game has the keyboard and mouse
         ::ps2tkPromptsTick();        // stop 57: the game's button prompts in the glyphs of the device in use
+        applyDisplaySwitch();        // stop 66: F11 / Alt+Enter / the Insert menu's Display
         RECT rect{};
         GetClientRect(g_parent, &rect);
         const uint32_t width = static_cast<uint32_t>(std::max<LONG>(1, rect.right - rect.left));
@@ -1458,6 +1535,8 @@ namespace dodpcsx2
 {
     void configure(const char *, int, int, const char *) {}
     void requestDisplay(uint32_t, uint32_t, int) {}
+    void switchDisplay(int) {}
+    int displayMode() { return 0; }
     bool attach(void *) { return false; }
     void hostTick() {}
     void shutdown() {}

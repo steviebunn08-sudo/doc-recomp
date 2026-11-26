@@ -8,9 +8,9 @@
 // patches/pcsx2gs/0005; version 5, patch 0007, adds the Controls tab's pictures).
 //
 // Two layouts, the "Compact mode" setting: off = over the whole screen, on = a panel at the left edge (the picture
-// stays visible). Tabs: Display, Graphics, Interface, Controls. Some settings change at once (widescreen, the stats
-// box, compact mode); the others are saved in settings.ini for the next start (display, screen, resolution, the HD
-// texture pack), as the settings window would save them.
+// stays visible). Tabs: Display, Graphics, Sound, Interface, Controls. Most settings change at once (display and
+// vertical sync since stop 66, widescreen, the stats box, the volume); the others are saved in settings.ini for the
+// next start (screen, resolution, the HD texture pack), as the settings window would save them.
 //
 // Keys: Insert or Esc closes it (or Back to the game), arrows move, Left / Right change a setting, Enter / Space
 // choose, Q / E (or Page Up / Page Down) switch tabs. Controller: Home (PS / Xbox / Home button, stop 54) opens it, D-pad or left
@@ -63,6 +63,11 @@ void ps2tkHdMovieSaveSet(bool on);         // hd_movies.cpp (stop 50)
 bool ps2tkHdMovieSaving();
 void ps2tkHdMovieCounts(int &saved, int &hd);
 void ps2tkTextureDumpSet(bool on);         // pcsx2gs_glue.cpp (stop 65)
+void ps2tkVsyncSet(int mode);              // pcsx2gs_glue.cpp (stop 66)
+int ps2tkVsync();
+void ps2tkVolumeSet(int percent, bool mute); // pcsx2gs_glue.cpp (stop 66)
+int ps2tkVolume();
+bool ps2tkMuted();
 bool ps2tkTextureDumping();
 std::string ps2tkTextureDumpFolder();
 int ps2tkTextureDumpCount();
@@ -93,8 +98,8 @@ std::vector<std::string> ps2tkPadKeyLines();
 
 namespace
 {
-    enum Tab { kTabDisplay, kTabGraphics, kTabInterface, kTabControls, kTabCount };
-    const char *const kTabNames[kTabCount] = {"Display", "Graphics", "Interface", "Controls"};
+    enum Tab { kTabDisplay, kTabGraphics, kTabSound, kTabInterface, kTabControls, kTabCount };
+    const char *const kTabNames[kTabCount] = {"Display", "Graphics", "Sound", "Interface", "Controls"};
 
     std::mutex g_mutex; // the state below, shared by the game thread (keys, saving) and the GS thread (drawing)
     Ps2tkMenuSettings g_values;
@@ -154,12 +159,17 @@ namespace
         ps2tkFovCutscenesSet(v.fovCutscenes);
         if ((v.kbm != 0) != (ps2tkKbmMode() != 0))
             ps2tkKbmSetMode(v.kbm);
+        // Stop 66: display (here 0 borderless, 1 window; the bridge's 0 is the window), vertical sync, sound.
+        if ((v.display == 1) != (dodpcsx2::displayMode() == 0))
+            dodpcsx2::switchDisplay(v.display == 1 ? 0 : 1);
+        ps2tkVsyncSet(v.vsync);
+        if (v.volume != ps2tkVolume() || v.mute != ps2tkMuted())
+            ps2tkVolumeSet(v.volume, v.mute);
     }
 
     bool restartPending(const Ps2tkMenuSettings &v)
     {
-        return v.display != g_atStart.display || v.screen != g_atStart.screen || v.resolution != g_atStart.resolution ||
-               v.textures != g_atStart.textures;
+        return v.screen != g_atStart.screen || v.resolution != g_atStart.resolution || v.textures != g_atStart.textures;
     }
 
     // The option in hand (keyboard focus or mouse) and its help: shown in the help column (full screen) or as a
@@ -211,7 +221,19 @@ namespace
 
     const char *const kHelpDisplay =
         "Borderless fullscreen covers the whole screen without changing its mode, so switching to other windows is "
-        "quick. Window shows the game in a normal window.\n\nTakes effect when you next start the game.";
+        "quick. Window shows the game in a normal window.\n\nF11 or Alt+Enter switch between the two while you play. "
+        "Changes at once, and the next start opens the same way.";
+    const char *const kHelpVsync =
+        "Vertical sync shows each picture when the screen is ready for it, so the picture never tears.\n\nOn: no "
+        "tearing (as before). Off: the least delay between your hands and the picture, but a line can tear across it "
+        "when the camera turns. Fast: no tearing with less delay than On (PCSX2's \"mailbox\"), if your screen and "
+        "graphics card allow it; else it acts like On.\n\nThe game runs at its own speed whatever you choose. Changes "
+        "at once.";
+    const char *const kHelpVolume =
+        "How loud the whole game is: music, voices, effects and movies. 100% is the game's own level.\n\nThe sound "
+        "pauses while this menu is open, so you hear the change when you go back to the game.";
+    const char *const kHelpMute =
+        "On: no sound at all; the volume below is kept for when you turn it off again.\n\nChanges at once.";
     const char *const kHelpScreen =
         "The screen the game is shown on, for example a TV next to your monitor. Screens are listed by the names "
         "Windows gives them.\n\nTakes effect when you next start the game.";
@@ -287,8 +309,13 @@ namespace
     void drawDisplay(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
     {
         static const char *const displays[] = {"Borderless fullscreen", "Window"};
-        choose(ui, "Display", v.display, displays, 2, kHelpDisplay);
-        restartNote(ui, v.display != g_atStart.display);
+        if (choose(ui, "Display", v.display, displays, 2, kHelpDisplay))
+            applyLive(v);
+        ui->spacing();
+        static const char *const vsyncs[] = {"Off (least delay, may tear)", "On (no tearing)", "Fast (no tearing, less delay)"};
+        v.vsync = std::clamp(v.vsync, 0, 2);
+        if (choose(ui, "Vertical sync", v.vsync, vsyncs, 3, kHelpVsync))
+            applyLive(v);
         ui->spacing();
         std::vector<const char *> screens;
         for (const std::string &s : v.screens)
@@ -339,8 +366,10 @@ namespace
         v.dof = std::clamp(v.dof, 0, 2);
         if (choose(ui, "Depth of field", v.dof, dof, 3, kHelpDof))
             applyLive(v);
-        if (v.dof == 2)
+        // Stop 66: shown greyed, with the reason, when it does nothing (as in Rogue Galaxy Recompiled's menus).
         {
+            const bool custom = v.dof == 2;
+            ui->begin_disabled(custom ? 0 : 1);
             if (g_focusRow == g_row++)
             {
                 ui->focus_next();
@@ -356,6 +385,9 @@ namespace
                 applyLive(v);
             }
             inHand(ui, "Blur strength", kHelpDofStrength);
+            ui->end_disabled();
+            if (!custom)
+                ui->note("Needs Depth of field on Custom.");
         }
         if (chooseBool(ui, "Glow", v.glow, "Off", "On (the game's own)", kHelpGlow))
             applyLive(v);
@@ -395,8 +427,41 @@ namespace
         }
         inHand(ui, "Field of view", kHelpFov);
         ui->spacing();
+        const bool fovOwn = v.fov == 735; // stop 66: the switch does nothing at the game's own view
+        ui->begin_disabled(fovOwn ? 1 : 0);
         if (chooseBool(ui, "Field of view in cutscenes", v.fovCutscenes, "Off (the game's own view)", "On", kHelpFovCutscenes))
             applyLive(v);
+        ui->end_disabled();
+        if (fovOwn)
+            ui->note("Does nothing at the game's own 73.5" "\xC2\xB0" ": choose another field of view first.");
+    }
+
+    void drawSound(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
+    {
+        // Mute first: the tab opens with the focus on its first row, and a slider given the focus that way turns into a
+        // text box (ImGui), so Left / Right would not move it.
+        if (chooseBool(ui, "Mute", v.mute, "Off", "On (no sound)", kHelpMute))
+            applyLive(v);
+        ui->spacing();
+        if (g_focusRow == g_row++)
+        {
+            ui->focus_next();
+            g_focusRow = -1;
+        }
+        ui->begin_disabled(v.mute ? 1 : 0); // stop 66: greyed while muted
+        int step = std::clamp(v.volume, 0, 100) / 5;
+        char volumeLabel[40];
+        std::snprintf(volumeLabel, sizeof(volumeLabel), "%d%%%%%s", step * 5, step == 20 ? " (full)" : step == 0 ? " (silent)" : "");
+        if (ui->slider("Volume", &step, 0, 20, 1, volumeLabel))
+        {
+            v.volume = step * 5;
+            g_dirty = true;
+            applyLive(v);
+        }
+        inHand(ui, "Volume", kHelpVolume);
+        ui->end_disabled();
+        if (v.mute)
+            ui->note("Muted: turn Mute off to hear the game.");
     }
 
     void drawInterface(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
@@ -571,6 +636,7 @@ namespace
             {"Square / Triangle", "Z / V"},     {"L1 / R1", "Q / E"},
             {"L2 / R2", "Left / Right Shift"},  {"Start / Select", "Enter / Tab"},
             {"This menu", "Insert (or a controller's Home)"}, {"Stats", "F1"},
+            {"Fullscreen / window", "F11 or Alt+Enter"}, {"Screenshot", "F12 (into \"screenshots\")"},
         };
         for (const auto &row : rows)
         {
@@ -648,6 +714,7 @@ namespace
                 static const char *const tabHelp[kTabCount] = {
                     "How the game is shown: fullscreen or a window, which screen, and how sharp.",
                     "The picture: widescreen, HD textures and, later, more.",
+                    "How loud the game is.",
                     "The speed numbers on screen and the look of this menu.", kHelpControls};
                 g_helpTitle = buttonTitle.empty() ? kTabNames[i] : buttonTitle;
                 g_helpText = buttonTitle.empty() ? tabHelp[i] : buttonHelp;
@@ -660,6 +727,7 @@ namespace
                 {
                 case kTabDisplay: drawDisplay(ui, v); break;
                 case kTabGraphics: drawGraphics(ui, v); break;
+                case kTabSound: drawSound(ui, v); break;
                 case kTabInterface: drawInterface(ui, v); break;
                 default: drawControls(ui, v); break;
                 }
@@ -757,6 +825,10 @@ namespace
         loaded.fov = ps2tkFovTenths();
         loaded.fovCutscenes = ps2tkFovCutscenes();
         loaded.kbm = ps2tkKbmMode() != 0 ? 1 : 0;
+        loaded.display = dodpcsx2::displayMode() == 0 ? 1 : 0; // stop 66: F11 may have switched it
+        loaded.vsync = ps2tkVsync();
+        loaded.volume = ps2tkVolume();
+        loaded.mute = ps2tkMuted();
         ps2tkHdMovieCounts(g_moviesSaved, g_moviesHd);
         g_texturesSaved = ps2tkTextureDumpCount();
         g_values = loaded;
@@ -784,6 +856,15 @@ namespace
         }
         ps2tkMenuSettingsSave(copy);
     }
+}
+
+// Stop 66, main thread: F11 / Alt+Enter switched the display (pcsx2gs_glue.cpp, which also saves settings.ini), so an
+// open menu shows it and a later save keeps it. display: 0 borderless fullscreen, 1 window.
+void ps2tkMenuDisplaySwitched(int display)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_values.display = display;
+    g_atStart.display = display;
 }
 
 // Game thread, at every vertical blank after the field went to the GS: opens the menu on Insert and holds the game

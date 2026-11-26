@@ -1,0 +1,47 @@
+Stop 66 (2026-11-25), ours (doc-recomp; written by Claude, an AI). GPL-3.0 like PCSX2.
+Vertical sync changed while the game runs (the settings window's and the Insert menu's Vertical sync choice).
+- pcsx2gs_doc_vsync(mode): 0 off, 1 on (FIFO), 2 mailbox. Stored with patch 0012's image request and applied at the
+  next Vsync on the GS thread with PCSX2's GSSetVSyncMode (no GSUpdateConfig when nothing else changed).
+
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+index b6a0d57..c285ae9 100644
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+@@ -60,6 +60,7 @@ namespace
+         int fxaa = -1, cas = -1, sharpness = -1; // -1 = unchanged
+         float scale = 0.0f;                      // 0 = unchanged
+         int dump = -1;                           // [doc-recomp] patch 0014: texture dumping 0/1, -1 = unchanged
++        int vsync = -1;                          // [doc-recomp] patch 0015: 0 off / 1 FIFO / 2 mailbox, -1 = unchanged
+     };
+     std::mutex g_docImageMutex;
+     DocImageRequest g_docImage;  // under the mutex
+@@ -76,6 +77,13 @@ namespace
+             r = g_docImage;
+             g_docImage = {};
+         }
++        if (r.vsync >= 0) // [doc-recomp] patch 0015: the device's own setter (no GSUpdateConfig needed)
++        {
++            GSSetVSyncMode(r.vsync == 1 ? GSVSyncMode::FIFO : r.vsync == 2 ? GSVSyncMode::Mailbox : GSVSyncMode::Disabled, false);
++            std::fprintf(stderr, "[gs] vsync %s\n", r.vsync == 1 ? "on" : r.vsync == 2 ? "mailbox" : "off");
++            if (r.fxaa < 0 && r.cas < 0 && r.sharpness < 0 && r.scale <= 0.0f && r.dump < 0)
++                return;
++        }
+         Pcsx2Config::GSOptions options = GSConfig;
+         if (r.fxaa >= 0)
+             options.FXAA = r.fxaa != 0;
+@@ -730,6 +738,15 @@ extern "C" __declspec(dllexport) void pcsx2gs_doc_texture_dump(int on)
+     g_docImagePending = true;
+ }
+ 
++// [doc-recomp] patch 0015 (stop 66): vertical sync while the game runs: 0 off, 1 on (FIFO), 2 mailbox. Applied at the
++// GS thread's next Vsync, like 0012.
++extern "C" __declspec(dllexport) void pcsx2gs_doc_vsync(int mode)
++{
++    std::lock_guard<std::mutex> lock(g_docImageMutex);
++    g_docImage.vsync = std::clamp(mode, 0, 2);
++    g_docImagePending = true;
++}
++
+ // [doc-recomp] patch 0012 (stop 63): changes image options while the game runs: fxaa 0/1, cas 0 off / 1 sharpen /
+ // 2 sharpen and resize, sharpness 0..100 (-1 = leave each as it is), scale = internal resolution multiplier (0 = leave
+ // it). Only stores the request (later calls merge into it), so any thread may call it; the GS thread applies it at
