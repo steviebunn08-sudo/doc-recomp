@@ -86,9 +86,9 @@ never go into the repo or public places. So:
    F7 or Insert > "Save the last 5 seconds" writes them, plus 2 s after, into `reports\DoC_<date>_<time>\capture`
    (numbered JPEGs, `replay.txt` with each picture's field and seconds from the key). On by default; Insert >
    Interface "Keep a replay for bug reports", settings.ini `replay=`, `PS2TK_REPLAY=off`. Not recorded while the
-   Insert menu is open. **Found:** the pictures are the GS's output before the present, so a flicker made in the
-   present (or the movie weave) may not show in them (play68_3: the boot flicker the playtester sees in every run
-   did not show in the saved seconds).
+   Insert menu is open. **Found:** the pictures are the GS's output before the present, every other field, so a
+   flicker made in the present (or the movie weave), or one field long, may not show in them (play68_4: an F7 save
+   over the opening frames, where the playtester sees a flicker in every run, did not show it).
 3. The "Report a problem" item and window (Insert menu), `report.txt`, the zip. Agreed in stop 68: the description
    is typed **in the in-game menu** (a text box in the Insert menu's look; needs a pcsx2gs patch for text input and
    the typed characters passed from the window), and the report folder is the replay's `reports\DoC_<date>_<time>`.

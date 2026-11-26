@@ -369,9 +369,8 @@ Each stage is "done" when it has a checkable result, not just code.
   seconds"** writes them and 2 s more into `reports\DoC_<date>_<time>\capture` with `replay.txt`; a note shows while
   saving and when saved. Insert > Interface "Keep a replay for bug reports" (`replay=`, `PS2TK_REPLAY=off`), on by
   default (the playtester's choice). Not recorded while the menu holds the game. Tested by scripted boots
-  (`PS2TK_REPLAY_TEST_SAVE`) and the playtester's menu saves (play68_2, play68_3); card unchanged. **Not verified:**
-  F7 by the playtester (no F7 reached the game in their runs: their keyboard may need Fn), the 16:9 size (796x448)
-  in a level. **Found:** a short flicker in every run, also with the replay off (play68 runs; not from this stop), in the opening frames of the game and sometimes the first frames of the opening movie (playtester); the saved seconds did not show it, so it may be made in the present or the movie weave, after the picture
+  (`PS2TK_REPLAY_TEST_SAVE`), the playtester's menu saves (play68_2, play68_3) and F7 (play68_4, 796x448 at the
+  16:9 logo); card unchanged. **Not verified:** a save in a level, turning the replay off live. **Found:** a short flicker in every run, also with the replay off (play68 runs; not from this stop), in the opening frames of the game and sometimes the first frames of the opening movie (playtester); an F7 save over those frames (play68_4) did not show it, so it may be made in the present or the movie weave, or last one field (the replay keeps every other field), after the picture
   the replay copies. To check against PCSX2 and chase on its own. Next: step 3, the report window with a text box in
   the Insert menu (agreed), `report.txt`, the zip.
 - **Done 2026-11-25 (stop 67, `runtime/widescreen.cpp`): ~~the Field of view slider does nothing with widescreen
