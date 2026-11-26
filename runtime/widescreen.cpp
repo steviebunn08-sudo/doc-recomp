@@ -5,7 +5,7 @@
 // The values come from the community PCSX2 widescreen patch for SLUS-21419 (CRC 44A5FA15) by Gabominated, shipped in
 // PCSX2's patch collection (github.com/PCSX2/pcsx2_patches, patches/SLUS-21419_44A5FA15.pnach). Thank you. It changes:
 //   0x4FB248 (word, a field-of-view value the game keeps in RAM)  1.18 -> 1.5733 (= 1.18 x 4/3)
-//   0x4FB250 (word, "zoom")                                         73.5 -> 90.0
+//   0x4FB250 (word, "zoom")                                         73.5 -> 90.0 (stop 67: widened as drawn instead, below)
 //   0x40C5D4 and 0x40C5F4 (lui $at, 0x3F80 -> 0x3FAB)               the 1.0 that 0x40C570 checks and stores as the
 //                                                                   matrix's last element becomes 1.336 ("render y-fix")
 // PCSX2 writes the two RAM words at every vertical blank; so do we. The code change is a second copy of the
@@ -62,9 +62,9 @@ namespace
     PS2Runtime *g_runtime = nullptr;
     int g_aspect = -1;
     // The game's own values of the two RAM words (stop 49: put back when widescreen is turned off while playing).
-    uint32_t g_fovOriginal = 0x3F970A3Du, g_zoomOriginal = 0x42930000u; // 1.18, 73.5
+    uint32_t g_fovOriginal = 0x3F970A3Du; // 1.18
     bool g_originalsRead = false, g_wroteWide = false;
-    constexpr uint32_t kFovWide = 0x3FC962FCu, kZoomWide = 0x42B40000u; // 1.5733, 90.0
+    constexpr uint32_t kFovWide = 0x3FC962FCu; // 1.5733
 }
 
 // Stop 64: the game's camera sets its horizontal field of view (degrees, 73.5 for the normal camera) each frame with
@@ -116,6 +116,60 @@ namespace
         g_camPath = Path;
         Original(rdram, ctx, runtime);
         g_camPath = before;
+    }
+}
+
+// Stop 67: the angle with widescreen on. 0x40C058 (once a frame for each view) reads the view's angle at 0x300, keeps a
+// copy at 0x2FC and turns it into the projection (0x304 = half the width / tan(angle / 2)). PCSX2's patch writes 90 into
+// the main view's 0x300 at every vblank, and here the game reads it just after the vblank (play66_4: 0x300 held 103,
+// 59, 45 as the game set it at each vblank, yet the slider changed nothing), so 90 was drawn whatever the game asked
+// for: the Field of view setting, and also aiming and the scope. Instead the angle the game set is widened here, just
+// for this call, the way the patch widens 73.5 into 90: the same height of view, 16:9 instead of 4:3
+// (2 x atan(tan(angle / 2) x 4/3): 73.5 -> 90 as before, 103 -> 118, 59 -> 74, aiming 45 -> 58, the scope 25 -> 33).
+// Only the main view (0x4FAF50, the one the patch writes). The widened angle stays in 0x300 (as the patch's 90 did;
+// only 0x40C058 reads it there): putting the game's back after the call does not work, as the call can be left and
+// resumed later (scheduler unwinds), and the title then widened its own widened angle each frame (52 -> 66 -> 82 ...).
+// So the value written is remembered: while 0x300 still holds it, the game has not set a new angle since.
+void sub_0040C058_0x40c058(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+namespace
+{
+    constexpr uint32_t kMainView = 0x4FAF50u;
+    float g_drawnLogged = -1.0f;
+    bool g_angleWidened = false;              // 0x300 holds g_angleWritten, written here for the game's g_angleGame
+    uint32_t g_angleWritten = 0u, g_angleGame = 0u;
+
+    float widened(float degrees)
+    {
+        if (!(degrees > 0.0f && degrees < 170.0f))
+            return degrees;
+        const double half = degrees * (3.14159265358979 / 360.0);
+        return static_cast<float>(2.0 * std::atan(std::tan(half) * 4.0 / 3.0) * (180.0 / 3.14159265358979));
+    }
+
+    void viewFrame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (GPR_U32(ctx, 4) != kMainView || !g_wide.load(std::memory_order_relaxed))
+        {
+            sub_0040C058_0x40c058(rdram, ctx, runtime);
+            return;
+        }
+        uint8_t *const word = rdram + kMainView + 0x300u;
+        uint32_t bits = 0u;
+        std::memcpy(&bits, word, 4);
+        if (!g_angleWidened || bits != g_angleWritten)
+            g_angleGame = bits; // the game set a new angle
+        float game = 0.0f;
+        std::memcpy(&game, &g_angleGame, 4);
+        const float drawn = widened(game);
+        std::memcpy(&g_angleWritten, &drawn, 4);
+        std::memcpy(word, &g_angleWritten, 4);
+        g_angleWidened = true;
+        if (g_fovLog && std::fabs(drawn - g_drawnLogged) > 0.01f)
+        {
+            std::fprintf(stderr, "[fov] drawn %.3f (the game's %.3f widened for 16:9)\n", drawn, game);
+            g_drawnLogged = drawn;
+        }
+        sub_0040C058_0x40c058(rdram, ctx, runtime);
     }
 }
 
@@ -178,6 +232,8 @@ void ps2tkWidescreenInstall(PS2Runtime &runtime)
     g_aspect = on ? -1 : 0; // 4:3 is the GS's own shape: nothing to send until it changes
     if (runtime.hasFunction(kWideFunction))
         runtime.replaceFunction(kWideFunction, ps2tk_widescreen_sub_0040C570);
+    if (runtime.hasFunction(0x40C058u))
+        runtime.replaceFunction(0x40C058u, viewFrame);
     if (runtime.hasFunction(0x40C6A0u))
         runtime.replaceFunction(0x40C6A0u, ps2tk_fov_sub_0040C6A0);
     if (runtime.hasFunction(0x3ED7D0u))
@@ -242,24 +298,29 @@ void ps2tkWidescreenField()
         if (!g_originalsRead)
         {
             // The game's values, unless it has not set them yet (then the known ones above).
-            uint32_t fov = 0u, zoom = 0u;
+            uint32_t fov = 0u;
             std::memcpy(&fov, rdram + 0x4FB248u, 4);
-            std::memcpy(&zoom, rdram + 0x4FB250u, 4);
             if (fov != 0u && fov != kFovWide)
                 g_fovOriginal = fov;
-            if (zoom != 0u && zoom != kZoomWide)
-                g_zoomOriginal = zoom;
             g_originalsRead = true;
         }
+        // Stop 67: 0x4FB250 (the angle) is no longer written here; viewFrame above widens the angle the game set.
         std::memcpy(rdram + 0x4FB248u, &kFovWide, 4);
-        std::memcpy(rdram + 0x4FB250u, &kZoomWide, 4);
         g_wroteWide = true;
     }
     else if (g_wroteWide)
     {
         std::memcpy(rdram + 0x4FB248u, &g_fovOriginal, 4);
-        std::memcpy(rdram + 0x4FB250u, &g_zoomOriginal, 4);
         g_wroteWide = false;
+    }
+    if (!wide && g_angleWidened)
+    {
+        // Widescreen turned off while playing: the game's own angle back, unless it has set a new one since.
+        uint32_t bits = 0u;
+        std::memcpy(&bits, rdram + kMainView + 0x300u, 4);
+        if (bits == g_angleWritten)
+            std::memcpy(rdram + kMainView + 0x300u, &g_angleGame, 4);
+        g_angleWidened = false;
     }
     const int aspect = (!wide || g_ps2tkMovieId.load(std::memory_order_relaxed) >= 0) ? 0 : 1;
     if (aspect != g_aspect && dodpcsx2::active())

@@ -361,10 +361,15 @@ Each stage is "done" when it has a checkable result, not just code.
   in its first entries (the Config shows only the first); one-sided D-pad glyphs in the tab
   (`tools/kenney_dpad_sides.py`); while the Config is open the prompt cells show their own button (keyboard: the key
   of the action bound to it, page arrows Shift+Tab / Tab); arrow key caps were mojibake (non-ASCII literals).
-- **Open (found in stop 66's playtests, next stop 67): the Field of view slider does nothing with widescreen on.**
-  Widescreen writes 90 degrees into the camera's angle word (0x4FB250) at every vblank and that is what is drawn, so
-  the setting (written there by the 0x40C6A0 hook, 59-103 in play66_4's `PS2TK_FOV_LOG`) is lost. Stop 64's approval
-  was mistaken (the playtester: the camera was still moving). Fix idea: widen the setting the same way (73.5 -> 90).
+- **Done 2026-11-25 (stop 67, `runtime/widescreen.cpp`): ~~the Field of view slider does nothing with widescreen
+  on~~** (found in stop 66's playtests). Widescreen wrote 90 degrees into the camera's angle word (0x4FB250 = view
+  0x4FAF50 + 0x300) at every vblank, and 0x40C058 (once a frame per view: copies 0x300 to 0x2FC, 0x304 = half width /
+  tan(angle / 2)) reads it just after the vblank, so 90 was drawn whatever the game set: the setting, and also aiming,
+  the scope and the cutscene cameras (play67_1: 45, 50, 35, 19, 65, a zoom 71 -> 8 -> 71). Now 0x40C058 is wrapped for
+  the main view: the angle the game set is widened, 2 x atan(tan(a / 2) x 4/3) (73.5 -> 90 as the patch, 59 -> 74,
+  103 -> 118, 45 -> 58), and only 0x4FB248 (1.5733) is still written at the vblank. Putting the game's value back
+  after the call did not work (the call can unwind and resume: the title widened 52 -> 66 -> 82 ... each frame), so
+  the written value is remembered instead. 4:3 unchanged. Playtester (play67_1): "good".
 - **Done 2026-11-25 (stop 66, `runtime/pcsx2gs/pcsx2gs_glue.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
   `runtime/pcsx2gs/dod_pcsx2_gs.cpp`, `runtime/launcher.cpp`, `runtime/usb_hid_host.cpp`, `patches/pcsx2gs/0015`,
   `patches/ps2recomp/0072`):** ~~the Rogue Galaxy comparison~~, items 1, 2, 5, 7, 10 and 17 of the plan. **Vertical

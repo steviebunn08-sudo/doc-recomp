@@ -10,6 +10,7 @@ section you need instead of reading them whole.
 |---|---|---|
 | ~~Texture dumping~~ (done, stop 65) | [texture-dumping.md](texture-dumping.md) | Left: frame rate while saving in a level, the Insert switch in game |
 | ~~Rogue Galaxy comparison~~ (done, stop 66) | [rogue-galaxy-comparison.md](rogue-galaxy-comparison.md) | Left: the playtester's look at the new options; the deferred items are listed in the plan |
+| ~~Field of view with widescreen~~ (done, stop 67) | - | Left: the scope seen by eye; see the roadmap's stop 67 entry |
 | Bug reports | [bug-reports.md](bug-reports.md) | The 5-second rolling capture (`last-run.log` done in stop 66) |
 | Installer + launcher | [installer-and-launcher.md](installer-and-launcher.md) | The llvm-mingw spike (option A) |
 | **Weight trim (last, before pre-alpha)** | Below | Only once everything above is done and the game plays through |
