@@ -99,6 +99,8 @@ namespace
     using ReplayGrabFn = int(__cdecl *)(uint32_t height, uint32_t *pixels, uint32_t capacity, uint32_t *width,
                                         uint32_t *heightOut);
     std::atomic<ReplayGrabFn> g_replayGrab{nullptr};
+    // Ours (stop 70): pcsx2gs_doc_menu_chars (patches/pcsx2gs/0018), the bug report's text box.
+    std::atomic<Pcsx2GsMenuCharsFn> g_menuChars{nullptr};
 
     const Pcsx2GsApi *g_api = nullptr;
     GifPathFn g_gifPath = nullptr;
@@ -432,6 +434,7 @@ namespace dodpcsx2
         g_setAspect.store(reinterpret_cast<SetAspectFn>(GetProcAddress(module, "pcsx2gs_set_aspect")), std::memory_order_release);
         g_osdBanner.store(reinterpret_cast<OsdBannerFn>(GetProcAddress(module, "pcsx2gs_doc_osd_banner")), std::memory_order_release);
         g_replayGrab.store(reinterpret_cast<ReplayGrabFn>(GetProcAddress(module, "pcsx2gs_doc_replay_grab")), std::memory_order_release);
+        g_menuChars.store(reinterpret_cast<Pcsx2GsMenuCharsFn>(GetProcAddress(module, "pcsx2gs_doc_menu_chars")), std::memory_order_release);
         g_prefetchScene.store(reinterpret_cast<PrefetchSceneFn>(GetProcAddress(module, "pcsx2gs_dod_prefetch_scene")),
                               std::memory_order_release);
         g_dumpNow.store(reinterpret_cast<DumpNowFn>(GetProcAddress(module, "pcsx2gs_dod_dump_now")),
@@ -1468,6 +1471,16 @@ namespace dodpcsx2
         }
         g_api->menu_input(&input);
     }
+
+    bool menuChars(const uint32_t *codepoints, uint32_t count)
+    {
+        const Pcsx2GsMenuCharsFn chars = g_menuChars.load(std::memory_order_acquire);
+        if (!chars)
+            return false;
+        if (codepoints && count)
+            chars(codepoints, count);
+        return true;
+    }
 }
 
 // Stop 51 "Remove blur", stop 64 "Depth of field" and "Glow" (settings window, Insert menu): the game's own
@@ -1572,6 +1585,7 @@ namespace dodpcsx2
     void setOsd(const char *, uint32_t, float, const char *) {}
     bool setOsdBanner(const char *) { return false; }
     void menuInput(uint32_t, uint32_t, float) {}
+    bool menuChars(const uint32_t *, uint32_t) { return false; }
 }
 
 void ps2tkDofSet(int, int, bool) {}

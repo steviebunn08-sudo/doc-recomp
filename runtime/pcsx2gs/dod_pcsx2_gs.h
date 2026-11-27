@@ -108,6 +108,9 @@ namespace dodpcsx2
     // Window thread, while a menu is shown: its input. keys / pad are PCSX2GS_KEY_* / PCSX2GS_PAD_* bits held, wheel the
     // notches since the last call; the mouse is read here from Win32 (the cursor in the GS window, in image pixels).
     void menuInput(uint32_t keys, uint32_t pad, float wheel);
+    // Ours (stop 70), any thread: characters typed while a menu is shown, for its text box (pcsx2gs_doc_menu_chars,
+    // patches/pcsx2gs/0018; nothing with a DLL that lacks it). False then.
+    bool menuChars(const uint32_t *codepoints, uint32_t count);
 
 
     // Set while the runtime submits a GIF packet it built itself (a synthetic IMAGE tag that continues a tag cut

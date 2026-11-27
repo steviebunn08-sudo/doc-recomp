@@ -91,6 +91,9 @@ namespace
     std::string g_keyHow;
     bool g_freeAsked = false;                  // turned off: free the ring and the GS's textures
     bool g_encoderStarted = false;
+    // Stop 70: the capture folders saved in this run (the bug report attaches them), and the writes still running.
+    std::vector<std::filesystem::path> g_savedFolders;
+    std::atomic<int> g_writing{0};
     // Costs, logged every 1800 fields.
     double g_grabMs = 0.0, g_encodeMs = 0.0;
     uint64_t g_grabs = 0, g_encoded = 0, g_dropped = 0, g_jpegBytes = 0;
@@ -111,9 +114,12 @@ namespace
         return s;
     }
 
-    // Writes the saved pictures (worker thread). Takes its own copies, so a new save can start meanwhile.
-    void writeReplay(std::vector<Picture> pictures, uint64_t keyField, Clock::time_point keyAt, std::string how)
+    // Writes the saved pictures (worker thread). Takes its own copies, so a new save can start meanwhile. into = the
+    // capture folder to write (stop 70: the bug report's own), else a new reports\DoC_<date>_<time>\capture.
+    bool writeReplay(std::vector<Picture> pictures, uint64_t keyField, Clock::time_point keyAt, std::string how,
+                     std::filesystem::path into = {})
     {
+        const bool forReport = !into.empty();
         SYSTEMTIME t{};
         GetLocalTime(&t);
         wchar_t name[64];
@@ -121,15 +127,18 @@ namespace
                       t.wMinute, t.wSecond);
         std::error_code ec;
         std::filesystem::path dir = std::filesystem::path(exeDir()) / L"reports" / name;
-        for (int n = 2; std::filesystem::exists(dir, ec) && n < 100; ++n)
+        for (int n = 2; !forReport && std::filesystem::exists(dir, ec) && n < 100; ++n)
             dir = std::filesystem::path(exeDir()) / L"reports" / (std::wstring(name) + L"_" + std::to_wstring(n));
-        const std::filesystem::path capture = dir / L"capture";
+        const std::filesystem::path capture = forReport ? into : dir / L"capture";
+        if (forReport)
+            dir = capture.parent_path();
         std::filesystem::create_directories(capture, ec);
         if (ec)
         {
             std::fprintf(stderr, "[replay] could not make %s: %s\n", narrow(capture.wstring()).c_str(), ec.message().c_str());
-            ps2tkOsdNote("The replay could not be saved (see last-run.log)", 3.0);
-            return;
+            if (!forReport)
+                ps2tkOsdNote("The replay could not be saved (see last-run.log)", 3.0);
+            return false;
         }
         std::sort(pictures.begin(), pictures.end(), [](const Picture &a, const Picture &b) { return a.field < b.field; });
         std::string list;
@@ -175,7 +184,14 @@ namespace
         const std::string shown = "reports\\" + narrow(dir.filename().wstring()) + "\\capture";
         std::fprintf(stderr, "[replay] saved %zu pictures (%d before the key, %.1f MB) into %s\n", pictures.size(), before,
                      bytes / 1048576.0, narrow(capture.wstring()).c_str());
-        ps2tkOsdNote("Replay saved: " + shown, 4.0);
+        if (forReport)
+            return true;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_savedFolders.push_back(capture);
+        }
+        ps2tkOsdNote("Replay saved: " + shown + " (Insert > Report attaches it)", 4.0);
+        return true;
     }
 
     void finishSave(std::unique_lock<std::mutex> &lock)
@@ -186,8 +202,12 @@ namespace
         const uint64_t keyField = g_keyField;
         const Clock::time_point keyAt = g_keyAt;
         const std::string how = g_keyHow;
+        ++g_writing;
         lock.unlock();
-        std::thread(writeReplay, std::move(pictures), keyField, keyAt, how).detach();
+        std::thread([](std::vector<Picture> p, uint64_t f, Clock::time_point at, std::string h) {
+            writeReplay(std::move(p), f, at, std::move(h));
+            --g_writing;
+        }, std::move(pictures), keyField, keyAt, how).detach();
         lock.lock();
     }
 
@@ -280,6 +300,38 @@ void ps2tkReplaySave(int how)
 }
 
 bool ps2tkReplayOn() { return g_enabled.load(); }
+
+// Stop 70 (the bug report, bug_report.cpp). The capture folders saved in this run, oldest first.
+std::vector<std::filesystem::path> ps2tkReplayFolders()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_savedFolders;
+}
+// A save is collecting its 2 s after, or being written.
+bool ps2tkReplayBusy()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_saving || g_saveAsked.load() || g_writing.load() > 0;
+}
+// Writes the pictures in memory now (the last 5 s before the Insert menu opened, none after) into capture. False when
+// there are none (the replay is off, or the game has only just started).
+bool ps2tkReplayWriteNow(const std::filesystem::path &capture)
+{
+    std::vector<Picture> pictures;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        pictures.assign(g_ring.begin(), g_ring.end());
+    }
+    if (pictures.empty())
+        return false;
+    uint64_t last = 0;
+    Clock::time_point lastAt{};
+    for (const Picture &p : pictures)
+        if (p.field >= last)
+            last = p.field, lastAt = p.at;
+    return writeReplay(std::move(pictures), last, lastAt, "the bug report (the 5 seconds before the Insert menu opened)",
+                       capture);
+}
 
 void ps2tkReplaySet(bool on)
 {

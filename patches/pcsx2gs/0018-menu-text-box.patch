@@ -1,0 +1,256 @@
+Stop 70 (2026-11-26), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+Typing in the in-game menu, for the bug report's description (doc-recomp runtime/pcsx2gs/bug_report.cpp).
+- The UI table gains version 7: text_box, ImGui's multi-line input with word wrap and a greyed hint while empty.
+  Esc and the back button stop the typing instead of reaching ImGui (whose Esc undoes everything typed since it
+  started) and stay away from it until let go of. A newline from the Enter that started the typing is dropped.
+  Flag PCSX2GS_TEXT_BOX_FOCUS gives the box the focus without typing (ImGui's SetKeyboardFocusHere starts typing).
+- pcsx2gs_doc_menu_chars(codepoints, count): the characters typed (the window's WM_CHAR), queued for the next frame.
+- Pcsx2GsMenuInput.keys gains Backspace, Delete, Home, End and A / C / V / X / Z / Y (with Ctrl: select all, copy,
+  paste, cut, undo, redo). PCSX2GS_API_VERSION stays 4: only additions at the ends.
+
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+index 7aa2e1c..74e5c8b 100644
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/Bridge.cpp
+@@ -858,3 +858,9 @@ extern "C" __declspec(dllexport) void pcsx2gs_doc_osd_banner(const char *segment
+ {
+     pcsx2gs::SetOsdBanner(segments);
+ }
++
++// [doc-recomp] patch 0018: characters typed into the menu's text box (pcsx2gs_api.h Pcsx2GsMenuCharsFn). Any thread.
++extern "C" __declspec(dllexport) void pcsx2gs_doc_menu_chars(const uint32_t *codepoints, uint32_t count)
++{
++    pcsx2gs::MenuChars(codepoints, count);
++}
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp
+index 8d34bd8..0bd7db8 100644
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp
+@@ -64,6 +64,9 @@ namespace
+     void *g_menuUser = nullptr;
+     Pcsx2GsMenuInput g_menuInput{};
+     float g_menuWheel = 0.0f;
++    // [doc-recomp] patch 0018: typed characters (MenuChars), and Esc / back pressed while typing (UiTextBox stops).
++    std::vector<uint32_t> g_menuChars;
++    bool g_textBoxStop = false;
+ 
+     // [doc-recomp] (patch 0005) Dirge of Cerberus's in-game menu, in the look of its settings window (launcher.cpp:
+     // dark maroon panels, coral headings, a gold frame on the item in hand, light text, Windows' Segoe UI).
+@@ -773,7 +776,57 @@ namespace
+         return picked;
+     }
+ 
+-    const Pcsx2GsUi g_ui = {6u,UiBeginWindow, UiEndWindow, UiBeginTabBar, UiEndTabBar, UiBeginTab, UiEndTab, UiText,
++    // [doc-recomp] patch 0018 (UI table version 7): a text box for the bug report's description. ImGui's multi-line
++    // input with word wrap; Esc and the back button never reach it while typing (ImGui would undo everything typed
++    // since it started), they stop the typing instead (ApplyMenuInput, g_textBoxStop).
++    // The Enter that starts the typing is still held for a frame or more: no new line from it (nor its repeats).
++    bool g_textBoxSwallowEnter = false;
++    int TextBoxFilter(ImGuiInputTextCallbackData *data)
++    {
++        return (data->EventChar == '\n' && g_textBoxSwallowEnter) ? 1 : 0;
++    }
++    int UiTextBox(const char *id, char *buf, int size, float rows, const char *hint, uint32_t flags)
++    {
++        if (!id || !buf || size <= 1)
++            return 0;
++        ImGui::PushID(id);
++        const ImGuiID boxId = ImGui::GetID("##box");
++        ImGuiContext &g = *GImGui;
++        if ((g_textBoxStop || (flags & PCSX2GS_TEXT_BOX_STOP)) && g.ActiveId != 0 && g.ActiveId == boxId)
++            ImGui::ClearActiveID();
++        g_textBoxStop = false;
++        if (!ImGui::IsKeyDown(ImGuiKey_Enter))
++            g_textBoxSwallowEnter = false;
++        else if (g.ActiveId != boxId)
++            g_textBoxSwallowEnter = true;
++        const ImGuiStyle &style = ImGui::GetStyle();
++        const float width = ImGui::GetContentRegionAvail().x;
++        const float height = ImGui::GetTextLineHeight() * std::max(1.0f, rows) + style.FramePadding.y * 2.0f;
++        const ImVec2 at = ImGui::GetCursorScreenPos();
++        const bool changed = ImGui::InputTextMultiline("##box", buf, static_cast<size_t>(size), ImVec2(width, height),
++                                                       ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_CallbackCharFilter,
++                                                       TextBoxFilter);
++        const bool typing = ImGui::IsItemActive();
++        // The keyboard / controller focus without typing (focus_next would start the typing at once).
++        if ((flags & PCSX2GS_TEXT_BOX_FOCUS) && !typing)
++        {
++            ImGui::SetFocusID(boxId, ImGui::GetCurrentWindow());
++            g.NavCursorVisible = true;
++        }
++        if (!buf[0] && hint && *hint)
++        {
++            const ImVec2 text(at.x + style.FramePadding.x + (typing ? 4.0f : 0.0f), at.y + style.FramePadding.y);
++            const ImVec4 clip(at.x, at.y, at.x + width, at.y + height);
++            ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), text,
++                                                IM_COL32(160, 136, 128, 255), hint, nullptr, // the notes' colour
++                                                width - style.FramePadding.x * 2.0f - 4.0f, &clip);
++        }
++        GoldFrameIfHovered();
++        ImGui::PopID();
++        return (changed ? 1 : 0) | (typing ? 2 : 0);
++    }
++
++    const Pcsx2GsUi g_ui = {7u,UiBeginWindow, UiEndWindow, UiBeginTabBar, UiEndTabBar, UiBeginTab, UiEndTab, UiText,
+                             UiTextWrapped, UiTextDisabled, UiTextColored, UiHeading, UiCheckbox, UiButton, UiSameLine,
+                             UiSeparator, UiSpacing, UiBeginChild, UiEndChild, UiPushId, UiPopId, UiCombo, UiRadio,
+                             UiSmallButton, UiSeparatorText, UiIndent, UiUnindent, UiSetNextWidth, UiBeginDisabled,
+@@ -781,7 +834,7 @@ namespace
+                             UiWideButton, UiNote, UiFocusNext, UiItemInHand, UiHelpTooltip, UiBeginColumns,
+                             UiHelpColumn, UiSlider, UiSetOpacity, UiBeginCanvas, UiEndCanvas, UiDrawRect, UiDrawLine,
+                             UiDrawEllipse, UiDrawTriangle, UiDrawText, UiDrawKey, UiDrawImage, UiDrawPolygon,
+-                            UiCanvasHotspot, UiOpenPopup, UiPopupList};
++                            UiCanvasHotspot, UiOpenPopup, UiPopupList, UiTextBox};
+ 
+     // The menu's look ([doc-recomp] patch 0005: the colours of Dirge of Cerberus's settings window, launcher.cpp).
+     void ApplyMenuStyle()
+@@ -841,16 +894,46 @@ namespace
+         Pcsx2GsMenuInput input;
+         float wheel;
+         bool active;
++        std::vector<uint32_t> chars;
+         {
+             std::lock_guard<std::mutex> lock(g_menuMutex);
+             input = g_menuInput;
+             wheel = g_menuWheel;
+             g_menuWheel = 0.0f;
+             active = g_menuDraw != nullptr;
++            chars.swap(g_menuChars);
+         }
+         ImGuiIO &io = ImGui::GetIO();
+         if (!active)
++        {
+             input = Pcsx2GsMenuInput{-FLT_MAX, -FLT_MAX};
++            chars.clear();
++        }
++        // [doc-recomp] patch 0018: while a text box is being typed in, Esc and the back button stop the typing (in
++        // UiTextBox) and stay away from ImGui until let go of, so they neither undo the text nor move the focus.
++        {
++            static bool stopHeld = false;
++            const ImGuiContext &g = *GImGui;
++            const bool typing = g.ActiveId != 0 && g.ActiveId == g.InputTextState.ID;
++            const bool stopKeys = (input.keys & PCSX2GS_KEY_ESCAPE) != 0u || (input.pad & PCSX2GS_PAD_BACK) != 0u;
++            if (typing && stopKeys && !stopHeld)
++            {
++                g_textBoxStop = true;
++                stopHeld = true;
++            }
++            if (!stopKeys)
++                stopHeld = false;
++            if (stopHeld)
++            {
++                input.keys &= ~static_cast<uint32_t>(PCSX2GS_KEY_ESCAPE);
++                input.pad &= ~static_cast<uint32_t>(PCSX2GS_PAD_BACK);
++            }
++            if (!chars.empty())
++                g_navMode = true;
++            for (const uint32_t c : chars)
++                if (c >= 0x20u && c != 0x7Fu)
++                    io.AddInputCharacter(c);
++        }
+         // [doc-recomp] patch 0005: which hand is on the menu. A key or button newly pressed = keys / controller (the
+         // gold frame and the help follow the focus); the mouse moved or clicked = the mouse (they follow the
+         // pointer, and the focus frame hides). Keys first when the menu opens.
+@@ -883,6 +966,16 @@ namespace
+         key(ImGuiKey_Tab, input.keys, PCSX2GS_KEY_TAB);
+         key(ImGuiMod_Shift, input.keys, PCSX2GS_KEY_SHIFT);
+         key(ImGuiMod_Ctrl, input.keys, PCSX2GS_KEY_CTRL);
++        key(ImGuiKey_Backspace, input.keys, PCSX2GS_KEY_BACKSPACE); // [doc-recomp] patch 0018
++        key(ImGuiKey_Delete, input.keys, PCSX2GS_KEY_DELETE);
++        key(ImGuiKey_Home, input.keys, PCSX2GS_KEY_HOME);
++        key(ImGuiKey_End, input.keys, PCSX2GS_KEY_END);
++        key(ImGuiKey_A, input.keys, PCSX2GS_KEY_A);
++        key(ImGuiKey_C, input.keys, PCSX2GS_KEY_C);
++        key(ImGuiKey_V, input.keys, PCSX2GS_KEY_V);
++        key(ImGuiKey_X, input.keys, PCSX2GS_KEY_X);
++        key(ImGuiKey_Z, input.keys, PCSX2GS_KEY_Z);
++        key(ImGuiKey_Y, input.keys, PCSX2GS_KEY_Y);
+         key(ImGuiKey_GamepadDpadUp, input.pad, PCSX2GS_PAD_UP);
+         key(ImGuiKey_GamepadDpadDown, input.pad, PCSX2GS_PAD_DOWN);
+         key(ImGuiKey_GamepadDpadLeft, input.pad, PCSX2GS_PAD_LEFT);
+@@ -910,6 +1003,16 @@ void pcsx2gs::MenuInput(const Pcsx2GsMenuInput *input)
+     g_menuInput = *input;
+ }
+ 
++// [doc-recomp] patch 0018: characters for the text box, applied at the next frame (at most a few hundred kept).
++void pcsx2gs::MenuChars(const uint32_t *codepoints, uint32_t count)
++{
++    if (!codepoints || count == 0u)
++        return;
++    std::lock_guard<std::mutex> lock(g_menuMutex);
++    if (g_menuChars.size() + count <= 512u)
++        g_menuChars.insert(g_menuChars.end(), codepoints, codepoints + count);
++}
++
+ void pcsx2gs::SetOsdBanner(const char *segments)
+ {
+     std::lock_guard<std::mutex> lock(g_osdMutex);
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/pcsx2gs_host.h b/third_party/src/pcsx2gs/pcsx2-gs/compat/pcsx2gs_host.h
+index ac0e746..08e02a1 100644
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/pcsx2gs_host.h
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/pcsx2gs_host.h
+@@ -24,4 +24,5 @@ namespace pcsx2gs
+     // In-game menu (pcsx2gs_api.h set_menu / menu_input); thread-safe.
+     void SetMenu(Pcsx2GsMenuFn draw, void *user);
+     void MenuInput(const Pcsx2GsMenuInput *input);
++    void MenuChars(const uint32_t *codepoints, uint32_t count); // [doc-recomp] patch 0018
+ }
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h b/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h
+index 117bf5f..fc69e4a 100644
+--- a/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h
++++ b/third_party/src/pcsx2gs/pcsx2-gs/include/pcsx2gs_api.h
+@@ -48,7 +48,7 @@ typedef struct Pcsx2GsPrivRegs
+     uint64_t siglblid;
+ } Pcsx2GsPrivRegs;
+ 
+-// In-game menu (version 6): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
++// In-game menu (version 7): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
+ // callback set with set_menu runs on the GS thread at every present and builds the menu with these calls (UTF-8
+ // strings; the bool results say "clicked" / "changed" / "open"). Mods will draw their panels with the same table.
+ typedef struct Pcsx2GsUi
+@@ -150,6 +150,13 @@ typedef struct Pcsx2GsUi
+     int (*canvas_hotspot)(const char *id, float x, float y, float w, float h, float rounding);
+     void (*open_popup)(const char *id);
+     int (*popup_list)(const char *id, const char *title, const char *const *items, int count, int current);
++    // version 7 (doc-recomp patch 0018): typing. text_box draws a box rows lines high, as wide as the column, that
++    // edits buf (UTF-8, size bytes with the closing 0; long lines wrap at words) with the characters sent through
++    // pcsx2gs_doc_menu_chars and the menu input's editing keys (arrows, Backspace, Delete, Home, End, Enter = a new
++    // line, Ctrl+A / C / V / X / Z / Y). Enter, a click or the accept button starts typing; Esc, the back button or a
++    // click outside stops it (the text stays as typed, unlike ImGui's own Esc). hint = greyed text shown while it is
++    // empty. flags: PCSX2GS_TEXT_BOX_STOP stops typing now, PCSX2GS_TEXT_BOX_FOCUS gives it the focus. Returns bit 0 changed, bit 1 typing (keys are the box's).
++    int (*text_box)(const char *id, char *buf, int size, float rows, const char *hint, uint32_t flags);
+ } Pcsx2GsUi;
+ 
+ enum
+@@ -157,6 +164,8 @@ enum
+     PCSX2GS_TEXT_CENTER = 1u << 0, PCSX2GS_TEXT_RIGHT = 1u << 1, PCSX2GS_TEXT_MIDDLE = 1u << 2, PCSX2GS_TEXT_BOLD = 1u << 3,
+     PCSX2GS_KEY_PORT = 1u << 0, // the port's own key (coral)
+     PCSX2GS_KEY_LIT = 1u << 1,  // picked out (gold rim)
++    PCSX2GS_TEXT_BOX_STOP = 1u << 0, // text_box: stop typing
++    PCSX2GS_TEXT_BOX_FOCUS = 1u << 1, // text_box: take the keyboard / controller focus, without typing (not focus_next)
+ };
+ 
+ enum
+@@ -184,6 +193,10 @@ enum
+     PCSX2GS_KEY_UP = 1u << 0, PCSX2GS_KEY_DOWN = 1u << 1, PCSX2GS_KEY_LEFT = 1u << 2, PCSX2GS_KEY_RIGHT = 1u << 3,
+     PCSX2GS_KEY_ENTER = 1u << 4, PCSX2GS_KEY_SPACE = 1u << 5, PCSX2GS_KEY_ESCAPE = 1u << 6, PCSX2GS_KEY_TAB = 1u << 7,
+     PCSX2GS_KEY_SHIFT = 1u << 8, PCSX2GS_KEY_CTRL = 1u << 9,
++    // [doc-recomp] patch 0018: editing keys for text_box (Ctrl + A / C / V / X / Z / Y).
++    PCSX2GS_KEY_BACKSPACE = 1u << 10, PCSX2GS_KEY_DELETE = 1u << 11, PCSX2GS_KEY_HOME = 1u << 12, PCSX2GS_KEY_END = 1u << 13,
++    PCSX2GS_KEY_A = 1u << 14, PCSX2GS_KEY_C = 1u << 15, PCSX2GS_KEY_V = 1u << 16, PCSX2GS_KEY_X = 1u << 17,
++    PCSX2GS_KEY_Z = 1u << 18, PCSX2GS_KEY_Y = 1u << 19,
+     PCSX2GS_PAD_UP = 1u << 0, PCSX2GS_PAD_DOWN = 1u << 1, PCSX2GS_PAD_LEFT = 1u << 2, PCSX2GS_PAD_RIGHT = 1u << 3,
+     PCSX2GS_PAD_ACCEPT = 1u << 4, PCSX2GS_PAD_BACK = 1u << 5, PCSX2GS_PAD_L1 = 1u << 6, PCSX2GS_PAD_R1 = 1u << 7,
+ };
+@@ -229,6 +242,11 @@ typedef struct Pcsx2GsApi
+ 
+ typedef const Pcsx2GsApi *(*Pcsx2GsGetApiFn)(uint32_t version);
+ 
++// [doc-recomp] Separate export pcsx2gs_doc_menu_chars (patch 0018): characters typed while the menu is open (Unicode
++// code points, as the window's WM_CHAR gives them), for the text_box being typed in. Any thread; queued for the next
++// frame.
++typedef void (*Pcsx2GsMenuCharsFn)(const uint32_t *codepoints, uint32_t count);
++
+ // [DoD] Separate export (diagnostics, the F8 capture; the table above stays the same): into dir, the draw table
+ // (dod_draws.tsv + dod_draws_summary.txt), each frame's output and, without PCSX2GS_DOD_CAPTURE_LIGHT, PCSX2's
+ // per-draw info of the next `frames` frames (1-8), started at the next vsync; images as PNG. Any thread.

@@ -50,7 +50,7 @@ typedef struct Pcsx2GsPrivRegs
     uint64_t siglblid;
 } Pcsx2GsPrivRegs;
 
-// In-game menu (version 6): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
+// In-game menu (version 7): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
 // callback set with set_menu runs on the GS thread at every present and builds the menu with these calls (UTF-8
 // strings; the bool results say "clicked" / "changed" / "open"). Mods will draw their panels with the same table.
 typedef struct Pcsx2GsUi
@@ -152,6 +152,13 @@ typedef struct Pcsx2GsUi
     int (*canvas_hotspot)(const char *id, float x, float y, float w, float h, float rounding);
     void (*open_popup)(const char *id);
     int (*popup_list)(const char *id, const char *title, const char *const *items, int count, int current);
+    // version 7 (doc-recomp patch 0018): typing. text_box draws a box rows lines high, as wide as the column, that
+    // edits buf (UTF-8, size bytes with the closing 0; long lines wrap at words) with the characters sent through
+    // pcsx2gs_doc_menu_chars and the menu input's editing keys (arrows, Backspace, Delete, Home, End, Enter = a new
+    // line, Ctrl+A / C / V / X / Z / Y). Enter, a click or the accept button starts typing; Esc, the back button or a
+    // click outside stops it (the text stays as typed, unlike ImGui's own Esc). hint = greyed text shown while it is
+    // empty. flags: PCSX2GS_TEXT_BOX_STOP stops typing now, PCSX2GS_TEXT_BOX_FOCUS gives it the focus. Returns bit 0 changed, bit 1 typing (keys are the box's).
+    int (*text_box)(const char *id, char *buf, int size, float rows, const char *hint, uint32_t flags);
 } Pcsx2GsUi;
 
 enum
@@ -159,6 +166,8 @@ enum
     PCSX2GS_TEXT_CENTER = 1u << 0, PCSX2GS_TEXT_RIGHT = 1u << 1, PCSX2GS_TEXT_MIDDLE = 1u << 2, PCSX2GS_TEXT_BOLD = 1u << 3,
     PCSX2GS_KEY_PORT = 1u << 0, // the port's own key (coral)
     PCSX2GS_KEY_LIT = 1u << 1,  // picked out (gold rim)
+    PCSX2GS_TEXT_BOX_STOP = 1u << 0, // text_box: stop typing
+    PCSX2GS_TEXT_BOX_FOCUS = 1u << 1, // text_box: take the keyboard / controller focus, without typing (not focus_next)
 };
 
 enum
@@ -186,6 +195,10 @@ enum
     PCSX2GS_KEY_UP = 1u << 0, PCSX2GS_KEY_DOWN = 1u << 1, PCSX2GS_KEY_LEFT = 1u << 2, PCSX2GS_KEY_RIGHT = 1u << 3,
     PCSX2GS_KEY_ENTER = 1u << 4, PCSX2GS_KEY_SPACE = 1u << 5, PCSX2GS_KEY_ESCAPE = 1u << 6, PCSX2GS_KEY_TAB = 1u << 7,
     PCSX2GS_KEY_SHIFT = 1u << 8, PCSX2GS_KEY_CTRL = 1u << 9,
+    // [doc-recomp] patch 0018: editing keys for text_box (Ctrl + A / C / V / X / Z / Y).
+    PCSX2GS_KEY_BACKSPACE = 1u << 10, PCSX2GS_KEY_DELETE = 1u << 11, PCSX2GS_KEY_HOME = 1u << 12, PCSX2GS_KEY_END = 1u << 13,
+    PCSX2GS_KEY_A = 1u << 14, PCSX2GS_KEY_C = 1u << 15, PCSX2GS_KEY_V = 1u << 16, PCSX2GS_KEY_X = 1u << 17,
+    PCSX2GS_KEY_Z = 1u << 18, PCSX2GS_KEY_Y = 1u << 19,
     PCSX2GS_PAD_UP = 1u << 0, PCSX2GS_PAD_DOWN = 1u << 1, PCSX2GS_PAD_LEFT = 1u << 2, PCSX2GS_PAD_RIGHT = 1u << 3,
     PCSX2GS_PAD_ACCEPT = 1u << 4, PCSX2GS_PAD_BACK = 1u << 5, PCSX2GS_PAD_L1 = 1u << 6, PCSX2GS_PAD_R1 = 1u << 7,
 };
@@ -230,6 +243,11 @@ typedef struct Pcsx2GsApi
 } Pcsx2GsApi;
 
 typedef const Pcsx2GsApi *(*Pcsx2GsGetApiFn)(uint32_t version);
+
+// [doc-recomp] Separate export pcsx2gs_doc_menu_chars (patch 0018): characters typed while the menu is open (Unicode
+// code points, as the window's WM_CHAR gives them), for the text_box being typed in. Any thread; queued for the next
+// frame.
+typedef void (*Pcsx2GsMenuCharsFn)(const uint32_t *codepoints, uint32_t count);
 
 // [DoD] Separate export (diagnostics, the F8 capture; the table above stays the same): into dir, the draw table
 // (dod_draws.tsv + dod_draws_summary.txt), each frame's output and, without PCSX2GS_DOD_CAPTURE_LIGHT, PCSX2's

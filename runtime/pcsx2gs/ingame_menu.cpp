@@ -99,11 +99,18 @@ int ps2tkDeadZone(int stick);               // pad_options.cpp (stop 59): 0 left
 void ps2tkDeadZoneSet(int stick, int percent);
 void ps2tkPadKeysReset();                  // pad_keys.cpp
 std::vector<std::string> ps2tkPadKeyLines();
+void ps2tkReportRefresh();                 // bug_report.cpp (stop 70): the Report tab
+std::vector<std::pair<std::string, bool>> ps2tkReportAttachments();
+void ps2tkReportAttachSet(int i, bool on);
+bool ps2tkReportHasReplay();
+bool ps2tkReportStart(const std::string &description);
+int ps2tkReportStatus(std::string &text);
+void ps2tkReportOpenFolder();
 
 namespace
 {
-    enum Tab { kTabDisplay, kTabGraphics, kTabSound, kTabInterface, kTabControls, kTabCount };
-    const char *const kTabNames[kTabCount] = {"Display", "Graphics", "Sound", "Interface", "Controls"};
+    enum Tab { kTabDisplay, kTabGraphics, kTabSound, kTabInterface, kTabControls, kTabReport, kTabCount };
+    const char *const kTabNames[kTabCount] = {"Display", "Graphics", "Sound", "Interface", "Controls", "Report"};
 
     std::mutex g_mutex; // the state below, shared by the game thread (keys, saving) and the GS thread (drawing)
     Ps2tkMenuSettings g_values;
@@ -148,6 +155,10 @@ namespace
     int g_moviesSaved = 0, g_moviesHd = 0; // stop 50: counted when the menu opens
     int g_texturesSaved = 0;               // stop 65: files in the dumps folder, counted when the menu opens
     bool g_closeRequest = false; // "Back to the game"
+    // Stop 70: the Report tab. The description stays typed across openings of the menu until a report is saved.
+    char g_description[6000] = {};
+    bool g_typing = false;       // the text box has the keyboard (its keys are not the menu's)
+    bool g_emptyWarned = false;  // "Add a few words?" shown once for an empty box
 
     // The live settings, applied as they change.
     void applyLive(const Ps2tkMenuSettings &v)
@@ -609,6 +620,132 @@ namespace
         ui->spacing();
     }
 
+    const char *const kHelpReport =
+        "Something went wrong? Write what happened in the box, then Save the report.\n\nIt goes into the "
+        "\"reports\" folder next to the game as two zips. The \"report\" zip has your words, report.txt (this "
+        "port's build, Windows, your CPU, memory and graphics card) and the settings and logs: it can go into a public "
+        "GitHub issue. The \"pictures_private\" zip has the replays saved with F7 or \"Save the last 5 seconds\" and "
+        "the F10 screenshots of this run (if there is no replay yet, the 5 seconds before this menu opened): they are "
+        "the game's own art, so send that one privately, for example in a Discord message.";
+    const char *const kDescriptionHint =
+        "What happened? (what you saw or heard)\n"
+        "What were you doing just before? (where, what you pressed)\n"
+        "What did you expect instead?\n"
+        "Does it happen again? (every time, sometimes, once; how)\n"
+        "Anything else? (also in PCSX2 or on a real PS2?)";
+
+    bool onlySpaces(const char *s)
+    {
+        for (; *s; ++s)
+            if (*s != ' ' && *s != '\n' && *s != '\r' && *s != '\t')
+                return false;
+        return true;
+    }
+
+    void drawReport(const Pcsx2GsUi *ui)
+    {
+        if (ui->version >= 7u)
+        {
+            uint32_t flags = 0u;
+            if (g_focusRow == g_row++)
+            {
+                flags |= PCSX2GS_TEXT_BOX_FOCUS; // focus_next would start the typing at once
+                g_focusRow = -1;
+            }
+            const int box = ui->text_box("description", g_description, static_cast<int>(sizeof(g_description)), 5.0f,
+                                         kDescriptionHint, flags);
+            g_typing = (box & 2) != 0;
+            if (box & 1)
+                g_emptyWarned = false;
+            inHand(ui, "Description",
+                   "Your own words about the problem; any length, every question is optional.\n\nEnter or a click starts "
+                   "typing, Esc stops it (the text stays). It stays here if you go back to the game, until the report "
+                   "is saved.\n\nNo keyboard? Save the report now and type in description.txt in its folder later.");
+            ui->note(g_typing ? "Typing: Esc when done." : "Enter or a click to type. No keyboard? Save now and write in "
+                                                           "description.txt in the report's folder later.");
+        }
+        else
+            ui->note("This pcsx2gs.dll has no text box: save the report and type in description.txt in its folder.");
+        ui->spacing();
+        ui->separator_text("Pictures attached (sent privately)");
+        const std::vector<std::pair<std::string, bool>> atts = ps2tkReportAttachments();
+        static const char *const ticks[2] = {"Left out", "Attached"};
+        const size_t first = atts.size() > 6u ? atts.size() - 6u : 0u; // the newest six; older ones keep their tick
+        if (first)
+            ui->note((std::to_string(first) + " older ones not shown (they stay as they were).").c_str());
+        for (size_t i = first; i < atts.size(); ++i)
+        {
+            int on = atts[i].second ? 1 : 0;
+            ui->push_id(static_cast<int>(i));
+            if (g_focusRow == g_row++)
+            {
+                ui->focus_next();
+                g_focusRow = -1;
+            }
+            if (ui->selector(atts[i].first.c_str(), &on, ticks, 2))
+                ps2tkReportAttachSet(static_cast<int>(i), on != 0);
+            inHand(ui, atts[i].first.c_str(),
+                   "Attached: in the pictures zip, which you send privately. Left out: not in this report (the files "
+                   "stay in their folders).");
+            ui->pop_id();
+        }
+        if (!ps2tkReportHasReplay())
+            ui->note(ps2tkReplayOn() ? "No replay saved in this run yet: the 5 seconds before this menu opened are saved "
+                                       "with the report."
+                                     : "The replay is off (Interface tab), so no pictures of the last seconds.");
+        else if (atts.empty())
+            ui->note("A replay is being saved: it is attached when the report is saved.");
+        ui->spacing();
+        std::string status;
+        const int state = ps2tkReportStatus(status);
+        static int stateWas = 0;
+        const bool justSaved = state == 2 && stateWas != 2; // the focus goes to "Open the reports folder" (scrolls to it)
+        stateWas = state;
+        if (g_emptyWarned)
+            ui->text_colored(0xFF546CDEu, "Add a few words? They help a lot. Save again to save it as it is.");
+        if (g_focusRow == g_row++)
+        {
+            ui->focus_next();
+            g_focusRow = -1;
+        }
+        const bool saving = state == 1;
+        ui->begin_disabled(saving ? 1 : 0);
+        const bool save = ui->wide_button(saving ? "Saving the report...###savereport" : "Save the report###savereport", 0.0f) != 0;
+        ui->end_disabled();
+        inHand(ui, "Save the report", kHelpReport);
+        if (save && !saving)
+        {
+            if (onlySpaces(g_description) && !g_emptyWarned)
+                g_emptyWarned = true;
+            else if (ps2tkReportStart(g_description))
+            {
+                g_description[0] = '\0';
+                g_emptyWarned = false;
+            }
+        }
+        if (state >= 2)
+        {
+            ui->spacing();
+            if (state == 3)
+                ui->text_colored(0xFF546CDEu, status.c_str());
+            else
+                ui->text_wrapped(status.c_str());
+        }
+        if (state == 2)
+        {
+            if (g_focusRow == g_row++ || justSaved)
+            {
+                ui->focus_next();
+                g_focusRow = -1;
+            }
+            if (ui->wide_button("Open the reports folder###openreports", 0.0f))
+                ps2tkReportOpenFolder();
+            inHand(ui, "Open the reports folder",
+                   "Opens the report's folder in Explorer (the game stays open behind it). Send the report zip, and "
+                   "the pictures zip privately.");
+        }
+    }
+
     void drawControls(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
     {
         bool kbm = v.kbm != 0;
@@ -688,6 +825,7 @@ namespace
         std::lock_guard<std::mutex> lock(g_mutex);
         Ps2tkMenuSettings &v = g_values;
         g_compactNow = v.compact;
+        g_typing = false; // set again by the Report tab's text box while it has the keyboard
         ui->set_opacity(static_cast<float>(v.opacity) / 100.0f);
         if (v.compact)
             ui->begin_panel("DoC Recomp###ps2tkpanel", nullptr, 560.0f, 820.0f, PCSX2GS_PANEL_LEFT | PCSX2GS_PANEL_FOCUS);
@@ -729,7 +867,7 @@ namespace
                     "How the game is shown: fullscreen or a window, which screen, and how sharp.",
                     "The picture: widescreen, HD textures and, later, more.",
                     "How loud the game is.",
-                    "The speed numbers on screen and the look of this menu.", kHelpControls};
+                    "The speed numbers on screen and the look of this menu.", kHelpControls, kHelpReport};
                 g_helpTitle = buttonTitle.empty() ? kTabNames[i] : buttonTitle;
                 g_helpText = buttonTitle.empty() ? tabHelp[i] : buttonHelp;
                 ui->spacing();
@@ -743,6 +881,7 @@ namespace
                 case kTabGraphics: drawGraphics(ui, v); break;
                 case kTabSound: drawSound(ui, v); break;
                 case kTabInterface: drawInterface(ui, v); break;
+                case kTabReport: drawReport(ui); break;
                 default: drawControls(ui, v); break;
                 }
                 if (columns)
@@ -861,6 +1000,7 @@ namespace
         loaded.replay = ps2tkReplayOn();
         ps2tkHdMovieCounts(g_moviesSaved, g_moviesHd);
         g_texturesSaved = ps2tkTextureDumpCount();
+        ps2tkReportRefresh(); // stop 70
         g_values = loaded;
         g_tabRequest = g_tab;
         g_focusRow = 0;
@@ -949,6 +1089,20 @@ bool ps2tkMenuVsync(const GSRegisters &regs)
             if (held(VK_SPACE)) keys |= PCSX2GS_KEY_SPACE;
             if (held(VK_SHIFT)) keys |= PCSX2GS_KEY_SHIFT;
             if (held(VK_CONTROL)) keys |= PCSX2GS_KEY_CTRL;
+            // Stop 70: editing keys for the Report tab's text box (the characters come from the window, glue).
+            if (held(VK_BACK)) keys |= PCSX2GS_KEY_BACKSPACE;
+            if (held(VK_DELETE)) keys |= PCSX2GS_KEY_DELETE;
+            if (held(VK_HOME)) keys |= PCSX2GS_KEY_HOME;
+            if (held(VK_END)) keys |= PCSX2GS_KEY_END;
+            if (held(VK_CONTROL))
+            {
+                if (held('A')) keys |= PCSX2GS_KEY_A;
+                if (held('C')) keys |= PCSX2GS_KEY_C;
+                if (held('V')) keys |= PCSX2GS_KEY_V;
+                if (held('X')) keys |= PCSX2GS_KEY_X;
+                if (held('Z')) keys |= PCSX2GS_KEY_Z;
+                if (held('Y')) keys |= PCSX2GS_KEY_Y;
+            }
         }
         const uint32_t pad = front ? padBits() : 0u;
         char padName[96];
@@ -957,24 +1111,28 @@ bool ps2tkMenuVsync(const GSRegisters &regs)
         padWas = pad;
         // The pad's back button closes the menu here, so ImGui does not see it. Stop 56: while one of the Controls
         // tab's drop-downs is open, Esc and the back button go to it (they close it) and the tabs stay as they are.
-        bool popup;
+        // Stop 70: while the Report tab's text box is typed in, Esc and the back button go to it (they stop the
+        // typing, patch 0018) and the letters are text, not tab switches.
+        bool popup, typing;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             popup = ps2tkControlsPopupOpen() && g_tab == kTabControls;
+            typing = g_typing && g_tab == kTabReport;
         }
-        if (popup && front && held(VK_ESCAPE))
+        if ((popup || typing) && front && held(VK_ESCAPE))
             keys |= PCSX2GS_KEY_ESCAPE;
-        dodpcsx2::menuInput(keys, pad & ~((popup ? 0u : PCSX2GS_PAD_BACK) | PCSX2GS_PAD_L1 | PCSX2GS_PAD_R1 | (1u << 8) | (1u << 9)), 0.0f);
+        const bool held2 = popup || typing; // a drop-down or the text box has the keys
+        dodpcsx2::menuInput(keys, pad & ~((held2 ? 0u : PCSX2GS_PAD_BACK) | PCSX2GS_PAD_L1 | PCSX2GS_PAD_R1 | (1u << 8) | (1u << 9)), 0.0f);
 
         const bool insertHit = edge(VK_INSERT, front), escHit = edge(VK_ESCAPE, front);
-        bool close = insertHit || (!popup && (escHit || (padHit & PCSX2GS_PAD_BACK) != 0u)) ||
+        bool close = insertHit || (!held2 && (escHit || (padHit & PCSX2GS_PAD_BACK) != 0u)) ||
                      ((padHit & ((1u << 8) | (1u << 9))) != 0u);
         int tabStep = 0;
         const bool tabLeft = edge('Q', front) | edge(VK_PRIOR, front) | ((padHit & PCSX2GS_PAD_L1) != 0u);
         const bool tabRight = edge('E', front) | edge(VK_NEXT, front) | ((padHit & PCSX2GS_PAD_R1) != 0u);
-        if (tabLeft && !popup)
+        if (tabLeft && !held2)
             tabStep = -1;
-        if (tabRight && !popup)
+        if (tabRight && !held2)
             tabStep = 1;
         {
             std::lock_guard<std::mutex> lock(g_mutex);

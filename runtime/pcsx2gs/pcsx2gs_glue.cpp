@@ -226,8 +226,33 @@ bool ps2tkMuted() { return g_mute.load(); }
 namespace
 {
     std::atomic<bool> g_screenshotAsked{false};
+    std::mutex g_shotsMutex;
+    std::vector<std::string> g_shots; // stop 70: the screenshots taken in this run (UTF-8), for the bug report
 }
 void ps2tkScreenshotRequest() { g_screenshotAsked.store(true); }
+std::vector<std::string> ps2tkScreenshotsTaken()
+{
+    std::lock_guard<std::mutex> lock(g_shotsMutex);
+    return g_shots;
+}
+
+// Stop 70: characters typed while the Insert menu is open go to its text box (the bug report's description). raylib
+// queues the game window's characters (WM_CHAR, so the keyboard layout and dead keys are Windows' own) at each
+// PollInputEvents, which runs right after the host tick, and empties the queue at the next one.
+extern "C" int GetCharPressed(void);
+extern std::atomic<bool> g_ps2tkMenuOpen; // stall_watchdog.cpp
+namespace
+{
+    void forwardMenuChars()
+    {
+        uint32_t chars[32];
+        uint32_t n = 0;
+        for (int c = GetCharPressed(); c > 0 && n < 32u; c = GetCharPressed())
+            chars[n++] = static_cast<uint32_t>(c);
+        if (n && g_ps2tkMenuOpen.load(std::memory_order_relaxed))
+            dodpcsx2::menuChars(chars, n);
+    }
+}
 
 // Stop 68: a note at the top left for a few seconds from any thread (the bug-report replay, bug_replay.cpp), shown
 // by the next host frame like the screenshot's.
@@ -277,6 +302,7 @@ namespace
     void hostTickWithSnapshots()
     {
         dodpcsx2::hostTick();
+        forwardMenuChars(); // stop 70
         static std::vector<int> at = [] {
             std::vector<int> v;
             if (const char *e = std::getenv("PS2TK_GS_SNAPSHOT"))
@@ -387,6 +413,10 @@ namespace
                         path = dir + "\\" + name + "_" + std::to_string(n) + ".png";
                     dodpcsx2::requestSnapshot(path.c_str());
                     std::fprintf(stderr, "[screenshot] %s\n", path.c_str());
+                    {
+                        std::lock_guard<std::mutex> lock(g_shotsMutex);
+                        g_shots.push_back(path);
+                    }
                     const std::string note = std::string("Screenshot saved: screenshots\\") +
                                              path.substr(path.find_last_of('\\') + 1);
                     dodpcsx2::setOsd(note.c_str(), 0x000F102Eu, 0.85f, nullptr); // the menus' maroon, R in the low byte
