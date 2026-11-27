@@ -638,6 +638,10 @@ void ps2tkGsInstall()
     // PCSX2 GameIndex, SLUS-21419: autoFlush 1 (lighting), halfPixelOffset 5 (ghosting), nativeScaling 2
     // (post-processing), recommendedBlendingLevel 4 (light brightness).
     std::string options = "autoflush=1;half_pixel_offset=5;native_scaling=2;blending=4;anisotropy=16";
+    // Stop 69: pcsx2gs.dll waits for the GPU after every present (patch 0017), which stops the boot logos jumping
+    // a line on some fields. PS2TK_GPU_SYNC=off leaves the GPU a field or more behind, as PCSX2 does.
+    if (const char *sync = std::getenv("PS2TK_GPU_SYNC"); sync && std::strcmp(sync, "off") == 0)
+        options += ";gpu_sync=0";
     // Stop 65: the texture folder is always given, so saving textures can be switched on while playing: the pack's
     // folder (saved textures are then the ones the pack lacks), else textures\SLUS-21419 next to the exe, only for
     // saving (texture_load=0, patch 0014).

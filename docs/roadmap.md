@@ -361,6 +361,21 @@ Each stage is "done" when it has a checkable result, not just code.
   in its first entries (the Config shows only the first); one-sided D-pad glyphs in the tab
   (`tools/kenney_dpad_sides.py`); while the Config is open the prompt cells show their own button (keyboard: the key
   of the action bound to it, page arrows Shift+Tab / Tab); arrow key caps were mojibake (non-ASCII literals).
+- **Done 2026-11-26 (stop 69, `patches/pcsx2gs/0017`): ~~a short flicker in the opening frames~~** (found in stop 68).
+  The SQUARE ENIX logos (SMODE2 frame mode; each field the game copies its back buffer at FBP 0xE0 to the displayed one
+  at 0x70 with sprites sampling 449 lines into 448) came out of PCSX2's GS one PS2 line lower on some fields (3 px at
+  1440p; seen in a 60 fps screen recording, `scripts/record_game.ps1`-style ffmpeg ddagrab, and in replay grabs). Not
+  the stop 44 weave (not used for the logos) and not the stop 45 field offset (off by default). The GIF stream was
+  byte-identical for good and bad fields (DOD_GS_CAPTURE), and so were PCSX2's merge, every D3D11 draw (constants,
+  vertices, viewports, texture sizes) and stretch pass (temporary logs, removed). Bad fields only came while the GPU
+  still had the field before queued: any per-field GPU wait (also GS snapshots, which is why `PS2TK_GS_SNAPSHOT_EVERY`
+  / `DOD_PCSX2_FIELDS` never showed it) removed them; a CPU sleep, `Flush()`, frame latency 1, waiting one field
+  behind, no `DiscardView`, plain vertex stores, CAS / FXAA / texture pack / half-pixel / native-scaling off did not.
+  Patch 0017 waits on an event query after each present (`gpu_sync=0` / `PS2TK_GPU_SYNC=off` goes back): replay
+  checks 0 shifted fields in 4 runs, against 4 and 11 with it off (1-15 in earlier runs); boot fields/s and waits
+  unchanged. PCSX2 itself shows no flicker there (playtester). Playtest play69_1: "good" (logos, opening movie).
+  **Not verified:** the exact D3D11 hazard (no debug layer on this PC); the cost in heavy gameplay at GS scale 8
+  (play69_1 reached the opening movie only); the movie-start part was never measured, only looked at.
 - **Done 2026-11-26 (stop 68, `runtime/pcsx2gs/bug_replay.cpp`, `patches/pcsx2gs/0016`):** ~~bug reports, step 2:
   the rolling replay~~ ([plans/bug-reports.md](plans/bug-reports.md)). The last 5 s are kept in memory: every other
   field at 448 lines, read back one call late through `pcsx2gs_doc_replay_grab` (two GPU read-back textures, so the
@@ -370,7 +385,7 @@ Each stage is "done" when it has a checkable result, not just code.
   saving and when saved. Insert > Interface "Keep a replay for bug reports" (`replay=`, `PS2TK_REPLAY=off`), on by
   default (the playtester's choice). Not recorded while the menu holds the game. Tested by scripted boots
   (`PS2TK_REPLAY_TEST_SAVE`), the playtester's menu saves (play68_2, play68_3) and F7 (play68_4, 796x448 at the
-  16:9 logo); card unchanged. **Not verified:** a save in a level, turning the replay off live. **Found:** a short flicker in every run, also with the replay off (play68 runs; not from this stop), in the opening frames of the game and sometimes the first frames of the opening movie (playtester); an F7 save over those frames (play68_4) did not show it, so it may be made in the present or the movie weave, or last one field (the replay keeps every other field), after the picture
+  16:9 logo); card unchanged. **Not verified:** a save in a level, turning the replay off live. **Found (fixed in stop 69):** a short flicker in every run, also with the replay off (play68 runs; not from this stop), in the opening frames of the game and sometimes the first frames of the opening movie (playtester); an F7 save over those frames (play68_4) did not show it, so it may be made in the present or the movie weave, or last one field (the replay keeps every other field), after the picture
   the replay copies. To check against PCSX2 and chase on its own. Next: step 3, the report window with a text box in
   the Insert menu (agreed), `report.txt`, the zip.
 - **Done 2026-11-25 (stop 67, `runtime/widescreen.cpp`): ~~the Field of view slider does nothing with widescreen
