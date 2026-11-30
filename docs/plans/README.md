@@ -32,6 +32,8 @@ feature stop. Nothing new goes in; things only come out.
 - **Check after:** a full clean build from the installer, then the title, chapter 1 and a chapter 2 save, so the
   trim broke nothing.
 - Then update the README (remove the rows for what was taken out) and the roadmap's "Quality control" entry.
+- **Before the repo goes public** (stop 72): delete the pictures zips attached to issues (game art; fine only while
+  the repo is private) and name a private channel for them in the Report tab's note ([bug-reports.md](bug-reports.md), step 5).
 
 ## Where things are
 

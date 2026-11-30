@@ -114,4 +114,9 @@ never go into the repo or public places. So:
    - **"Copy the pictures zip"** (only when there is a pictures zip): puts the zip on the clipboard as a file (it
      pastes as an attachment) and as its path, with a note to send it **privately** to the developer, never in the
      issue. No channel is named.
+   - **The channel for the pictures (Armored Wheels, 2026-11-30):** decided when the repo goes public; the game's
+     text stays "privately to the developer". While the repo is private, attaching the pictures zip to the issue is
+     private in practice (only the owner and people added see it), as done in play72_1. GitHub has no private
+     messages: once the repo is public, every comment and attachment is public, so **before going public**, delete
+     the pictures attached to issues and name a private channel (Discord, email) in the menu's note.
    - **No automatic upload** (no server, no key in the exe, no game art held anywhere).
