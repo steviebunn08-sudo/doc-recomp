@@ -12,7 +12,7 @@ section you need instead of reading them whole.
 | ~~Rogue Galaxy comparison~~ (done, stop 66) | [rogue-galaxy-comparison.md](rogue-galaxy-comparison.md) | Left: the playtester's look at the new options; the deferred items are listed in the plan |
 | ~~Field of view with widescreen~~ (done, stop 67) | - | Left: the scope seen by eye; see the roadmap's stop 67 entry |
 | ~~Bug reports~~ (done, stop 72) | [bug-reports.md](bug-reports.md) | Left: the browser over a fullscreen game, a long description cut to fit, controller-only |
-| Installer + launcher | [installer-and-launcher.md](installer-and-launcher.md) | The llvm-mingw spike (option A) |
+| Installer + launcher (spike done, stop 74) | [installer-and-launcher.md](installer-and-launcher.md) | Step 1: the release payload script, then a clang build from the payload alone |
 | **Weight trim (last, before pre-alpha)** | Below | Only once everything above is done and the game plays through |
 
 ## Last step before the pre-alpha release: weight trim

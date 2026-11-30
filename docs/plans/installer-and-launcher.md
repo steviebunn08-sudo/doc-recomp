@@ -42,6 +42,10 @@ download, faster build (PCSX2 is not rebuilt), no Microsoft licence questions.
 the C++ workload, quiet. Works with today's build unchanged, but it is a 2-6 GB install into Windows, needs admin
 rights, and puts Microsoft's licence in front of the player.
 
+**Spike done (stop 74, 2026-11-30): A works.** llvm-mingw builds the game in 106 s (MSVC today: 1476 s), kzvu /
+kzipu through the MSVC-built `kzbridge.dll` (`runtime/kzbridge/`), and the playtester found the clang build plays the
+same in Kalm and a heavy fight. Details in the roadmap's stop 74 entry. Next: step 1 below (the payload script).
+
 **Suggested: A**, with a spike first (one session on the PC):
 1. Build `doc_recomp.exe` with llvm-mingw against a prebuilt `pcsx2gs.dll`. Things likely to need fixing: MSVC-only
    code in `runtime/` (`__cdecl` casts, `<intrin.h>`, `#pragma comment(lib, ...)`), and kzvu / kzipu as DLLs.

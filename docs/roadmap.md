@@ -338,6 +338,23 @@ Each stage is "done" when it has a checkable result, not just code.
   `installer/doc-recomp.iss`. **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
   installer; the revolver as Inno Setup's `WizardImageFile` (`installer_banner_*`) and the heads as its
   `WizardSmallImageFile` (`installer_small_*`), at 100 % and 250 %. All original art, made for the project.
+- **Done 2026-11-30 (stop 74): the llvm-mingw spike (plan step 1, option A) works.** The game builds with
+  llvm-mingw 20260616 (clang 22.1.8, the Rogue Galaxy Recompiled pin, SHA-256 checked) and Ninja, no Visual Studio.
+  kzvu and kzipu stay MSVC static libraries, reached through `kzbridge.dll` (`runtime/kzbridge/`: a C interface built
+  with MSVC; `kzbridge_client.cpp` gives the game kzvu.h's and kzipu.h's functions, so `kzvu_vu1.cpp` and
+  `kzipu_ipu.cpp` are unchanged). Fixes for clang, none of which change the MSVC build: no precompiled header for
+  `register_functions.cpp` (-O0), `_WIN32_WINNT` 0x0A00, the `#pragma comment(lib)` libraries named in CMake, `-static`
+  (libc++ inside the exe), Win32 `ShowCursor` looked up in user32 (raylib has its own), and `init_priority` for the
+  settings window's globals (MinGW runs static constructors in the reverse order, so glow, depth of field, AA and
+  movie saving read the environment before `settings.ini` was applied). **Measured on the playtester's PC (24
+  threads):** clean build 106 s with clang + Ninja against 1476 s with today's MSVC command (Visual Studio generator,
+  so part of the gap is the generator, not the compiler); exe 96 MB against 112 MB. Unattended title runs: same log
+  lines and settings, EE pacing wait about 215 against 200 ms/s (a little more headroom). Playtests play74_msvc (505 s)
+  and play74_clang (135 s), Kalm and a heavy fight: both about 60 presents/s, no crash; the playtester: "felt the
+  same". Logs and scripts in `out\s74` (`self74.ps1`, `play74.ps1`). **Next (agreed with the playtester):** plan step
+  1, the release payload script (`installer\payload`: prebuilt `pcsx2gs.dll`, `kzbridge.dll`, the recompiler, build
+  files, licences) and a clang build from the payload alone. **Not verified:** a whole chapter on the clang build,
+  movies with sound end to end on it (kzipu ran in the intro), a PC without Visual Studio.
 - **Done 2026-11-25 (stop 64, `runtime/widescreen.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`, `runtime/launcher.cpp`):**
   ~~FOV~~. The camera sets its field of view in degrees each frame with 0x40C6A0 (`swc1 $f12, 0x300($a0)`, view
   0x4FAF50, so the word 0x4FB250), now replaced. Seen in play64_1: 73.5 normal camera, 57 / 52 / 45 aiming views,

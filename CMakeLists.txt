@@ -120,6 +120,22 @@ else()
     message(WARNING "No generated_overlays/: run tools/recomp_overlays.py. Bosses that use overlays will not work.")
 endif()
 
+# Stop 74: built by llvm-mingw (not MSVC), the game reaches kzvu and kzipu (MSVC static libraries) through
+# kzbridge.dll, their C interface (runtime/kzbridge). Its import library stands in for both .lib files below.
+if(NOT MSVC)
+    set(DOC_KZBRIDGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/out/kzbridge/Release" CACHE PATH "folder with kzbridge.dll")
+    if(EXISTS "${DOC_KZBRIDGE_DIR}/kzbridge.dll")
+        set(DOC_KZVU_LIB "${DOC_KZBRIDGE_DIR}/kzbridge.lib")
+        set(DOC_KZIPU_LIB "${DOC_KZBRIDGE_DIR}/kzbridge.lib")
+        target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/kzbridge/kzbridge_client.cpp")
+        set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/kzbridge/kzbridge_client.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
+        target_include_directories(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/kzbridge")
+        add_custom_command(TARGET doc_recomp POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DOC_KZBRIDGE_DIR}/kzbridge.dll" "$<TARGET_FILE_DIR:doc_recomp>")
+        message(STATUS "kzvu/kzipu through kzbridge.dll (${DOC_KZBRIDGE_DIR})")
+    endif()
+endif()
+
 # PCSX2's VU1 (microVU) through kzvu (KillzoneRecomp, GPL-3.0+; via PS2Recomp-Fixer). Build it first:
 #   cmake -S external/kzvu -B out/kzvu -DKZVU_PCSX2_DIR=<PCSX2 646df006a4> && cmake --build out/kzvu --config Release
 # (scripts/fetch_pcsx2.ps1 fetches that PCSX2 commit). Without the library the port keeps the VU1 interpreter.
@@ -211,7 +227,8 @@ set_source_files_properties("${DOC_REGISTRY_CPP}" PROPERTIES SKIP_UNITY_BUILD_IN
 if(MSVC)
     set_source_files_properties("${DOC_REGISTRY_CPP}" PROPERTIES COMPILE_OPTIONS "/Od")
 else()
-    set_source_files_properties("${DOC_REGISTRY_CPP}" PROPERTIES COMPILE_OPTIONS "-O0;-g0")
+    # clang refuses a precompiled header built at another optimisation level, so no PCH for this one file.
+    set_source_files_properties("${DOC_REGISTRY_CPP}" PROPERTIES COMPILE_OPTIONS "-O0;-g0" SKIP_PRECOMPILE_HEADERS ON)
 endif()
 
 if(DOC_UNITY_BUILD)
@@ -234,6 +251,14 @@ if(MSVC)
     target_link_libraries(doc_recomp PRIVATE winmm dbghelp)
 else()
     target_compile_options(doc_recomp PRIVATE -msse4.1 -mavx)
+    # MinGW's headers default to an older Windows; the settings window uses Windows 10's per-monitor DPI calls.
+    if(WIN32)
+        target_compile_definitions(doc_recomp PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+        # MinGW ignores #pragma comment(lib, ...): the libraries the runtime names that way, plus the MSVC list below.
+        target_link_libraries(doc_recomp PRIVATE comdlg32 dwmapi dxgi gdiplus ole32 shell32 uxtheme winmm dbghelp)
+        # libc++ and libunwind inside the exe, so it needs no llvm-mingw DLLs next to it.
+        target_link_options(doc_recomp PRIVATE -static)
+    endif()
     target_link_options(doc_recomp PRIVATE "-Wl,--allow-multiple-definition")
 endif()
 

@@ -39,6 +39,15 @@ int64_t ps2tkInputNowMs();
 
 namespace
 {
+    // Windows' ShowCursor, looked up in user32: raylib (linked into the game) has a ShowCursor() of its own, which
+    // MinGW's linker refuses to let replace the import (stop 74, llvm-mingw build).
+    int winShowCursor(BOOL show)
+    {
+        using Fn = int(WINAPI*)(BOOL);
+        static const Fn fn = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "ShowCursor")));
+        return fn ? fn(show) : (show ? 0 : -1);
+    }
+
     int envMode() // 0 off, 1 auto, 2 on
     {
         const char *v = std::getenv("PS2TK_KBM");
@@ -335,7 +344,7 @@ void ps2tkKbmHostTick(void *childHwnd)
         const bool showing = GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING) != 0;
         if (!g_captured || showing)
         {
-            while (ShowCursor(FALSE) >= 0)
+            while (winShowCursor(FALSE) >= 0)
             {
             }
             SetCursor(nullptr);
@@ -345,7 +354,7 @@ void ps2tkKbmHostTick(void *childHwnd)
     else if (g_captured)
     {
         ClipCursor(nullptr);
-        while (ShowCursor(TRUE) < 0)
+        while (winShowCursor(TRUE) < 0)
         {
         }
         g_captured = false;

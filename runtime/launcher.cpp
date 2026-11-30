@@ -359,7 +359,15 @@ namespace
 
     std::string texturesInUse(const Settings &s); // below
 
-    std::vector<std::string> g_setFromFile; // stop 49: the variables apply() set (unset again for a restart)
+    // Stop 74: the settings must be in the environment before any other file's globals read them (dod_pcsx2_gs.cpp's
+    // glow and depth of field do, at start). MSVC runs this file's globals early only because of the link order, and
+    // MinGW runs them in the reverse order, so with GCC/clang this file's two globals get an early priority.
+#if defined(__GNUC__)
+#define PS2TK_EARLY_INIT __attribute__((init_priority(200)))
+#else
+#define PS2TK_EARLY_INIT
+#endif
+    std::vector<std::string> g_setFromFile PS2TK_EARLY_INIT; // stop 49: the variables apply() set (unset again for a restart)
 
     // The settings as PS2TK_* variables; one already set from outside wins.
     void apply(const Settings &s)
@@ -1372,7 +1380,7 @@ namespace
                 useIso(ui.settings.iso);
         }
     };
-    Launcher g_launcher;
+    Launcher g_launcher PS2TK_EARLY_INIT;
 }
 
 // The screen chosen with PS2TK_MONITOR (1-based in the window's order, or a device name), or nullptr for the main
