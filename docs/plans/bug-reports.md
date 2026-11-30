@@ -94,4 +94,10 @@ never go into the repo or public places. So:
    `_report.zip` public and `_pictures_private.zip` private; playtest play70_1 "looked and typed fine"). Agreed in stop 68: the description
    is typed **in the in-game menu** (a text box in the Insert menu's look; needs a pcsx2gs patch for text input and
    the typed characters passed from the window), and the report folder is the replay's `reports\DoC_<date>_<time>`.
-4. The playtester tries it on a known glitch and sends the zip privately; check it shows the glitch.
+4. ~~The playtester tries it on a known glitch and sends the zip privately; check it shows the glitch~~ (done in
+   stop 71: play71_2, the sound loop after a Phoenix Down revive and a blend at a cut, dictated with Wispr Flow;
+   zips right, `_report.zip` without pictures). **Found:** speech-to-text needed a message hook for characters and
+   Ctrl+V (`pcsx2gs_glue.cpp`), and the box got a right-click Cut / Copy / Paste / Select all (patch 0019). A replay
+   has no sound, and a one-field glitch may not be in it: the description carries those.
+5. A way to send the report (playtester, 2026-11-30): for example a "Report on GitHub" button with the issue
+   pre-filled from description.txt and report.txt, an issue template, and how to send the pictures privately.

@@ -210,6 +210,12 @@ Each stage is "done" when it has a checkable result, not just code.
 
 ## Known issues (what the playtester sees)
 
+- **Sound loops after a Phoenix Down revive (stop 71, 2026-11-30, playtester):** in the chapter 1 boss fight
+  (Dragonfly GL), when Vincent dies and a Phoenix Down revives him, a sound starts looping and does not stop. Not
+  yet compared with PCSX2. Report folder `DoC_2026-11-30_11-39-36` (local).
+- **Two shots blended at the cut into the Dragonfly GL intro (stop 71, 2026-11-30, playtester):** like the opening
+  movie before stop 44, for a moment. The F7 replay shows a clean cut (every other field, before the present), so
+  it is a single field or made in the present. Not yet compared with PCSX2.
 - **Fixed 2026-11-05 (patch 0048):** ~~Gameplay controls broken (2026-11-04, playtester).~~ Cause: `sqrt.s` read $f0 instead of its operand (357 sites). Original report: Vincent
   drifts left by himself; the left stick does not move him (Y only starts a
   step animation); shots go straight up whatever the aim; the red reticle
@@ -361,6 +367,26 @@ Each stage is "done" when it has a checkable result, not just code.
   in its first entries (the Config shows only the first); one-sided D-pad glyphs in the tab
   (`tools/kenney_dpad_sides.py`); while the Config is open the prompt cells show their own button (keyboard: the key
   of the action bound to it, page arrows Shift+Tab / Tab); arrow key caps were mojibake (non-ASCII literals).
+- **Done 2026-11-30 (stop 71, `runtime/pcsx2gs/pcsx2gs_glue.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
+  `patches/pcsx2gs/0019`):** ~~bug reports, step 4: a real glitch reported~~ ([plans/bug-reports.md](plans/bug-reports.md)).
+  Playtest play71_1: the playtester dictated with a speech-to-text tool (Wispr Flow) and nothing reached the box, so
+  no report was saved (two F7 replays were). Cause: such tools paste with a Ctrl+V sent in microseconds, which fell
+  between the menu's once-a-field key reads, or type a sentence at once, past raylib's 16 characters a frame. Fix: a
+  `WH_GETMESSAGE` hook on the window's thread takes every `WM_CHAR` (UTF-16 pairs joined) and, on Ctrl+V, reads the
+  clipboard at once (a tool may put its old clipboard back right after); at most 128 characters a host frame go to
+  `pcsx2gs_doc_menu_chars` (its queue holds 512); the menu no longer passes V to ImGui while the hook is on (no
+  double paste). Log: `[menu] typing hook on`. Patch 0019, asked for by the playtester: a right-click menu in the box
+  (Cut, Copy, Paste, Select all, Ctrl shortcuts shown); typing comes back after it with the cursor where the edit left
+  it. Playtest play71_2: a report dictated with Wispr Flow ("It did work"), 2 replays attached:
+  `_report.zip` holds only description.txt, report.txt, settings.ini, last-run.log (no pictures, no user folder);
+  `_pictures_private.zip` the 412 pictures; both pass `testzip`. The replays: one shows Vincent at 0 HP, the Phoenix
+  Down revive and the fight going on, where **the sound starts looping** (new known issue; the replay has no sound,
+  so the description carries it); the other the cut into the Dragonfly GL intro, where the playtester saw **two
+  shots blended** for a moment, and the replay's pictures show a clean cut (they are every other field, grabbed
+  before the present, as found in stop 68). Card unchanged after both runs. **Not verified:** the right-click menu
+  and Ctrl+C / V by the playtester, "Open the reports folder" while fullscreen, controller-only use, leaving items
+  out in a real run, non-ASCII / dead keys. Next in bug reports: a way to send the report (GitHub issue + private
+  pictures), asked for by the playtester.
 - **Done 2026-11-26 (stop 70, `runtime/pcsx2gs/bug_report.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`, `patches/pcsx2gs/0018`):**
   ~~bug reports, step 3: the report window~~ ([plans/bug-reports.md](plans/bug-reports.md)). A sixth Insert menu tab,
   **Report**: a 5-row text box for the description (patch 0018: UI table v7 `text_box` with word wrap and a hint; Esc

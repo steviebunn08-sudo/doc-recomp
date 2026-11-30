@@ -11,7 +11,7 @@ section you need instead of reading them whole.
 | ~~Texture dumping~~ (done, stop 65) | [texture-dumping.md](texture-dumping.md) | Left: frame rate while saving in a level, the Insert switch in game |
 | ~~Rogue Galaxy comparison~~ (done, stop 66) | [rogue-galaxy-comparison.md](rogue-galaxy-comparison.md) | Left: the playtester's look at the new options; the deferred items are listed in the plan |
 | ~~Field of view with widescreen~~ (done, stop 67) | - | Left: the scope seen by eye; see the roadmap's stop 67 entry |
-| Bug reports (step 3 done, stop 70) | [bug-reports.md](bug-reports.md) | Step 4: the playtester reports a known glitch with the Report tab and sends the zips; check the replay shows it |
+| Bug reports (step 4 done, stop 71) | [bug-reports.md](bug-reports.md) | Step 5: a way to send the report (GitHub issue pre-filled, pictures privately) |
 | Installer + launcher | [installer-and-launcher.md](installer-and-launcher.md) | The llvm-mingw spike (option A) |
 | **Weight trim (last, before pre-alpha)** | Below | Only once everything above is done and the game plays through |
 
