@@ -99,5 +99,19 @@ never go into the repo or public places. So:
    zips right, `_report.zip` without pictures). **Found:** speech-to-text needed a message hook for characters and
    Ctrl+V (`pcsx2gs_glue.cpp`), and the box got a right-click Cut / Copy / Paste / Select all (patch 0019). A replay
    has no sound, and a one-field glitch may not be in it: the description carries those.
-5. A way to send the report (playtester, 2026-11-30): for example a "Report on GitHub" button with the issue
-   pre-filled from description.txt and report.txt, an issue template, and how to send the pictures privately.
+5. ~~A way to send the report~~ (done in stop 72: play72_1, a test issue submitted through it; playtester,
+   2026-11-30). **Agreed with Armored Wheels (2026-11-30, stop 72):**
+   - After "Save the report", a **"Report on GitHub"** button opens doc-recomp's own new-issue page in the
+     player's browser, pre-filled: the title is `[Bug] ` and the description's first line (80 characters at most),
+     the body has the description and report.txt (in a fold), and a line asking to drag `_report.zip` in. The URL
+     is kept under 7,500 characters (GitHub refuses long ones): report.txt is cut first, then the description, with
+     a note that the full text is in the zip. The same button opens the report's folder with `_report.zip`
+     selected, so it can be dragged into the issue.
+   - No separate repository: the issues of doc-recomp itself (private for now, so only the owner and people added
+     can file until the repo goes public). The repo's address is one constant in `bug_report.cpp`.
+   - An issue template, `.github/ISSUE_TEMPLATE/bug_report.md`, for reports written by hand: the same prompts,
+     report.txt, the zip, and the rule about pictures.
+   - **"Copy the pictures zip"** (only when there is a pictures zip): puts the zip on the clipboard as a file (it
+     pastes as an attachment) and as its path, with a note to send it **privately** to the developer, never in the
+     issue. No channel is named.
+   - **No automatic upload** (no server, no key in the exe, no game art held anywhere).

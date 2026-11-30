@@ -17,6 +17,9 @@
 // user name. The zips are stored (not compressed: the pictures are JPEG / PNG already), written here without a library.
 // Agreed with Armored Wheels (2026-11-26): a Report tab; every replay and screenshot of this run attached, each can be
 // left out; two zips; a note and an "Open the reports folder" button after saving (the game stays in front).
+// Stop 72 (agreed 2026-11-30): "Report on GitHub" opens doc-recomp's new-issue page pre-filled (the description and
+// report.txt) and the folder with the report zip selected, to drag in; "Copy the pictures zip" puts that zip on the
+// clipboard, to send privately. Nothing is uploaded by the game.
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -24,6 +27,7 @@
 #include <windows.h>
 #include <dxgi.h>
 #include <shellapi.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <cctype>
@@ -66,6 +70,15 @@ namespace
     int g_state = 0; // 0 nothing yet, 1 saving, 2 saved, 3 failed
     std::string g_message;
     fs::path g_lastFolder;
+    // Stop 72: what "Report on GitHub" and "Copy the pictures zip" use, from the last report saved.
+    std::string g_issueDescription, g_issueReport; // LF line ends; the description scrubbed like the texts
+    fs::path g_reportZip, g_picturesZip;            // the pictures zip empty when nothing was attached
+    bool g_issueOpened = false, g_picturesCopied = false;
+
+    // Stop 72: the new-issue page the reports go to (agreed 2026-11-30: doc-recomp's own issues, no other repo).
+    const char *const kIssueRepo = "https://github.com/steviebunn08-sudo/doc-recomp";
+    // GitHub refuses a new-issue link much over 8 KB: the body is cut to fit under this.
+    constexpr size_t kIssueUrlMax = 7500;
 
     std::wstring wide(const std::string &s)
     {
@@ -529,6 +542,7 @@ namespace
         // The text files.
         std::fflush(stderr);
         std::vector<std::pair<std::string, std::string>> texts;
+        std::string issueDescription, issueReport; // for "Report on GitHub" (stop 72)
         {
             std::string d = description;
             while (!d.empty() && (d.back() == ' ' || d.back() == '\n' || d.back() == '\r' || d.back() == '\t'))
@@ -539,8 +553,12 @@ namespace
                 d.erase(0, lineStart + 1); // blank lines before the first words
             texts.emplace_back("description.txt", d.empty() ? std::string("(Left empty in the game: type it here before sending.)\r\n\r\n") + kPrompts
                                                              : crlf(d) + "\r\n");
+            std::erase(d, '\r');
+            issueDescription = scrub(d);
         }
         texts.emplace_back("report.txt", reportText(t, atts, ringSaved, picturesZip));
+        issueReport = texts.back().second;
+        std::erase(issueReport, '\r');
         {
             std::string ini;
             if (readFile(exeDir() / L"settings.ini", ini))
@@ -622,6 +640,11 @@ namespace
         std::lock_guard<std::mutex> lock(g_mutex);
         g_state = 2;
         g_lastFolder = dir;
+        g_issueDescription = issueDescription;
+        g_issueReport = issueReport;
+        g_reportZip = dir / wide(reportZip);
+        g_picturesZip = anyPictures ? dir / wide(picturesZip) : fs::path();
+        g_issueOpened = g_picturesCopied = false;
         g_message = "Saved in reports\\" + folderName + ":\n" + reportZip +
                     " (your words, report.txt, settings and logs: fine for a public GitHub issue)";
         if (anyPictures)
@@ -696,4 +719,178 @@ void ps2tkReportOpenFolder()
     std::error_code ec;
     fs::create_directories(dir, ec);
     ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+// --- stop 72: sending the report (docs/plans/bug-reports.md, step 5) ----------------------------------------------
+
+namespace
+{
+    std::string urlEncode(const std::string &s)
+    {
+        static const char hex[] = "0123456789ABCDEF";
+        std::string out;
+        out.reserve(s.size() * 3);
+        for (const unsigned char c : s)
+            if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
+                out += static_cast<char>(c);
+            else
+            {
+                out += '%';
+                out += hex[c >> 4];
+                out += hex[c & 15];
+            }
+        return out;
+    }
+    // s cut to at most n bytes, not inside a UTF-8 character.
+    std::string cutUtf8(const std::string &s, size_t n)
+    {
+        if (s.size() <= n)
+            return s;
+        while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0u) == 0x80u)
+            --n;
+        return s.substr(0, n);
+    }
+    // "[Bug] " and the description's first line, 80 bytes at most.
+    std::string issueTitle(const std::string &description)
+    {
+        std::string line = description.substr(0, description.find('\n'));
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\t'))
+            line.pop_back();
+        if (line.empty())
+            return "[Bug] (no description typed)";
+        const std::string cut = cutUtf8(line, 80);
+        return "[Bug] " + cut + (cut.size() < line.size() ? "..." : "");
+    }
+    std::string issueBody(const std::string &description, bool descriptionCut, const std::string &report,
+                          bool reportCut, const std::string &reportZip)
+    {
+        std::string b = "### What happened (in the player's words)\n\n";
+        b += description.empty() ? std::string("(Left empty in the game.)") : description;
+        if (descriptionCut)
+            b += "\n\n(Cut here to fit the link: the whole text is description.txt in the zip.)";
+        b += "\n\n<details><summary>report.txt (build, Windows, graphics card, settings)</summary>\n\n```\n" + report;
+        if (reportCut)
+            b += "\n(Cut here to fit the link: the whole report.txt is in the zip.)";
+        b += "\n```\n</details>\n\n### Files\n\nDrag **" + reportZip +
+             "** into this box (the game opened its folder with it selected): it has the settings and the logs.\n\n"
+             "The pictures zip (`_pictures_private.zip`) is the game's own art: **never attach it here**, send it "
+             "privately to the developer.\n";
+        return b;
+    }
+    std::string issueUrl(std::string description, std::string report, const std::string &reportZip)
+    {
+        const std::string title = urlEncode(issueTitle(description));
+        bool descriptionCut = false, reportCut = false;
+        for (;;)
+        {
+            const std::string url = std::string(kIssueRepo) + "/issues/new?labels=bug&title=" + title + "&body=" +
+                                    urlEncode(issueBody(description, descriptionCut, report, reportCut, reportZip));
+            if (url.size() <= kIssueUrlMax || (report.empty() && description.empty()))
+                return url;
+            // An encoded byte is 1 to 3 characters: cut a third of the overshoot (and some), report.txt first.
+            const size_t cut = std::max<size_t>((url.size() - kIssueUrlMax) / 3u, 64u);
+            std::string &from = report.empty() ? description : report;
+            (report.empty() ? descriptionCut : reportCut) = true;
+            from = cutUtf8(from, from.size() > cut ? from.size() - cut : 0u);
+        }
+    }
+    bool copyToClipboard(const fs::path &file)
+    {
+        // The file itself (paste in a chat or Explorer attaches or copies it) and its path as text.
+        const std::wstring path = file.wstring();
+        const size_t dropBytes = sizeof(DROPFILES) + (path.size() + 2u) * sizeof(wchar_t);
+        HGLOBAL drop = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, dropBytes);
+        HGLOBAL text = GlobalAlloc(GMEM_MOVEABLE, (path.size() + 1u) * sizeof(wchar_t));
+        if (!drop || !text)
+        {
+            if (drop)
+                GlobalFree(drop);
+            if (text)
+                GlobalFree(text);
+            return false;
+        }
+        auto *df = static_cast<DROPFILES *>(GlobalLock(drop));
+        df->pFiles = sizeof(DROPFILES);
+        df->fWide = TRUE;
+        std::memcpy(reinterpret_cast<char *>(df) + sizeof(DROPFILES), path.c_str(), path.size() * sizeof(wchar_t));
+        GlobalUnlock(drop);
+        std::memcpy(GlobalLock(text), path.c_str(), (path.size() + 1u) * sizeof(wchar_t));
+        GlobalUnlock(text);
+        // The game's window owns the clipboard when it is in front (a null owner may make SetClipboardData fail).
+        HWND owner = GetForegroundWindow();
+        DWORD pid = 0;
+        if (owner)
+            GetWindowThreadProcessId(owner, &pid);
+        bool ok = false;
+        for (int i = 0; i < 10 && !ok; ++i) // another program may hold it a moment
+        {
+            ok = OpenClipboard(pid == GetCurrentProcessId() ? owner : nullptr) != 0;
+            if (!ok)
+                Sleep(20);
+        }
+        if (!ok)
+        {
+            GlobalFree(drop);
+            GlobalFree(text);
+            return false;
+        }
+        EmptyClipboard();
+        const bool dropSet = SetClipboardData(CF_HDROP, drop) != nullptr;
+        const bool textSet = SetClipboardData(CF_UNICODETEXT, text) != nullptr;
+        CloseClipboard();
+        if (!dropSet)
+            GlobalFree(drop);
+        if (!textSet)
+            GlobalFree(text);
+        return dropSet || textSet;
+    }
+}
+
+// True once a report is saved and it has a pictures zip.
+bool ps2tkReportHasPictures()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_state == 2 && !g_picturesZip.empty();
+}
+// "Report on GitHub": the report's folder with its zip selected, then the new-issue page pre-filled.
+void ps2tkReportOnGitHub()
+{
+    std::string description, report;
+    fs::path zip;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (g_state != 2)
+            return;
+        description = g_issueDescription;
+        report = g_issueReport;
+        zip = g_reportZip;
+        g_issueOpened = true;
+    }
+    const std::string url = issueUrl(description, report, narrow(zip.filename().wstring()));
+    const std::wstring select = L"/select,\"" + zip.wstring() + L"\"";
+    ShellExecuteW(nullptr, L"open", L"explorer.exe", select.c_str(), nullptr, SW_SHOWNORMAL);
+    const auto r = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide(url).c_str(), nullptr, nullptr,
+                                                           SW_SHOWNORMAL));
+    std::fprintf(stderr, "[report] new GitHub issue opened in the browser (%zu-character link)%s\n", url.size(),
+                 r > 32 ? "" : ": ShellExecute failed");
+}
+// "Copy the pictures zip": the file and its path on the clipboard. False when it could not.
+bool ps2tkReportCopyPictures()
+{
+    fs::path zip;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        zip = g_picturesZip;
+    }
+    const bool ok = !zip.empty() && copyToClipboard(zip);
+    std::fprintf(stderr, "[report] pictures zip %s the clipboard\n", ok ? "copied to" : "could not be copied to");
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_picturesCopied = ok;
+    return ok;
+}
+// What the two buttons did since the report was saved: bit 0 the issue opened, bit 1 the pictures zip copied.
+int ps2tkReportSent()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return (g_issueOpened ? 1 : 0) | (g_picturesCopied ? 2 : 0);
 }

@@ -106,6 +106,10 @@ bool ps2tkReportHasReplay();
 bool ps2tkReportStart(const std::string &description);
 int ps2tkReportStatus(std::string &text);
 void ps2tkReportOpenFolder();
+bool ps2tkReportHasPictures();               // bug_report.cpp (stop 72): sending the report
+void ps2tkReportOnGitHub();
+bool ps2tkReportCopyPictures();
+int ps2tkReportSent();
 
 namespace
 {
@@ -626,7 +630,16 @@ namespace
         "port's build, Windows, your CPU, memory and graphics card) and the settings and logs: it can go into a public "
         "GitHub issue. The \"pictures_private\" zip has the replays saved with F7 or \"Save the last 5 seconds\" and "
         "the F10 screenshots of this run (if there is no replay yet, the 5 seconds before this menu opened): they are "
-        "the game's own art, so send that one privately, for example in a Discord message.";
+        "the game's own art, so send that one privately to the developer. Then the buttons under \"Send the report\" help send "
+        "both.";
+    const char *const kHelpGitHub =
+        "Opens a new bug report on the port's GitHub page in your browser, already filled in with your words and "
+        "report.txt, and opens the report's folder with the report zip selected.\n\nCheck the text, drag the report "
+        "zip into the box, then Submit. You need a GitHub account (free). The pictures zip never goes there.";
+    const char *const kHelpCopyPictures =
+        "Puts the pictures zip on the clipboard: paste it into a private message to the developer to attach it, or "
+        "paste it as text to get where it is.\n\nIt has the replays and screenshots, which are the game's own art: "
+        "send it privately, never in the public GitHub issue.";
     const char *const kDescriptionHint =
         "What happened? (what you saw or heard)\n"
         "What were you doing just before? (where, what you pressed)\n"
@@ -743,6 +756,37 @@ namespace
             inHand(ui, "Open the reports folder",
                    "Opens the report's folder in Explorer (the game stays open behind it). Send the report zip, and "
                    "the pictures zip privately.");
+            // Stop 72: sending it (agreed 2026-11-30): a GitHub issue for the words and the report zip, the
+            // pictures privately. Nothing is uploaded by the game.
+            ui->spacing();
+            ui->separator_text("Send the report");
+            const int sent = ps2tkReportSent();
+            if (g_focusRow == g_row++)
+            {
+                ui->focus_next();
+                g_focusRow = -1;
+            }
+            if (ui->wide_button("Report on GitHub###reportgithub", 0.0f))
+                ps2tkReportOnGitHub();
+            inHand(ui, "Report on GitHub", kHelpGitHub);
+            if (sent & 1)
+                ui->note("Opened in your browser: check the text, drag the report zip from the folder into the box, "
+                         "then Submit. (Needs a GitHub account; Alt+Tab if the browser is behind the game.)");
+            if (ps2tkReportHasPictures())
+            {
+                if (g_focusRow == g_row++)
+                {
+                    ui->focus_next();
+                    g_focusRow = -1;
+                }
+                if (ui->wide_button("Copy the pictures zip###copypictures", 0.0f))
+                    ps2tkReportCopyPictures();
+                inHand(ui, "Copy the pictures zip", kHelpCopyPictures);
+                ui->note((sent & 2) ? "Copied: paste it into a private message to the developer (it attaches the "
+                                      "zip), or paste its path as text."
+                                    : "The pictures zip is the game's own art: send it privately to the developer, "
+                                      "never in the GitHub issue.");
+            }
         }
     }
 

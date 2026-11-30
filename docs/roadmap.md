@@ -323,8 +323,8 @@ Each stage is "done" when it has a checkable result, not just code.
 - **Next (playtester's order, 2026-11-21, after stop 63; updated 2026-11-24), each in its own fresh session:** ~~FOV~~
   and ~~depth of field~~ (both done in stop 64, below; plan: [plans/fov-and-depth-of-field.md](plans/fov-and-depth-of-field.md));
   then ~~texture dumping~~ (done in stop 65, below); then ~~the Rogue Galaxy settings comparison~~ (done in stop 66,
-  below; [plans/rogue-galaxy-comparison.md](plans/rogue-galaxy-comparison.md)); then bug reports
-  ([plans/bug-reports.md](plans/bug-reports.md), its step 1 done in stop 66); then **an installer and a proper launcher exe** (below).
+  below; [plans/rogue-galaxy-comparison.md](plans/rogue-galaxy-comparison.md)); then ~~bug reports~~
+  ([plans/bug-reports.md](plans/bug-reports.md), steps 1-5 done in stops 66-72); then **an installer and a proper launcher exe** (below).
 - **Planned (Armored Wheels, 2026-11-24), after the Rogue Galaxy comparison: an installer and a proper exe that
   needs no PowerShell.** Today setup and build run through `scripts\setup_windows.ps1` and the other `.ps1` scripts.
   Players should get a normal Windows installer (or the small builder from item 8) and a real `.exe` that does the
@@ -387,6 +387,22 @@ Each stage is "done" when it has a checkable result, not just code.
   and Ctrl+C / V by the playtester, "Open the reports folder" while fullscreen, controller-only use, leaving items
   out in a real run, non-ASCII / dead keys. Next in bug reports: a way to send the report (GitHub issue + private
   pictures), asked for by the playtester.
+- **Done 2026-11-30 (stop 72, `runtime/pcsx2gs/bug_report.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`,
+  `.github/ISSUE_TEMPLATE/bug_report.md`):** ~~bug reports, step 5: a way to send the report~~
+  ([plans/bug-reports.md](plans/bug-reports.md)). Agreed with the playtester: doc-recomp's own issues (no separate
+  repo; private for now, so only the owner and people added can file until it goes public), the pictures sent
+  "privately" with no channel named, no automatic upload. After "Save the report", a "Send the report" section:
+  **Report on GitHub** opens `<repo>/issues/new` pre-filled (title `[Bug] ` + the description's first line, 80 bytes;
+  body the description, report.txt in a `<details>` fold, a line to drag the zip in and the rule about pictures; the
+  link kept under 7,500 characters by cutting report.txt first, then the description, each with a note) and opens
+  Explorer with `_report.zip` selected; **Copy the pictures zip** puts the zip on the clipboard as a file (CF_HDROP,
+  pastes as an attachment) and as its path (text). The repo's address is `kIssueRepo` in `bug_report.cpp`. An issue
+  template for hand-written reports. Log: `[report] new GitHub issue opened in the browser (<n>-character link)`,
+  `[report] pictures zip copied to the clipboard`. Playtest play72_1: report saved (1 replay, 210 pictures),
+  pictures zip copied, the issue page opened (a 2,576-character link) and the playtester submitted the test issue;
+  `_report.zip` text only. Card unchanged before the run. **Not verified:** whether the browser comes up over the
+  game in fullscreen, a description long enough to be cut, controller-only use of the buttons, the template seen on
+  GitHub.
 - **Done 2026-11-26 (stop 70, `runtime/pcsx2gs/bug_report.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`, `patches/pcsx2gs/0018`):**
   ~~bug reports, step 3: the report window~~ ([plans/bug-reports.md](plans/bug-reports.md)). A sixth Insert menu tab,
   **Report**: a 5-row text box for the description (patch 0018: UI table v7 `text_box` with word wrap and a hint; Esc
