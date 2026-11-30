@@ -1,0 +1,107 @@
+Stop 71 (2026-11-30), ours (doc-recomp; written by Claude, an AI; playtested by Armored Wheels). GPL-3.0 like PCSX2.
+The bug report's text box (patch 0018) gets the right-click menu of any Windows text box: Cut, Copy, Paste and
+Select all, with their Ctrl shortcuts shown. The popup takes the typing away; after Cut, Paste or Select all the
+typing comes back the next frame with the cursor or selection where the edit left it (InputTextReactivateId and a
+reload of the edited buffer). Paste keeps LF for CR LF and a space for a tab, and never cuts a character in two at
+the end of a full box. Clipboard through ImGui's own Win32 functions.
+
+diff --git a/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp b/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp
+index 0bd7db8..d823399 100644
+--- a/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp
++++ b/third_party/src/pcsx2gs/pcsx2-gs/compat/HostStubs.cpp
+@@ -785,6 +785,71 @@ namespace
+     {
+         return (data->EventChar == '\n' && g_textBoxSwallowEnter) ? 1 : 0;
+     }
++    // [doc-recomp] patch 0019: the text box's right-click menu (Cut, Copy, Paste, Select all, as in any Windows text
++    // box). Its popup takes the typing away; after Cut, Paste or Select all it comes back the next frame with the
++    // cursor or selection where the edit left it (InputTextReactivateId plus a reload of the edited buffer).
++    ImGuiID g_textBoxResume = 0;
++    int g_textBoxResumeStart = 0, g_textBoxResumeEnd = 0;
++    bool TextBoxEditMenu(ImGuiID boxId, char *buf, int size)
++    {
++        if (!ImGui::BeginPopupContextItem("##edit"))
++            return false;
++        const int len = static_cast<int>(std::strlen(buf));
++        int a = len, b = len;
++        ImGuiInputTextState *state = ImGui::GetInputTextState(boxId);
++        if (state && state->TextLen == len && std::memcmp(state->GetText(), buf, static_cast<size_t>(len)) == 0)
++        {
++            a = std::clamp(state->GetSelectionStart(), 0, len);
++            b = std::clamp(state->GetSelectionEnd(), 0, len);
++            if (a > b)
++                std::swap(a, b);
++            if (a == b)
++                a = b = std::clamp(state->GetCursorPos(), 0, len);
++        }
++        const char *clip = ImGui::GetClipboardText();
++        const std::string pasted = clip ? std::string(clip) : std::string();
++        bool changed = false;
++        int resumeStart = -1, resumeEnd = -1;
++        if (ImGui::MenuItem("Cut", "Ctrl+X", false, a < b))
++        {
++            ImGui::SetClipboardText(std::string(buf + a, buf + b).c_str());
++            std::memmove(buf + a, buf + b, static_cast<size_t>(len - b + 1));
++            changed = true;
++            resumeStart = resumeEnd = a;
++        }
++        if (ImGui::MenuItem("Copy", "Ctrl+C", false, a < b))
++            ImGui::SetClipboardText(std::string(buf + a, buf + b).c_str());
++        if (ImGui::MenuItem("Paste", "Ctrl+V", false, !pasted.empty()))
++        {
++            std::string text;
++            for (char c : pasted) // Windows' new lines are CR LF; the box keeps LF, as when typed
++                if (c != '\r')
++                    text.push_back(c == '\t' ? ' ' : c);
++            const int room = size - 1 - (len - (b - a));
++            int n = std::min(static_cast<int>(text.size()), std::max(room, 0));
++            while (n > 0 && n < static_cast<int>(text.size()) && (static_cast<unsigned char>(text[n]) & 0xC0u) == 0x80u)
++                --n; // never cut a character in two
++            std::memmove(buf + a + n, buf + b, static_cast<size_t>(len - b + 1));
++            std::memcpy(buf + a, text.data(), static_cast<size_t>(n));
++            changed = true;
++            resumeStart = resumeEnd = a + n;
++        }
++        ImGui::Separator();
++        if (ImGui::MenuItem("Select all", "Ctrl+A", false, len > 0))
++        {
++            resumeStart = 0;
++            resumeEnd = len;
++        }
++        ImGui::EndPopup();
++        if (resumeStart >= 0)
++        {
++            g_textBoxResume = boxId;
++            g_textBoxResumeStart = resumeStart;
++            g_textBoxResumeEnd = resumeEnd;
++        }
++        return changed;
++    }
++
+     int UiTextBox(const char *id, char *buf, int size, float rows, const char *hint, uint32_t flags)
+     {
+         if (!id || !buf || size <= 1)
+@@ -803,10 +868,22 @@ namespace
+         const float width = ImGui::GetContentRegionAvail().x;
+         const float height = ImGui::GetTextLineHeight() * std::max(1.0f, rows) + style.FramePadding.y * 2.0f;
+         const ImVec2 at = ImGui::GetCursorScreenPos();
+-        const bool changed = ImGui::InputTextMultiline("##box", buf, static_cast<size_t>(size), ImVec2(width, height),
++        if (g_textBoxResume == boxId) // patch 0019: back to typing after the right-click menu
++        {
++            g_textBoxResume = 0;
++            if (ImGuiInputTextState *state = &g.InputTextState; state->ID == boxId)
++            {
++                state->WantReloadUserBuf = true;
++                state->ReloadSelectionStart = g_textBoxResumeStart;
++                state->ReloadSelectionEnd = g_textBoxResumeEnd;
++            }
++            g.InputTextReactivateId = boxId;
++        }
++        bool changed = ImGui::InputTextMultiline("##box", buf, static_cast<size_t>(size), ImVec2(width, height),
+                                                        ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_CallbackCharFilter,
+                                                        TextBoxFilter);
+         const bool typing = ImGui::IsItemActive();
++        changed = TextBoxEditMenu(boxId, buf, size) || changed; // patch 0019
+         // The keyboard / controller focus without typing (focus_next would start the typing at once).
+         if ((flags & PCSX2GS_TEXT_BOX_FOCUS) && !typing)
+         {

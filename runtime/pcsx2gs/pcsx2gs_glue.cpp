@@ -240,19 +240,113 @@ std::vector<std::string> ps2tkScreenshotsTaken()
 // queues the game window's characters (WM_CHAR, so the keyboard layout and dead keys are Windows' own) at each
 // PollInputEvents, which runs right after the host tick, and empties the queue at the next one.
 extern "C" int GetCharPressed(void);
+extern "C" void *GetWindowHandle(void); // raylib: the game window's HWND
 extern std::atomic<bool> g_ps2tkMenuOpen; // stall_watchdog.cpp
 namespace
 {
+    // Stop 71: speech-to-text tools (the playtester's Wispr Flow) paste with a Ctrl+V sent in a few microseconds, and
+    // other tools type a whole sentence at once. The menu reads its keys once a field (a quick Ctrl+V falls between
+    // two reads), and raylib keeps 16 characters a frame. So a message hook on the window's thread takes every
+    // WM_CHAR, and on Ctrl+V reads the clipboard at once, as any Windows text box does (a tool may put its old
+    // clipboard back right after). The characters go to the menu at most 128 a host frame (pcsx2gs queues 512).
+    std::mutex g_typedMutex;
+    std::vector<uint32_t> g_typed;
+    uint32_t g_typedHigh = 0; // a UTF-16 high surrogate waiting for its low half
+    HHOOK g_typedHook = nullptr;
+    std::atomic<bool> g_typedHooked{false};
+
+    void pushTyped(uint32_t c) // under g_typedMutex
+    {
+        if (c >= 0xD800u && c <= 0xDBFFu)
+        {
+            g_typedHigh = c;
+            return;
+        }
+        if (c >= 0xDC00u && c <= 0xDFFFu)
+        {
+            if (g_typedHigh)
+                c = 0x10000u + ((g_typedHigh - 0xD800u) << 10) + (c - 0xDC00u);
+            g_typedHigh = 0;
+            if (c < 0x10000u)
+                return;
+        }
+        else
+            g_typedHigh = 0;
+        if (c == 0x7Fu || (c < 0x20u && c != 0x0Au))
+            return; // Enter, Backspace, Tab, Esc and Ctrl+letters are keys, not text
+        if (g_typed.size() < 16384u)
+            g_typed.push_back(c);
+    }
+
+    void pasteClipboard()
+    {
+        bool open = false;
+        for (int i = 0; i < 5 && !(open = OpenClipboard(nullptr) != FALSE); ++i)
+            Sleep(2); // the tool that set it may still hold it
+        if (!open)
+            return;
+        if (HANDLE h = GetClipboardData(CF_UNICODETEXT))
+            if (const wchar_t *text = static_cast<const wchar_t *>(GlobalLock(h)))
+            {
+                std::lock_guard<std::mutex> lock(g_typedMutex);
+                for (const wchar_t *c = text; *c; ++c)
+                    if (*c != L'\r') // CR LF -> LF
+                        pushTyped(*c == L'\t' ? 0x20u : static_cast<uint32_t>(*c));
+                GlobalUnlock(h);
+            }
+        CloseClipboard();
+    }
+
+    LRESULT CALLBACK typedHook(int code, WPARAM removed, LPARAM lp)
+    {
+        if (code == HC_ACTION && removed == PM_REMOVE && g_ps2tkMenuOpen.load(std::memory_order_relaxed))
+        {
+            const MSG &m = *reinterpret_cast<const MSG *>(lp);
+            if (m.message == WM_CHAR)
+            {
+                std::lock_guard<std::mutex> lock(g_typedMutex);
+                pushTyped(static_cast<uint32_t>(m.wParam));
+            }
+            else if (m.message == WM_KEYDOWN && m.wParam == 'V' && (GetKeyState(VK_CONTROL) & 0x8000) &&
+                     !(GetKeyState(VK_MENU) & 0x8000)) // the key state as of this message, however quick
+                pasteClipboard();
+        }
+        return CallNextHookEx(g_typedHook, code, removed, lp);
+    }
+
     void forwardMenuChars()
     {
-        uint32_t chars[32];
+        if (!g_typedHook)
+            if (HWND window = static_cast<HWND>(GetWindowHandle()))
+            {
+                g_typedHook = SetWindowsHookExW(WH_GETMESSAGE, typedHook, nullptr, GetWindowThreadProcessId(window, nullptr));
+                g_typedHooked.store(g_typedHook != nullptr);
+                std::fprintf(stderr, "[menu] typing hook %s\n", g_typedHook ? "on" : "failed: raylib's characters only");
+            }
+        uint32_t chars[128];
         uint32_t n = 0;
-        for (int c = GetCharPressed(); c > 0 && n < 32u; c = GetCharPressed())
-            chars[n++] = static_cast<uint32_t>(c);
+        if (!g_typedHooked.load())
+        {
+            for (int c = GetCharPressed(); c > 0 && n < 32u; c = GetCharPressed())
+                chars[n++] = static_cast<uint32_t>(c);
+        }
+        else
+        {
+            while (GetCharPressed() > 0) {} // the hook has them
+            std::lock_guard<std::mutex> lock(g_typedMutex);
+            if (!g_ps2tkMenuOpen.load(std::memory_order_relaxed))
+                g_typed.clear();
+            n = static_cast<uint32_t>(std::min<size_t>(g_typed.size(), 128u));
+            std::copy(g_typed.begin(), g_typed.begin() + n, chars);
+            g_typed.erase(g_typed.begin(), g_typed.begin() + n);
+        }
         if (n && g_ps2tkMenuOpen.load(std::memory_order_relaxed))
             dodpcsx2::menuChars(chars, n);
     }
 }
+
+// Stop 71: true when the hook pastes Ctrl+V itself (the menu then keeps V away from ImGui, which would paste again).
+bool ps2tkMenuPasteHooked() { return g_typedHooked.load(); }
 
 // Stop 68: a note at the top left for a few seconds from any thread (the bug-report replay, bug_replay.cpp), shown
 // by the next host frame like the screenshot's.

@@ -1039,6 +1039,7 @@ void ps2tkMenuDisplaySwitched(int display)
 
 // Game thread, at every vertical blank after the field went to the GS: opens the menu on Insert and holds the game
 // here until it is closed. True when it was open.
+bool ps2tkMenuPasteHooked(); // pcsx2gs_glue.cpp (stop 71)
 bool ps2tkMenuVsync(const GSRegisters &regs)
 {
     static const bool enabled = [] {
@@ -1098,7 +1099,7 @@ bool ps2tkMenuVsync(const GSRegisters &regs)
             {
                 if (held('A')) keys |= PCSX2GS_KEY_A;
                 if (held('C')) keys |= PCSX2GS_KEY_C;
-                if (held('V')) keys |= PCSX2GS_KEY_V;
+                if (held('V') && !ps2tkMenuPasteHooked()) keys |= PCSX2GS_KEY_V; // stop 71: the hook pastes (glue)
                 if (held('X')) keys |= PCSX2GS_KEY_X;
                 if (held('Z')) keys |= PCSX2GS_KEY_Z;
                 if (held('Y')) keys |= PCSX2GS_KEY_Y;
