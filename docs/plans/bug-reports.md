@@ -89,7 +89,9 @@ never go into the repo or public places. So:
    Insert menu is open. **Found:** the pictures are the GS's output before the present, every other field, so a
    flicker made in the present (or the movie weave), or one field long, may not show in them (play68_4: an F7 save
    over the opening frames, where the playtester sees a flicker in every run, did not show it).
-3. The "Report a problem" item and window (Insert menu), `report.txt`, the zip. Agreed in stop 68: the description
+3. ~~The "Report a problem" item and window (Insert menu), `report.txt`, the zip~~ (done in stop 70, the Insert
+   menu's Report tab: `runtime/pcsx2gs/bug_report.cpp`, `ingame_menu.cpp`, `patches/pcsx2gs/0018`; two zips,
+   `_report.zip` public and `_pictures_private.zip` private; playtest play70_1 "looked and typed fine"). Agreed in stop 68: the description
    is typed **in the in-game menu** (a text box in the Insert menu's look; needs a pcsx2gs patch for text input and
    the typed characters passed from the window), and the report folder is the replay's `reports\DoC_<date>_<time>`.
 4. The playtester tries it on a known glitch and sends the zip privately; check it shows the glitch.

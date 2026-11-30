@@ -361,6 +361,21 @@ Each stage is "done" when it has a checkable result, not just code.
   in its first entries (the Config shows only the first); one-sided D-pad glyphs in the tab
   (`tools/kenney_dpad_sides.py`); while the Config is open the prompt cells show their own button (keyboard: the key
   of the action bound to it, page arrows Shift+Tab / Tab); arrow key caps were mojibake (non-ASCII literals).
+- **Done 2026-11-26 (stop 70, `runtime/pcsx2gs/bug_report.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`, `patches/pcsx2gs/0018`):**
+  ~~bug reports, step 3: the report window~~ ([plans/bug-reports.md](plans/bug-reports.md)). A sixth Insert menu tab,
+  **Report**: a 5-row text box for the description (patch 0018: UI table v7 `text_box` with word wrap and a hint; Esc
+  or back stops typing without ImGui's revert; the Enter that starts typing gives no newline; while typing, Q / E /
+  Esc / back are the box's, not the menu's; the typed characters come from raylib's `GetCharPressed` through
+  `pcsx2gs_doc_menu_chars`), the list of every replay and F10 screenshot of this run, each can be left out (with no
+  replay yet, the 5 s before the menu opened are saved from the ring), and "Save the report": `reports\DoC_<date>_<time>`
+  with `description.txt`, `report.txt` (build = exe time, Windows, CPU, RAM, DXGI GPUs and driver, screens, run time,
+  the `PS2TK_` / `DOD_` switches set; the user folder scrubbed), `settings.ini`, `last-run.log` / `.prev.log`, and two
+  stored zips (own writer): `_report.zip` (public, no pictures) and `_pictures_private.zip`. Waits up to 15 s for a
+  replay still being saved. Then a note and "Open the reports folder". An empty box warns first. Tested by scripted
+  key runs (`out\s70\self70.ps1`, SendInput; zips pass Python's `testzip`) and playtest play70_1 (F7 in the menu, 1
+  replay attached): "looked and typed fine", folder as expected; card unchanged. **Not verified:** controller-only
+  use, mouse clicks in the box, clipboard, non-ASCII / dead keys, compact layout, the "Open the reports folder" button
+  and fullscreen focus, long attached lists (more than 6). Next: step 4, a real glitch reported and checked.
 - **Done 2026-11-26 (stop 69, `patches/pcsx2gs/0017`): ~~a short flicker in the opening frames~~** (found in stop 68).
   The SQUARE ENIX logos (SMODE2 frame mode; each field the game copies its back buffer at FBP 0xE0 to the displayed one
   at 0x70 with sprites sampling 449 lines into 448) came out of PCSX2's GS one PS2 line lower on some fields (3 px at
