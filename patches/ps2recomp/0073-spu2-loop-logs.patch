@@ -1,0 +1,241 @@
+ps2-recomp-toolkit patch 0073 (Dirge of Cerberus stop 73, 2026-11-30; ours, written by Claude, an AI). GPL-3.0.
+SPU2 diagnostics for sound that loops: PS2TK_SPU2_VOICE_LOG=1 logs every key on (registers, and how the sample ends:
+end flags 1 stops, 3 repeats) and key off per voice, and a voice that keeps repeating (4, 8, 16... loops since its key
+on). PS2TK_SPU2_STREAM_LOG=1 hashes each 1 KB the AutoDMA stream pulls and reports once a second per core how much
+replays sound already played and how far back (a lag of under ~64 pulls is the ring buffer coming round because the
+feeder fell behind; a long lag is the same song played again), plus the blocks the driver queued. Off by default.
+
+diff --git a/ps2xIOP/src/emulator/core/iop_spu2.cpp b/ps2xIOP/src/emulator/core/iop_spu2.cpp
+index 86eb86e..45a56bc 100644
+--- a/ps2xIOP/src/emulator/core/iop_spu2.cpp
++++ b/ps2xIOP/src/emulator/core/iop_spu2.cpp
+@@ -9,6 +9,7 @@
+ #include <map>
+ #include <mutex>
+ #include <string>
++#include <unordered_map>
+ #include <utility>
+ 
+ namespace ps2x::iop
+@@ -282,6 +283,101 @@ namespace ps2x::iop::detail
+             std::fprintf(stderr, "\n");
+         }
+ 
++        // [DoD] PS2TK_SPU2_VOICE_LOG=1 (stop 72): every key on / key off and every voice that keeps looping, on stderr.
++        bool voiceLogOn()
++        {
++            static const bool on = []() { const char *v = std::getenv("PS2TK_SPU2_VOICE_LOG"); return v && v[0] == '1'; }();
++            return on;
++        }
++
++        // [DoD] PS2TK_SPU2_STREAM_LOG=1 (stop 73): once a second per core, how much of the AutoDMA stream (music,
++        // movie sound) replays a 1 KB stretch already played (the feeder fell behind and the ring buffer came round
++        // again), how far back, and how many blocks the driver queued.
++        bool streamLogOn()
++        {
++            static const bool on = []() { const char *v = std::getenv("PS2TK_SPU2_STREAM_LOG"); return v && v[0] == '1'; }();
++            return on;
++        }
++
++        struct StreamLogCore
++        {
++            std::unordered_map<uint64_t, uint32_t> seen; // hash of a 1 KB pull -> pull index
++            uint32_t pulls = 0u, windowPulls = 0u, repeats = 0u, quiet = 0u, short_ = 0u, starts = 0u;
++            uint32_t lagMin = ~0u, lagMax = 0u, startBytes = 0u, startLo = ~0u, startHi = 0u, srcLo = ~0u, srcHi = 0u;
++            uint32_t runRepeats = 0u, nextReport = 48000u, heartbeat = 0u;
++        };
++
++        StreamLogCore g_streamLog[2];
++
++        void streamLogStart(int core, uint32_t iopAddress, uint32_t bytes, uint32_t)
++        {
++            StreamLogCore &s = g_streamLog[core];
++            ++s.starts;
++            s.startBytes = bytes;
++            s.startLo = std::min(s.startLo, iopAddress);
++            s.startHi = std::max(s.startHi, iopAddress);
++        }
++
++        void streamLogPull(int core, const uint8_t *data, uint32_t filled, uint32_t src, uint32_t sample)
++        {
++            StreamLogCore &s = g_streamLog[core];
++            ++s.pulls;
++            ++s.windowPulls;
++            if (filled != 0u)
++            {
++                s.srcLo = std::min(s.srcLo, src);
++                s.srcHi = std::max(s.srcHi, src);
++            }
++            if (filled < 0x400u)
++                ++s.short_;
++            bool loud = false;
++            uint64_t h = 1469598103934665603ull;
++            for (uint32_t i = 0; i < 0x400u; i += 2u)
++            {
++                int16_t v;
++                std::memcpy(&v, data + i, 2u);
++                if (v > 64 || v < -64)
++                    loud = true;
++                h = (h ^ static_cast<uint16_t>(v)) * 1099511628211ull;
++            }
++            if (!loud)
++                ++s.quiet;
++            else
++            {
++                auto it = s.seen.find(h);
++                if (it != s.seen.end())
++                {
++                    const uint32_t lag = s.pulls - it->second;
++                    ++s.repeats;
++                    ++s.runRepeats;
++                    s.lagMin = std::min(s.lagMin, lag);
++                    s.lagMax = std::max(s.lagMax, lag);
++                }
++                else
++                    s.runRepeats = 0u;
++                if (s.seen.size() > 200000u)
++                    s.seen.clear();
++                s.seen[h] = s.pulls;
++            }
++            if (sample < s.nextReport)
++                return;
++            s.nextReport = sample + 48000u;
++            ++s.heartbeat;
++            if (s.repeats != 0u || s.short_ != 0u || (s.heartbeat % 10u) == 0u)
++                std::fprintf(stderr,
++                             "[spu2-stream] %.1f s core %d: %u pulls, %u replay earlier sound (lag %u..%u pulls of 256 "
++                             "samples, %u in a row now), %u quiet, %u short; driver queued %u blocks of %u at "
++                             "%05X..%05X, read %05X..%05X\n",
++                             sample / 48000.0, core, s.windowPulls, s.repeats, s.repeats ? s.lagMin : 0u, s.lagMax,
++                             s.runRepeats, s.quiet, s.short_, s.starts, s.startBytes, s.starts ? s.startLo : 0u,
++                             s.startHi, s.srcLo == ~0u ? 0u : s.srcLo, s.srcHi);
++            s.windowPulls = s.repeats = s.quiet = s.short_ = s.starts = 0u;
++            s.lagMin = ~0u;
++            s.lagMax = 0u;
++            s.startLo = s.srcLo = ~0u;
++            s.startHi = s.srcHi = 0u;
++        }
++
+         // AutoDMA underruns (a gap of silence in the streamed sound) are counted apart from the other events, so a long
+         // run still reports every one of them (up to 2000).
+         void traceUnderrun(uint32_t core, uint32_t filled, uint32_t inputPos, uint32_t sample)
+@@ -887,6 +983,9 @@ namespace ps2x::iop::detail
+             if ((mask & (1u << v)) == 0u)
+                 continue;
+             Voice &voice = core.voices[v];
++            if (voiceLogOn())
++                logVoiceKeyOn(core, v);
++            voice.repeats = 0u;
+             voice.nax = voice.ssa;
+             voice.counter = 0u;
+             voice.blockLoaded = false;
+@@ -900,6 +999,29 @@ namespace ps2x::iop::detail
+         }
+     }
+ 
++    // [DoD] Stop 72 voice log: the voice's registers at key on, and how its sample ends (the first block with the
++    // end flag: 1 = stops, 3 = repeats from the loop start).
++    void IopSpu2::logVoiceKeyOn(const Core &core, int v) const
++    {
++        const Voice &voice = core.voices[v];
++        uint32_t a = voice.ssa & ~7u, blocks = 0u, endFlags = 0u;
++        for (; blocks < 8192u; ++blocks, a = (a + 8u) & kAddressMask)
++        {
++            const uint32_t f = m_ram[a] >> 8u;
++            if ((f & 1u) != 0u)
++            {
++                endFlags = f;
++                break;
++            }
++        }
++        std::fprintf(stderr,
++                     "[spu2-voice] %.2f s c%d v%02d ON ssa %05X lsax %05X pitch %04X adsr %04X/%04X vol %04X/%04X "
++                     "was phase %d; end flags %X after %u blocks\n",
++                     m_sampleCounter / 48000.0, static_cast<int>(&core - &m_cores[0]), v, voice.ssa, voice.lsax,
++                     voice.pitch, voice.adsr1, voice.adsr2, voice.volL.reg, voice.volR.reg,
++                     static_cast<int>(voice.phase), endFlags, blocks);
++    }
++
+     void IopSpu2::keyOff(Core &core, uint32_t mask)
+     {
+         for (int v = 0; v < 24; ++v)
+@@ -907,6 +1029,10 @@ namespace ps2x::iop::detail
+             if ((mask & (1u << v)) == 0u)
+                 continue;
+             Voice &voice = core.voices[v];
++            if (voiceLogOn())
++                std::fprintf(stderr, "[spu2-voice] %.2f s c%d v%02d OFF phase %d repeats %u env %d\n",
++                             m_sampleCounter / 48000.0, static_cast<int>(&core - &m_cores[0]), v,
++                             static_cast<int>(voice.phase), voice.repeats, voice.envLevel);
+             if (voice.phase == Phase::Off || voice.phase == Phase::Release)
+                 continue;
+             voice.phase = Phase::Release;
+@@ -1033,6 +1159,14 @@ namespace ps2x::iop::detail
+             if ((voice.blockFlags & 1u) != 0u)
+             {
+                 core.endx |= 1u << voiceIndex;
++                if (voiceLogOn() && (voice.blockFlags & 2u) != 0u)
++                {
++                    ++voice.repeats;
++                    if ((voice.repeats & (voice.repeats - 1u)) == 0u && voice.repeats >= 4u)
++                        std::fprintf(stderr, "[spu2-voice] %.2f s c%d v%02d repeat %u to %05X phase %d env %d\n",
++                                     m_sampleCounter / 48000.0, static_cast<int>(&core - &m_cores[0]), voiceIndex,
++                                     voice.repeats, voice.lsax, static_cast<int>(voice.phase), voice.envLevel);
++                }
+                 voice.nax = voice.lsax;
+                 if ((voice.blockFlags & 2u) == 0u)
+                 {
+@@ -1277,6 +1411,8 @@ namespace ps2x::iop::detail
+             std::fprintf(stderr, "[adma-watch] start core %u 0x%05X +%u at sample %u inputPos %03X queued %u\n",
+                          static_cast<uint32_t>(coreIndex & 1), iopAddress, bytes, m_sampleCounter,
+                          m_cores[coreIndex & 1].inputPos, static_cast<uint32_t>(m_cores[coreIndex & 1].autoDma.size()));
++        if (streamLogOn())
++            streamLogStart(coreIndex & 1, iopAddress, bytes, m_sampleCounter);
+         if (source && bytes != 0u)
+             m_cores[coreIndex & 1].autoDma.push_back(Core::AutoDmaBlock{source, bytes, 0u, iopAddress, m_sampleCounter});
+     }
+@@ -1327,12 +1463,14 @@ namespace ps2x::iop::detail
+         const uint32_t now = m_sampleCounter + 1u;
+         uint32_t stale[2] = {0u, 0u}, firstStale[2] = {~0u, ~0u}, lastStale[2] = {0u, 0u};
+         uint32_t newest[2] = {0u, 0u}, oldest[2] = {~0u, ~0u}, newestBlockWrite[2] = {0u, 0u};
+-        uint32_t srcFirst = 0u, blockAddress = 0u, blockSample = 0u;
++        uint32_t srcFirst = 0u, blockAddress = 0u, blockSample = 0u, srcStreamLog = 0u;
+         std::array<uint32_t, 0x200> writerPc{}, writerSrc{}, writerAt{}; // per halfword of this 1 KB
+         while (filled < bytes.size() && !core.autoDma.empty())
+         {
+             Core::AutoDmaBlock &block = core.autoDma.front();
+             const uint32_t take = std::min<uint32_t>(static_cast<uint32_t>(bytes.size()) - filled, block.bytes - block.offset);
++            if (filled == 0u)
++                srcStreamLog = block.iopAddress + block.offset;
+             if (lastPull && g_dodAdmaLastWrite)
+             {
+                 if (filled == 0u)
+@@ -1390,6 +1528,8 @@ namespace ps2x::iop::detail
+         }
+         if (ended)
+             core.autoDmaDone = true;
++        if (streamLogOn())
++            streamLogPull(coreIndex & 1, bytes.data(), filled, srcStreamLog, m_sampleCounter);
+         if (filled < bytes.size() && (core.admas & static_cast<uint16_t>((coreIndex & 1) + 1)) != 0u)
+             traceUnderrun(static_cast<uint32_t>(coreIndex & 1), filled, core.inputPos, m_sampleCounter);
+         if (lastPull && g_dodAdmaLastWrite && filled != 0u)
+diff --git a/ps2xIOP/src/emulator/core/iop_spu2.h b/ps2xIOP/src/emulator/core/iop_spu2.h
+index b0933ce..86f85d9 100644
+--- a/ps2xIOP/src/emulator/core/iop_spu2.h
++++ b/ps2xIOP/src/emulator/core/iop_spu2.h
+@@ -156,6 +156,7 @@ namespace ps2x::iop::detail
+             // [0..2] = last samples of the previous block, [3..30] = current block.
+             std::array<int16_t, 31> samples{};
+             int32_t lastOutput = 0;
++            uint32_t repeats = 0u; // [DoD] stop 72 voice log: loops since key on
+         };
+ 
+         struct Core
+@@ -220,6 +221,7 @@ namespace ps2x::iop::detail
+ 
+         void keyOn(Core &core, uint32_t mask);
+         void keyOff(Core &core, uint32_t mask);
++        void logVoiceKeyOn(const Core &core, int v) const; // [DoD] stop 72
+         void loadBlock(Core &core, Voice &voice);
+         [[nodiscard]] int32_t sampleVoice(Core &core, int voiceIndex, int32_t previousOutput);
+         void tickEnvelope(Voice &voice);

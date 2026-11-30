@@ -211,8 +211,12 @@ Each stage is "done" when it has a checkable result, not just code.
 ## Known issues (what the playtester sees)
 
 - **Sound loops after a Phoenix Down revive (stop 71, 2026-11-30, playtester):** in the chapter 1 boss fight
-  (Dragonfly GL), when Vincent dies and a Phoenix Down revives him, a sound starts looping and does not stop. Not
-  yet compared with PCSX2. Report folder `DoC_2026-11-30_11-39-36` (local).
+  (Dragonfly GL), when Vincent dies and a Phoenix Down revives him, a sound starts looping and does not stop.
+  **PCSX2 is fine there** (playtester). **Intermittent; parked 2026-11-30 (stop 73)** with two logs ready to catch it:
+  of three revive runs with `PS2TK_SPU2_VOICE_LOG=1`, one had the music loop "for a bit" and then recover, two had
+  nothing. The logs found nothing wrong in the runs without it (see stop 73). Next time it happens: play with
+  `PS2TK_SPU2_VOICE_LOG=1` and `PS2TK_SPU2_STREAM_LOG=1`, press F7 when it is heard. Report folder
+  `DoC_2026-11-30_11-39-36` (local).
 - **Two shots blended at the cut into the Dragonfly GL intro (stop 71, 2026-11-30, playtester):** like the opening
   movie before stop 44, for a moment. The F7 replay shows a clean cut (every other field, before the present), so
   it is a single field or made in the present. Not yet compared with PCSX2.
@@ -403,6 +407,16 @@ Each stage is "done" when it has a checkable result, not just code.
   `_report.zip` text only. Card unchanged before the run. **Not verified:** whether the browser comes up over the
   game in fullscreen, a description long enough to be cut, controller-only use of the buttons, the template seen on
   GitHub.
+- **Parked 2026-11-30 (stop 73, patch 0073):** the sound loop after a Phoenix Down revive (known issue). PCSX2 is
+  fine at the same spot. The playtester first named the revive chime, then in play73_1 heard the music loop for a
+  while and recover; play73_2 and play73_3 (revives, no F7) had no loop. Patch 0073 adds two SPU2 logs:
+  `PS2TK_SPU2_VOICE_LOG=1` (every key on / off, how the sample ends, voices that keep repeating) and
+  `PS2TK_SPU2_STREAM_LOG=1` (once a second per core: how much of the AutoDMA stream replays sound already played and
+  how far back). Found: every looping effect keyed on around the revives was keyed off again (or is the level's
+  ambience, started with the fight); the music ring (core 1, 32 KB blocks at IOP 0x6B2B0, about 64 KB read) never
+  replayed itself; the only replays were the boss song starting again from the top at the revive (lag 166 s), which
+  is the game's own. Not ruled out: the original reports both had F7 (and the Insert menu) used in the fight, today's
+  runs did not; the playtester chose to park it. Logs `out\s73\play73_*.err.txt` (local).
 - **Done 2026-11-26 (stop 70, `runtime/pcsx2gs/bug_report.cpp`, `runtime/pcsx2gs/ingame_menu.cpp`, `patches/pcsx2gs/0018`):**
   ~~bug reports, step 3: the report window~~ ([plans/bug-reports.md](plans/bug-reports.md)). A sixth Insert menu tab,
   **Report**: a 5-row text box for the description (patch 0018: UI table v7 `text_box` with word wrap and a hint; Esc
