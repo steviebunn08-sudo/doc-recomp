@@ -72,11 +72,14 @@ Filename: "{app}\{#LauncherExe}"; Parameters: "--first-run"; Description: "Build
 [UninstallDelete]
 ; What the build made. Saves (cache\mc0), settings, textures and HD movies are kept unless the player says otherwise
 ; (CurUninstallStepChanged below).
+; Payload layout (scripts\make_payload.ps1, stop 75): the game is built in {app}\build from {app}\src; the recompiled
+; code and the executable from the disc land in src. Where saves and settings live is decided in step 2.
 Type: filesandordirs; Name: "{app}\build"
+Type: filesandordirs; Name: "{app}\build-logs"
 Type: filesandordirs; Name: "{app}\tools"
-Type: filesandordirs; Name: "{app}\generated"
-Type: filesandordirs; Name: "{app}\generated_overlays"
-Type: files; Name: "{app}\doc_recomp.exe"
+Type: filesandordirs; Name: "{app}\src\game"
+Type: filesandordirs; Name: "{app}\src\generated"
+Type: filesandordirs; Name: "{app}\src\generated_overlays"
 Type: files; Name: "{app}\install.log"
 
 [Code]

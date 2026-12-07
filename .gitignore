@@ -20,6 +20,8 @@ generated/
 generated_overlays/
 out/
 build/
+# Release payload (scripts/make_payload.ps1): prebuilt DLLs and library sources, rebuilt for each release
+installer/payload/
 
 # --- Local tooling output ---
 *.log

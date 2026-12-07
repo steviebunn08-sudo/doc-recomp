@@ -338,6 +338,23 @@ Each stage is "done" when it has a checkable result, not just code.
   `installer/doc-recomp.iss`. **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
   installer; the revolver as Inno Setup's `WizardImageFile` (`installer_banner_*`) and the heads as its
   `WizardSmallImageFile` (`installer_small_*`), at 100 % and 250 %. All original art, made for the project.
+- **Done 2026-12-07 (stop 75): the release payload script (installer plan, "steps once decided" 1).**
+  `scripts\make_payload.ps1` fills `installer\payload` (git-ignored; 826 files, 83 MB): `prebuilt\bin`
+  (`ps2_recomp.exe`, `kzbridge.dll` + import library, Microsoft's `msvcp140`, `vcruntime140`, `vcruntime140_1` next
+  to the exe: the playtester's choice over rebuilding with the static runtime), `prebuilt\pcsx2gs`, `src` (build files;
+  PS2Recomp from a clean worktree of the pinned commit with all 73 patches applied, so local edits never ship and the
+  build needs no git), `deps` (raylib, Dear ImGui, rlImGui and the FFmpeg package .zip, carried in the installer: the
+  playtester's choice over downloading at the first build), `licenses`, `THIRD_PARTY.txt` and `payload.txt`
+  (versions, SHA-256). It brings the three MSVC parts up to date first and fails if anything from the disc is in the
+  payload. Changes: patch 0074 (`FFMPEG_PREBUILT_URL` can be a local .zip), `find_package(Git)` only when a patch is
+  still to apply, `DOC_MSVC_RUNTIME_DIR` (runtime DLLs copied next to the exe). None changes the MSVC build (it
+  reconfigures as before). **Check:** `scripts\build_from_payload.ps1`, the launcher's steps as a script, on a copy
+  in `out\s75\DoC Recomp test` (spaces in the path) with PATH cut to llvm-mingw, CMake, Ninja, Python and Windows:
+  disc 2 s, recompile 36 s, configure 11 s (nothing downloaded), build 98 s. The exe ran to the title unattended
+  (`payload_title2`, sound off): 60 presents/s, kzvu, kzipu and pcsx2gs loaded, the same GS traffic at 3600 fields as
+  stop 74's clang build. **Left:** licence texts for the libraries in the FFmpeg package (only SDL2's comes with it;
+  a to-do in `installer\THIRD_PARTY.txt`); the Python, llvm-mingw, CMake and Ninja downloads (step 2, the launcher);
+  a PC without Visual Studio (step 3). **Next:** plan step 2, the launcher's build window.
 - **Done 2026-11-30 (stop 74): the llvm-mingw spike (plan step 1, option A) works.** The game builds with
   llvm-mingw 20260616 (clang 22.1.8, the Rogue Galaxy Recompiled pin, SHA-256 checked) and Ninja, no Visual Studio.
   kzvu and kzipu stay MSVC static libraries, reached through `kzbridge.dll` (`runtime/kzbridge/`: a C interface built

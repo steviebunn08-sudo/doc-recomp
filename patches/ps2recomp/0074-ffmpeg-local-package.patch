@@ -1,0 +1,23 @@
+ps2-recomp-toolkit patch 0074 (Dirge of Cerberus stop 75, 2026-12-07; ours, written by Claude, an AI). GPL-3.0.
+FFmpeg from a local package: -DFFMPEG_PREBUILT_URL=<path to the .zip> replaces the download of System233's
+ffmpeg-msvc-prebuilt n7.1-241205 (ExternalProject takes a local archive), so a release payload that carries the
+package builds without the network. Unset, the URL and the download are as before.
+
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index f7714ca..5df4d06 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -257,8 +257,11 @@ elseif(WIN32)
+     include(ExternalProject)
+ 
+     set(FFMPEG_PREBUILT_TAG "n7.1-241205")
+-    set(FFMPEG_PREBUILT_URL
+-        "https://github.com/System233/ffmpeg-msvc-prebuilt/releases/download/${FFMPEG_PREBUILT_TAG}/ffmpeg-${FFMPEG_PREBUILT_TAG}-lgpl-amd64-shared.zip")
++    # A build that carries the package (a release payload) passes -DFFMPEG_PREBUILT_URL=<local .zip> to skip the download.
++    if(NOT FFMPEG_PREBUILT_URL)
++        set(FFMPEG_PREBUILT_URL
++            "https://github.com/System233/ffmpeg-msvc-prebuilt/releases/download/${FFMPEG_PREBUILT_TAG}/ffmpeg-${FFMPEG_PREBUILT_TAG}-lgpl-amd64-shared.zip")
++    endif()
+ 
+     set(FFMPEG_PREFIX_DIR "${CMAKE_BINARY_DIR}/ThirdParty/ffmpeg-prefix")
+     set(FFMPEG_SOURCE_DIR "${FFMPEG_PREFIX_DIR}/src/ffmpeg_external")

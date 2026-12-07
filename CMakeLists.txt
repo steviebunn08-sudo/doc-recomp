@@ -27,7 +27,8 @@ endif()
 # later patch edits the same lines, an applied earlier patch no longer reverse-applies.)
 # To re-apply after changing a patch: reset the submodule (git -C external/PS2Recomp
 # checkout -- . && git -C external/PS2Recomp clean -fd) and reconfigure.
-find_package(Git REQUIRED)
+# Git is looked for only when a patch is still to apply: a release payload (scripts/make_payload.ps1) carries
+# PS2Recomp with every patch in and no patches/ folder, and builds without git.
 file(GLOB DOC_PS2RECOMP_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/patches/ps2recomp/*.patch")
 list(SORT DOC_PS2RECOMP_PATCHES)
 set(DOC_PATCH_STAMP "${PS2X_ROOT}/.applied-patches")
@@ -40,6 +41,7 @@ foreach(patch IN LISTS DOC_PS2RECOMP_PATCHES)
     if(patch_name IN_LIST DOC_APPLIED_PATCHES)
         continue()
     endif()
+    find_package(Git REQUIRED)
     execute_process(
         COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${patch}"
         WORKING_DIRECTORY "${PS2X_ROOT}"
@@ -133,6 +135,21 @@ if(NOT MSVC)
         add_custom_command(TARGET doc_recomp POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DOC_KZBRIDGE_DIR}/kzbridge.dll" "$<TARGET_FILE_DIR:doc_recomp>")
         message(STATUS "kzvu/kzipu through kzbridge.dll (${DOC_KZBRIDGE_DIR})")
+    endif()
+endif()
+
+# Stop 75: pcsx2gs.dll and kzbridge.dll are built with MSVC and need its C++ runtime, which a PC without Visual Studio
+# may not have. A release build (scripts/make_payload.ps1) points this at Microsoft's redistributable DLLs, copied
+# next to the exe.
+set(DOC_MSVC_RUNTIME_DIR "" CACHE PATH "folder with msvcp140.dll and vcruntime140*.dll to copy next to the exe")
+if(DOC_MSVC_RUNTIME_DIR)
+    file(GLOB DOC_MSVC_RUNTIME_DLLS "${DOC_MSVC_RUNTIME_DIR}/msvcp140*.dll" "${DOC_MSVC_RUNTIME_DIR}/vcruntime140*.dll")
+    if(DOC_MSVC_RUNTIME_DLLS)
+        add_custom_command(TARGET doc_recomp POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DOC_MSVC_RUNTIME_DLLS} "$<TARGET_FILE_DIR:doc_recomp>")
+        message(STATUS "MSVC runtime DLLs will be copied next to the exe (${DOC_MSVC_RUNTIME_DIR})")
+    else()
+        message(WARNING "No msvcp140*.dll or vcruntime140*.dll in DOC_MSVC_RUNTIME_DIR=${DOC_MSVC_RUNTIME_DIR}")
     endif()
 endif()
 

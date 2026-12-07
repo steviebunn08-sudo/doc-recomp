@@ -44,7 +44,7 @@ rights, and puts Microsoft's licence in front of the player.
 
 **Spike done (stop 74, 2026-11-30): A works.** llvm-mingw builds the game in 106 s (MSVC today: 1476 s), kzvu /
 kzipu through the MSVC-built `kzbridge.dll` (`runtime/kzbridge/`), and the playtester found the clang build plays the
-same in Kalm and a heavy fight. Details in the roadmap's stop 74 entry. Next: step 1 below (the payload script).
+same in Kalm and a heavy fight. Details in the roadmap's stop 74 entry. Step 1 below done in stop 75; next: step 2.
 
 **Suggested: A**, with a spike first (one session on the PC):
 1. Build `doc_recomp.exe` with llvm-mingw against a prebuilt `pcsx2gs.dll`. Things likely to need fixing: MSVC-only
@@ -55,8 +55,21 @@ same in Kalm and a heavy fight. Details in the roadmap's stop 74 entry. Next: st
 
 ## Steps once decided (for the PC session)
 
-1. Release build: a script that fills `installer\payload\` (launcher, DLLs, recompiler, build files, `LICENSE`,
-   third-party licences).
+1. ~~Release build: a script that fills `installer\payload\` (launcher, DLLs, recompiler, build files, `LICENSE`,
+   third-party licences).~~ **Done 2026-12-07 (stop 75):** `scripts\make_payload.ps1` fills `installer\payload\`
+   (git-ignored; 826 files, 83 MB): `prebuilt\bin` (`ps2_recomp.exe`, `kzbridge.dll` + `.lib`, Microsoft's
+   `msvcp140` / `vcruntime140` / `vcruntime140_1`, app-local, the playtester's choice), `prebuilt\pcsx2gs`
+   (`pcsx2gs.dll`, `resources`, `shadercache_pcsx2`), `src` (the build files, PS2Recomp with every patch already
+   applied from a clean worktree, kzvu / kzipu), `deps` (raylib, Dear ImGui, rlImGui sources and the FFmpeg package
+   .zip, carried in the installer, the playtester's choice, so the first build needs no git), `licenses` with
+   `THIRD_PARTY.txt`, and `payload.txt` (versions, SHA-256 of the binaries). It refuses a payload with anything from
+   the disc. Needed: patch 0074 (FFmpeg from a local .zip), git looked for only when a patch is still to apply, and
+   `DOC_MSVC_RUNTIME_DIR`. **Check:** `scripts\build_from_payload.ps1` (the launcher's steps as a script) built a copy
+   at a path with spaces with PATH cut to llvm-mingw, CMake, Ninja and Python (no git, no Visual Studio, nothing
+   downloaded): disc 2 s, recompile 36 s, configure 11 s, build 98 s; the exe reached the title unattended like stop
+   74's clang build (60 presents/s, kzvu and kzipu through kzbridge). **Left:** the FFmpeg package's licence texts
+   (it carries only SDL2's; listed as a to-do in `installer\THIRD_PARTY.txt`); the launcher placeholder (step 2);
+   the `.iss` still to compile (step 3).
 2. The launcher's build window and its steps, moved from `setup_windows.ps1`.
 3. `iscc installer\doc-recomp.iss`; install on the playtester's PC and on a clean Windows (a VM, or a second user
    account), with a path with spaces in it.
