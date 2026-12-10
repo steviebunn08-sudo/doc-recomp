@@ -20,7 +20,6 @@
 #include <vector>
 
 void ps2tkSetGuestEntryHook(uint32_t pc, void (*hook)(uint8_t *)); // patch 0054
-void ps2tkMovieAudioDiagInstall(PS2Runtime::RecompiledFunction *slots, uint32_t slotBase); // movie_audio_diag.cpp
 
 std::atomic<int> g_ps2tkMovieId{-1}; // stop 46: the movie playing (0xAA0000's a0), -1 when none
 
@@ -152,7 +151,6 @@ namespace
             installTitleEntryThunks(slots, std::make_index_sequence<kTitleEntryCount>{});
             if (std::strcmp(found->name, "f68b7a81") == 0)
             {
-                ps2tkMovieAudioDiagInstall(slots, kOverlayBase);
                 // Ours (stop 46, HD movies): the movie player's entry 0xAA0000(id, ..) runs for the whole movie;
                 // g_ps2tkMovieId holds its id meanwhile (runtime/pcsx2gs/hd_movies.cpp), -1 otherwise.
                 if (slots[0] != nullptr && slots[0] != moviePlayerEntry)

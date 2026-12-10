@@ -79,6 +79,20 @@ Type: filesandordirs; Name: "{app}\src"
 Type: filesandordirs; Name: "{app}\deps"
 Type: filesandordirs; Name: "{app}\prebuilt"
 Type: filesandordirs; Name: "{app}\licenses"
+; Stop 78: DLLs of 0.1.0's first builds that the game never loaded.
+Type: files; Name: "{app}\Iex-3_3.dll"
+Type: files; Name: "{app}\IlmThread-3_3.dll"
+Type: files; Name: "{app}\Imath-3_1.dll"
+Type: files; Name: "{app}\OpenEXR-3_3.dll"
+Type: files; Name: "{app}\OpenEXRCore-3_3.dll"
+Type: files; Name: "{app}\OpenEXRUtil-3_3.dll"
+Type: files; Name: "{app}\SDL2.dll"
+Type: files; Name: "{app}\avdevice-61.dll"
+Type: files; Name: "{app}\avfilter-10.dll"
+Type: files; Name: "{app}\freetype.dll"
+Type: files; Name: "{app}\harfbuzz.dll"
+Type: files; Name: "{app}\libwebpdecoder.dll"
+Type: files; Name: "{app}\libwebpdemux.dll"
 
 [Files]
 ; Filled by scripts\make_payload.ps1: the launcher, pcsx2gs.dll and its DLLs, the recompiler and the build files.
@@ -122,6 +136,7 @@ Type: filesandordirs; Name: "{app}\prebuilt"
 Type: files; Name: "{app}\install.log"
 ; The launcher's install step: the game and what it needs next to it.
 Type: files; Name: "{app}\doc_recomp.exe"
+Type: files; Name: "{app}\doc_recomp.pdb"
 Type: files; Name: "{app}\*.dll"
 Type: filesandordirs; Name: "{app}\resources"
 Type: filesandordirs; Name: "{app}\shadercache_pcsx2"

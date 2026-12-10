@@ -1,0 +1,20 @@
+DoC Recomp: set-up for your own second PC
+=========================================
+
+FOR YOUR OWN PCs ONLY. Do not share or upload this zip: it holds your copy of the game and your texture pack.
+
+1. Copy the zip to the PC. It is bigger than 4 GB, so a USB stick has to be formatted as exFAT or NTFS, not FAT32.
+   You need about 20 GB free while setting up, about 10 GB after.
+2. Right-click the zip, choose "Extract All", and pick a short folder, like C:\DoC. Do not start anything from inside
+   the zip.
+3. Open the new folder and double-click "Set up DoC Recomp.cmd". If Windows says it protected your PC, click
+   "More info", then "Run anyway" (the files are not signed).
+4. Click through the installer. Keep the folder it suggests. The disc is already filled in.
+5. On the last page leave "Build the game from your disc now and play" ticked. The build takes 3 to 30 minutes,
+   depending on the PC. Then the settings window opens, and you can play.
+
+No internet is needed. The memory card is empty: the game starts from the very beginning.
+When the game has started once, you can delete the unpacked folder and the zip.
+
+If it does not work, the file to look at is
+  %LOCALAPPDATA%\Programs\DoC Recomp\install.log

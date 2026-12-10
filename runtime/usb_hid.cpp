@@ -38,7 +38,6 @@ bool ps2tkKbmActive();
 int ps2tkKbmMode();
 bool ps2tkKbmTakeMouse(int &dx, int &dy, int &wheel, uint32_t &buttons);
 void ps2tkKbmKeyboardReport(uint8_t report[8], uint8_t &leds);
-void ps2tkRamDumpTick(const uint8_t *rdram); // ram_dump.cpp (stop 56, PS2TK_RAM_DUMP)
 // Stop 56: the game's settings in its RAM (game_controls.cpp), zoom held instead of toggled (pad_options.cpp).
 extern std::atomic<uint8_t *> g_ps2tkRdram;
 int ps2tkGameActionZoom();
@@ -161,10 +160,7 @@ namespace
     {
         const uint32_t client = getRegU32(ctx, 4) & 0x01FFFFFFu;
         if (client == kMouseClient)
-        {
             g_ps2tkRdram.store(rdram, std::memory_order_relaxed);
-            ps2tkRamDumpTick(rdram); // once a frame
-        }
         if (client != kMouseClient && client != kKeyboardClient)
         {
             g_callRpc(rdram, ctx, runtime);

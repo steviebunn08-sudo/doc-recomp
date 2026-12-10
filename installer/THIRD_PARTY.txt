@@ -8,8 +8,6 @@ Built on this PC into doc_recomp.exe
   PS2Recomp (ran-j), modified by DoC Recomp's patches ........ GPL-3.0          PS2Recomp-GPL-3.0.txt
   kzvu / kzipu (drakolordx7, KillzoneRecomp), from PCSX2 ...... GPL-3.0          kzvu-KillzoneRecomp.txt, kzipu-KillzoneRecomp.txt
   raylib 5.5 (Ramon Santamaria and contributors) ............. Zlib             raylib-Zlib.txt
-  Dear ImGui (Omar Cornut and contributors) .................. MIT              imgui-MIT.txt
-  rlImGui (Jeffery Myers) .................................... Zlib             rlImGui-Zlib.txt
   llvm-mingw (libc++, libunwind, mingw-w64 runtime), the compiler's runtime linked into the exe:
                                                     Apache-2.0 with LLVM exception; mingw-w64: ZPL / public domain
   Kenney's Input Prompts 1.5A (src\assets\input-prompts) ..... CC0              Kenney-Input-Prompts-CC0.txt
@@ -35,10 +33,10 @@ prebuilt\bin\ps2_recomp.exe: PS2Recomp's recompiler (GPL-3.0) with
 prebuilt\bin\msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll: Microsoft Visual C++ runtime, redistributed as
   Visual Studio's licence allows (its redistributable files).
 
-deps\ffmpeg-n7.1-241205-lgpl-amd64-shared.zip: FFmpeg 7.1, LGPL build by System233 (ffmpeg-msvc-prebuilt), whose
-  DLLs go next to doc_recomp.exe: FFmpeg (LGPL-2.1-or-later), SDL2 (Zlib), OpenEXR and Imath (BSD-3-Clause),
-  libjxl (BSD-3-Clause), libwebp (BSD-3-Clause), Brotli (MIT), FreeType (FreeType licence), HarfBuzz (MIT-style),
-  zlib (Zlib). Source: https://github.com/System233/ffmpeg-msvc-prebuilt (release n7.1-241205).
+deps\ffmpeg-n7.1-241205-lgpl-amd64-doc.zip: the part the game uses of FFmpeg 7.1, LGPL build by System233
+  (ffmpeg-msvc-prebuilt), files unchanged, whose DLLs go next to doc_recomp.exe: FFmpeg (LGPL-2.1-or-later), libjxl
+  (BSD-3-Clause), libwebp (BSD-3-Clause), Brotli (MIT), zlib (Zlib).
+  Source: https://github.com/System233/ffmpeg-msvc-prebuilt (release n7.1-241205).
   TO DO before a release: these libraries' licence texts (the package carries only SDL2's).
 
 Source code: https://github.com/steviebunn08-sudo/doc-recomp (and the projects above).

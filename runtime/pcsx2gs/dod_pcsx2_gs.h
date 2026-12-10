@@ -44,11 +44,6 @@ namespace dodpcsx2
     bool active();
     // Main thread, after attach: presentation uses a separate GS worker.
     bool asynchronous();
-    // Game-thread, ordered before the corresponding native framebuffer uploads.
-    bool hdCgSupported();
-    const wchar_t* hdCgDefaultRoot();
-    void hdCgFrame(const void* data, uint32_t bytes);
-
     // Ours (stop 46, HD movies). Game thread, in stream order: at this point of the GIF stream the GS thread draws
     // pixels (width x height RGBA, a whole progressive picture) over the movie picture's render target (FBP/FBW, `lines`
     // native lines kept as two fields one above the other; which: 1 = the even lines' half, 2 = the odd, 3 = both),
@@ -79,10 +74,10 @@ namespace dodpcsx2
     void readFifo(uint8_t *dst, uint32_t sizeBytes);
     // Any thread: write the image shown at the next vsync as a 24-bit .bmp.
     void requestSnapshot(const char *path);
-    // Any thread (diagnostics, the DOD_LINE_CAPTURE_DIR hotkey): into dir, snapshots of the next 30 fields (every 3rd;
+    // Any thread (diagnostics, F8 with PS2TK_FIELD_KEY_DRAWS): into dir, snapshots of the next 30 fields (every 3rd;
     // light: one), the draw table with each draw's effect kind and PCSX2's dump of the next frames (dir\draws; light:
     // the frame output only) and info.txt (gameInfo's lines, fields, scale, GS options, GPU).
-    // ab: two frames, the second without the particle fix (DOD_LINE_CAPTURE_MODE=ab, tests).
+    // ab: two frames, the second without the particle fix.
     void requestLineCapture(const char *dir, bool light, bool ab, const char *gameInfo);
     // Ours (stop 45), any thread: every one of the next `count` fields as dir/field_<n>.bmp, with its display registers
     // on stderr (the F8 key with PS2TK_FIELD_KEY=<dir>).
@@ -93,9 +88,6 @@ namespace dodpcsx2
     uint64_t takeGuestWaitNs();
     // Game thread only: fields queued but not yet presented (zero in synchronous mode).
     uint32_t fieldsInFlight();
-    // Any thread: the game's scene changed (0x7E1344); the GS loads and uploads that room's HD textures ahead
-    // (pcsx2gs_dod_prefetch_scene; nothing with a DLL that lacks it).
-    void prefetchScene(uint32_t scene);
     // The GS's in-game menu (pcsx2gs_api.h set_menu; the F2 cheat panel, ps2_cheats.cpp): draw runs on the GS
     // thread at every present, null hides it. Any thread.
     void setMenu(void (*draw)(const ::Pcsx2GsUi *ui, void *user), void *user);

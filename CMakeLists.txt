@@ -73,6 +73,8 @@ set(PS2X_BUILD_RUNTIME ON CACHE BOOL "" FORCE)
 # thread (profiled 2026-11-01). Off unless DOC_VERBOSE_LOGS=ON for a debugging session.
 option(DOC_VERBOSE_LOGS "Enable PS2Recomp's very verbose (per-call) runtime logs" OFF)
 set(PS2X_ENABLE_AGRESSIVE_LOGS ${DOC_VERBOSE_LOGS} CACHE BOOL "" FORCE)
+# Stop 78: PS2Recomp's debug panel (ImGui, F1) draws behind PCSX2's GS window, where nobody can see it.
+set(PS2X_ENABLE_DEBUG_UI OFF CACHE BOOL "" FORCE)
 add_subdirectory("${PS2X_ROOT}" ps2recomp EXCLUDE_FROM_ALL)
 
 # Our runtime additions (direct ISO reading, ...), compiled into PS2Recomp's runtime library.
@@ -118,7 +120,7 @@ endif()
 # never start: Dragonfly GL stands idle (stop 33). Kept out of the unity batches so they do not shift.
 file(GLOB DOC_OVERLAY_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated_overlays/*.cpp")
 if(DOC_OVERLAY_SOURCES)
-    set(DOC_OVERLAY_SWAP "${CMAKE_CURRENT_SOURCE_DIR}/runtime/overlay_swap.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/movie_audio_diag.cpp")
+    set(DOC_OVERLAY_SWAP "${CMAKE_CURRENT_SOURCE_DIR}/runtime/overlay_swap.cpp")
     target_sources(doc_recomp PRIVATE ${DOC_OVERLAY_SOURCES} ${DOC_OVERLAY_SWAP})
     set_source_files_properties(${DOC_OVERLAY_SOURCES} ${DOC_OVERLAY_SWAP} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
     target_include_directories(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
@@ -179,8 +181,8 @@ endif()
 target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/game_fixes.cpp")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/game_fixes.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
 # Stop 52: keyboard and mouse through the game's own USB support (PS2TK_KBM=on); usb_hid_host.cpp is the Win32 side.
-target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/usb_hid.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/usb_hid_host.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/ram_dump.cpp")
-set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/usb_hid.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/usb_hid_host.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/ram_dump.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
+target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/usb_hid.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/usb_hid_host.cpp")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/usb_hid.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/usb_hid_host.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
 # Stop 55: the keys of the keyboard-as-controller (W A S D walk, arrows aim; settings.ini key_* lines).
 target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/pad_keys.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/pad_options.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/game_controls.cpp")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/pad_keys.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/pad_options.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/game_controls.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
@@ -237,12 +239,6 @@ if(DOC_PCSX2_GS AND WIN32)
                 "$<TARGET_FILE_DIR:doc_recomp>/resources/input-prompts")
 endif()
 
-if(TARGET rlImGui AND NOT ANDROID)
-    target_sources(doc_recomp PRIVATE "${PS2X_ROOT}/ps2xRuntime/src/lib/ps2_debug_panel.cpp")
-    target_link_libraries(doc_recomp PRIVATE rlImGui imgui)
-    target_compile_definitions(doc_recomp PRIVATE PS2X_ENABLE_DEBUG_UI=1)
-endif()
-
 # register_functions.cpp is one enormous function (~200k lines) that only runs at
 # startup. Optimising it exhausts compiler memory, so build it alone, unoptimised.
 set(DOC_REGISTRY_CPP "${DOC_GENERATED_DIR}/register_functions.cpp")
@@ -281,6 +277,8 @@ else()
         target_link_libraries(doc_recomp PRIVATE comdlg32 dwmapi dxgi gdiplus ole32 shell32 uxtheme winmm dbghelp)
         # libc++ and libunwind inside the exe, so it needs no llvm-mingw DLLs next to it.
         target_link_options(doc_recomp PRIVATE -static)
+        # Stop 78: the function names go into doc_recomp.pdb (for crash reports and the profiler), not into the exe.
+        target_link_options(doc_recomp PRIVATE "-Wl,--pdb=doc_recomp.pdb")
     endif()
     target_link_options(doc_recomp PRIVATE "-Wl,--allow-multiple-definition")
 endif()

@@ -43,15 +43,10 @@
 #endif
 
 #if DOD_HAS_PCSX2_GS
-#include "dod_cg_cadence.h"
-
 extern std::atomic<uint64_t> g_ps2tkClockDiag[8]; // patch 0065 (ps2xIOP iop_emulator.cpp)
 extern std::atomic<int> g_ps2tkRpcLogFields;
 extern std::atomic<uint64_t> g_ps2tkGsBackpressureNs; // PS2Recomp patch 0071 (EeScheduler.cpp): full-queue waits
 #endif
-
-extern "C" void ps2_ipu_report(void); // ipu/ps2_ipu.c
-extern std::atomic<uint64_t> g_dodIopEeCyclesTotal; // ps2_runtime.cpp
 
 namespace dodpcsx2
 {
@@ -81,8 +76,6 @@ namespace dodpcsx2
 namespace
 {
     using GifPathFn = void(__cdecl *)(uint32_t path, const uint8_t *data, uint32_t qwc);
-    using HdCgFn = void(__cdecl *)(const void*, uint32_t);
-    std::atomic<HdCgFn> g_hdCg{nullptr};
     // Ours (stop 46, HD movies): pcsx2gs_doc_hd_movie_v1 (patches/pcsx2gs/0003).
     using HdMovieFn = int(__cdecl *)(const void *pixels, uint32_t w, uint32_t h, uint32_t fbp, uint32_t fbw, uint32_t lines,
                                      uint32_t which);
@@ -94,7 +87,6 @@ namespace
     std::atomic<SetAspectFn> g_setAspect{nullptr};
     using OsdBannerFn = void(__cdecl *)(const char *segments); // ours (stop 49, patches/pcsx2gs/0005)
     std::atomic<OsdBannerFn> g_osdBanner{nullptr};
-    using PrefetchSceneFn = void(__cdecl *)(uint32_t scene);
     // Ours (stop 68): pcsx2gs_doc_replay_grab (patches/pcsx2gs/0016), the bug-report replay's pictures (bug_replay.cpp).
     using ReplayGrabFn = int(__cdecl *)(uint32_t height, uint32_t *pixels, uint32_t capacity, uint32_t *width,
                                         uint32_t *heightOut);
@@ -104,7 +96,6 @@ namespace
 
     const Pcsx2GsApi *g_api = nullptr;
     GifPathFn g_gifPath = nullptr;
-    std::atomic<PrefetchSceneFn> g_prefetchScene{nullptr}; // [DoD] optional export (HD room prefetch)
     HWND g_parent = nullptr;
     HWND g_child = nullptr;
     std::atomic<bool> g_active{false};
@@ -112,9 +103,6 @@ namespace
     std::atomic<uint32_t> g_clientHeight{0u};
     std::atomic<uint64_t> g_presents{0u};
     std::atomic<uint64_t> g_queuedVsyncs{0u};
-    // Ours (stop 45): XYOFFSET writes with OFY x.5 seen by the field-offset walker (DOD_GS_FIELD_OFFSET=fix or count),
-    // logged every 300 fields as "[gs-field] ... half-line offsets".
-    std::atomic<uint64_t> g_halfLineOffsets{0u};
     // Ours (stop 45): requestFieldShots (F8 with PS2TK_FIELD_KEY); guarded by g_snapshotMutex.
     std::string g_keyShotsDir;
     uint64_t g_keyShotsCount = 0u, g_keyShotsFirst = 0u;
@@ -151,7 +139,6 @@ namespace
     uint64_t g_burstLast = 0u;
     uint64_t g_burstShots = kBurstShots;
     const char *g_burstExt = ".bmp";
-    std::atomic<uint32_t> g_lastScene{0xFFFFu};
 
     std::filesystem::path exeDirectory()
     {
@@ -428,15 +415,12 @@ namespace dodpcsx2
         const auto getApi = reinterpret_cast<Pcsx2GsGetApiFn>(GetProcAddress(module, "pcsx2gs_get_api"));
         g_api = getApi ? getApi(PCSX2GS_API_VERSION) : nullptr;
         g_gifPath = reinterpret_cast<GifPathFn>(GetProcAddress(module, "pcsx2gs_gif_path"));
-        g_hdCg.store(reinterpret_cast<HdCgFn>(GetProcAddress(module, "pcsx2gs_dod_hd_cg_v1")), std::memory_order_release);
         g_hdMovie.store(reinterpret_cast<HdMovieFn>(GetProcAddress(module, "pcsx2gs_doc_hd_movie_v1")), std::memory_order_release);
         g_movieHalf.store(reinterpret_cast<MovieHalfFn>(GetProcAddress(module, "pcsx2gs_doc_movie_half")), std::memory_order_release);
         g_setAspect.store(reinterpret_cast<SetAspectFn>(GetProcAddress(module, "pcsx2gs_set_aspect")), std::memory_order_release);
         g_osdBanner.store(reinterpret_cast<OsdBannerFn>(GetProcAddress(module, "pcsx2gs_doc_osd_banner")), std::memory_order_release);
         g_replayGrab.store(reinterpret_cast<ReplayGrabFn>(GetProcAddress(module, "pcsx2gs_doc_replay_grab")), std::memory_order_release);
         g_menuChars.store(reinterpret_cast<Pcsx2GsMenuCharsFn>(GetProcAddress(module, "pcsx2gs_doc_menu_chars")), std::memory_order_release);
-        g_prefetchScene.store(reinterpret_cast<PrefetchSceneFn>(GetProcAddress(module, "pcsx2gs_dod_prefetch_scene")),
-                              std::memory_order_release);
         g_dumpNow.store(reinterpret_cast<DumpNowFn>(GetProcAddress(module, "pcsx2gs_dod_dump_now")),
                         std::memory_order_release);
         g_dodCapture.store(reinterpret_cast<Pcsx2GsDodCaptureFn>(GetProcAddress(module, "pcsx2gs_dod_capture")),
@@ -504,61 +488,9 @@ namespace dodpcsx2
         return g_active.load(std::memory_order_acquire);
     }
 
-    // [DoD] DOD_GS_CAPTURE=<file>:<first field>:<fields>: records (u32 path, u32 bytes, data) of what the GS gets;
-    // path 0xFFFFFFFF marks the start of a field (bytes = field number). Read by tools/scripts/diag/gif_analyze.py.
-    struct GsCapture
-    {
-        FILE *file = nullptr;
-        uint64_t first = 0, last = 0;
-        bool parsed = false;
-        bool on = false;
-    };
-    GsCapture g_capture;
-
-    void captureField(uint64_t field)
-    {
-        if (!g_capture.parsed)
-        {
-            g_capture.parsed = true;
-            if (const char *v = std::getenv("DOD_GS_CAPTURE"))
-            {
-                std::string spec(v);
-                const size_t b = spec.rfind(':');
-                const size_t a = b == std::string::npos ? std::string::npos : spec.rfind(':', b - 1);
-                if (a != std::string::npos)
-                {
-                    g_capture.first = std::strtoull(spec.c_str() + a + 1, nullptr, 10);
-                    g_capture.last = g_capture.first + std::strtoull(spec.c_str() + b + 1, nullptr, 10);
-                    g_capture.file = std::fopen(spec.substr(0, a).c_str(), "wb");
-                }
-            }
-        }
-        if (!g_capture.file)
-            return;
-        g_capture.on = field >= g_capture.first && field < g_capture.last;
-        if (g_capture.on)
-        {
-            const uint32_t header[2] = {0xFFFFFFFFu, static_cast<uint32_t>(field)};
-            std::fwrite(header, sizeof(header), 1, g_capture.file);
-        }
-        else if (field >= g_capture.last)
-        {
-            std::fclose(g_capture.file);
-            g_capture.file = nullptr;
-            std::fprintf(stderr, "[pcsx2-gs] capture done\n");
-        }
-    }
-
     // The DLL side of gif/vsync/reset/readFifo: on the game thread, or with the GS thread on the GS thread.
     void gifDirect(int path, const uint8_t *data, uint32_t sizeBytes)
     {
-        cgtrace::gif(static_cast<unsigned>(path), data, sizeBytes);
-        if (g_capture.on && g_capture.file)
-        {
-            const uint32_t header[2] = {static_cast<uint32_t>(path), sizeBytes & ~15u};
-            std::fwrite(header, sizeof(header), 1, g_capture.file);
-            std::fwrite(data, 1, sizeBytes & ~15u, g_capture.file);
-        }
         // PCSX2's GIF handlers read the qwords with aligned SSE loads (movntdqa): a VIF1 DIRECT payload follows a
         // 4-byte VIFcode in our buffers, and an unaligned pointer faulted inside the DLL (as the Urban port's GS
         // thread does, the data goes through an aligned copy then).
@@ -575,9 +507,6 @@ namespace dodpcsx2
         g_gifBytes[std::clamp(path, 0, 3)] += sizeBytes & ~15u;
     }
 
-    bool fieldOffsetFixOn();
-    bool fieldOffsetStrip();
-
     void vsyncDirect(Pcsx2GsPrivRegs priv)
     {
         const uint32_t width = g_clientWidth.load(std::memory_order_relaxed);
@@ -588,23 +517,8 @@ namespace dodpcsx2
             g_height = height;
             g_api->resize(width, height);
         }
-        cgtrace::select(g_presents.load(std::memory_order_relaxed) + 1u, priv);
-        const auto presentStart = std::chrono::steady_clock::now();
         g_api->vsync(&priv);
-        // Explicit diagnostic only; malformed/overflowing periods are disabled.
-        // Simulates a display/driver that limits Present, without changing guest clocks.
-        static const uint32_t testPresentUs = ps2host::boundedUnsigned(
-            std::getenv("PS2_TEST_PRESENT_PERIOD_US"), 1000000u);
-        if (testPresentUs != 0u)
-        {
-            static auto due = std::chrono::steady_clock::now();
-            due = std::max(due + std::chrono::microseconds(testPresentUs), std::chrono::steady_clock::now());
-            std::this_thread::sleep_until(due);
-        }
         const uint64_t fields = g_presents.fetch_add(1u, std::memory_order_relaxed) + 1u;
-        cgtrace::vsync(fields, priv, std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - presentStart).count());
-        captureField(fields);
         ps2tkReplayField(fields, g_replayGrab.load(std::memory_order_acquire)); // stop 68 (bug_replay.cpp)
         {
             // [DoD] DOD_FPS=1: the game's frame rate = display flips (DISPFB changes) per second, every 300 fields.
@@ -621,32 +535,12 @@ namespace dodpcsx2
             {
                 const auto now = std::chrono::steady_clock::now();
                 const double seconds = std::chrono::duration<double>(now - windowStart).count();
-                static uint64_t lastEe = 0;
-                const uint64_t ee = g_dodIopEeCyclesTotal.load(std::memory_order_relaxed);
-                std::fprintf(stderr, "[fps] field %llu: %.1f game frames/s, %.1f fields/s, EE clock %.1f MHz (real 294.9)\n",
-                             static_cast<unsigned long long>(fields), flips / seconds, 300.0 / seconds,
-                             (ee - lastEe) / seconds / 1e6);
-                lastEe = ee;
+                std::fprintf(stderr, "[fps] field %llu: %.1f game frames/s, %.1f fields/s\n",
+                             static_cast<unsigned long long>(fields), flips / seconds, 300.0 / seconds);
                 flips = 0;
                 windowStart = now;
             }
         }
-        if (fieldOffsetFixOn() && fields % 300u == 0u)
-            std::fprintf(stderr, "[gs-field] fields %llu-%llu: %llu half-line offsets (%s)\n",
-                         static_cast<unsigned long long>(fields - 299u), static_cast<unsigned long long>(fields),
-                         static_cast<unsigned long long>(g_halfLineOffsets.exchange(0u, std::memory_order_relaxed)),
-                         fieldOffsetStrip() ? "removed" : "kept");
-        static const bool regLog = std::getenv("DOD_PCSX2_REGLOG") != nullptr;
-        if (regLog && (fields % 120u) == 1u)
-            std::fprintf(stderr, "[pcsx2-gs] field %llu pmode %llX smode1 %llX smode2 %llX dispfb1 %llX display1 %llX dispfb2 %llX display2 %llX bg %llX csr %llX\n",
-                         static_cast<unsigned long long>(fields), static_cast<unsigned long long>(priv.regset1[0]),
-                         static_cast<unsigned long long>(priv.regset1[1]), static_cast<unsigned long long>(priv.regset1[2]),
-                         static_cast<unsigned long long>(priv.regset1[7]), static_cast<unsigned long long>(priv.regset1[8]),
-                         static_cast<unsigned long long>(priv.regset1[9]), static_cast<unsigned long long>(priv.regset1[10]),
-                         static_cast<unsigned long long>(priv.regset1[14]), static_cast<unsigned long long>(priv.csr));
-        static const bool ipuReport = std::getenv("DOD_IPU_REPORT") != nullptr; // [DoD] IPU command counts every 600 fields
-        if (ipuReport && fields % 600u == 0u)
-            ps2_ipu_report();
         if (fields == 60u || fields % 3600u == 0u)
             std::fprintf(stderr, "[pcsx2-gs] %llu fields, GIF MB path1 %.1f path2 %.1f path3 %.1f\n",
                          static_cast<unsigned long long>(fields), g_gifBytes[1] / 1048576.0, g_gifBytes[2] / 1048576.0,
@@ -666,24 +560,6 @@ namespace dodpcsx2
             }
         }
         {
-            // [DoD] DOD_PCSX2_FIELDS=<dir>:<first field>:<count>: every field in the window, its display registers on
-            // stderr and PCSX2's presented image as <dir>/field_<n>.bmp (to look for per-field jitter).
-            struct FieldShots { std::string dir; uint64_t first = 0, last = 0; };
-            static const FieldShots shots = []() {
-                FieldShots f;
-                if (const char *v = std::getenv("DOD_PCSX2_FIELDS"))
-                {
-                    std::string text(v);
-                    const size_t b = text.rfind(':'), a = b == std::string::npos ? b : text.rfind(':', b - 1);
-                    if (a != std::string::npos && a > 0)
-                    {
-                        f.dir = text.substr(0, a);
-                        f.first = std::strtoull(text.c_str() + a + 1, nullptr, 10);
-                        f.last = f.first + std::strtoull(text.c_str() + b + 1, nullptr, 10);
-                    }
-                }
-                return f;
-            }();
             // Ours (stop 41): PS2TK_GS_SNAPSHOT_EVERY=<dir>:<fields> (tests) saves the picture every <fields> fields as
             // <dir>/f_<n>.bmp. Runs on the GS side, so it also works while a movie blocks the game thread (the
             // per-second PS2TK_GS_SNAPSHOT is taken from the host tick, which a movie does not reach).
@@ -714,7 +590,7 @@ namespace dodpcsx2
                         g_keyShotsDir.clear();
                 }
             }
-            if ((!shots.dir.empty() && fields >= shots.first && fields < shots.last) || keyShot)
+            if (keyShot)
             {
                 static const auto fieldClock0 = std::chrono::steady_clock::now();
                 const uint64_t *c = g_clockRing[fields % kClockRing];
@@ -728,7 +604,7 @@ namespace dodpcsx2
                              static_cast<unsigned long long>(priv.regset1[8]), static_cast<unsigned long long>(priv.regset1[9]),
                              static_cast<unsigned long long>(priv.regset1[10]), static_cast<unsigned long long>(priv.csr));
                 if (snapshot.empty())
-                    snapshot = (keyShot ? keyDir : shots.dir) + "/field_" + std::to_string(fields) + ".bmp";
+                    snapshot = keyDir + "/field_" + std::to_string(fields) + ".bmp";
             }
         }
         if (!snapshot.empty() && !g_api->snapshot(snapshot.c_str()))
@@ -737,8 +613,6 @@ namespace dodpcsx2
 
     void resetDirect()
     {
-        cgtrace::submitted(0, 0, false);
-        for (auto& path : cgtrace::state.paths) path = {};
         if (g_open)
             g_api->reset();
     }
@@ -761,93 +635,6 @@ namespace dodpcsx2
     // 64 KB chunk; full chunks, and the open one at every vsync, go to the GS thread in order. At most two fields
     // may wait for the GS thread (PCSX2's VsyncQueueSize); the game thread waits beyond that, and readFifo waits
     // for everything queued before it. The game thread's MXCSR travels with each command.
-    // [DoD] DoD renders its interlaced fields (SMODE2 FFMD, 224-line fields at 60 fps) with the 3D half a line apart on
-    // alternate fields (XYOFFSET OFY x.5 on one buffer, x.0 on the other) for a TV that puts odd fields one scanline
-    // lower; its 2D is drawn at the same place on both. PCSX2 shows the fields progressive (SYNCV left as the port sets
-    // it), so the 3D shook by a line from field to field. This takes the half line out of the copy of the GIF stream
-    // that PCSX2's GS gets (the game's memory and state are untouched): every field lines up. A tag walker per GIF
-    // path, because tags continue across transfers. DOD_GS_FIELD_OFFSET=keep sends the stream as it is.
-    // (Ours: in this port the stream goes as it is by default; see fieldOffsetFixOn.)
-    struct GifFieldOffsetFix
-    {
-        uint32_t left = 0u;
-        uint32_t nreg = 1u;
-        uint32_t idx = 0u;
-        uint32_t flg = 0u;
-        uint8_t regs[16]{};
-    };
-    GifFieldOffsetFix g_fieldFix[4];
-
-    // Ours: off by default in this port, DOD_GS_FIELD_OFFSET=fix turns it on (keep, or anything else, leaves it off).
-    // Dirge does not draw its fields half a line apart: from boot to the end of the chapter 1 final boss this changed
-    // no command at all (DOD_GS_FIELD_LOG=40, stop 36), and walking every GIF packet on the game thread cost about
-    // 1.5-2 fields/s in that fight. Fixer's walker below is left as it was, so the file still compares with Fixer's.
-    bool fieldOffsetFixOn()
-    {
-        static const bool on = []() { const char *v = std::getenv("DOD_GS_FIELD_OFFSET"); return v && (std::strcmp(v, "fix") == 0 || std::strcmp(v, "count") == 0); }();
-        return on;
-    }
-
-    // Ours (stop 45): DOD_GS_FIELD_OFFSET=count walks and counts like fix but leaves the stream as it is.
-    bool fieldOffsetStrip()
-    {
-        static const bool strip = []() { const char *v = std::getenv("DOD_GS_FIELD_OFFSET"); return v && std::strcmp(v, "fix") == 0; }();
-        return strip;
-    }
-
-    void fixFieldOffsets(uint32_t path, uint8_t *data, uint32_t bytes)
-    {
-        GifFieldOffsetFix &st = g_fieldFix[path & 3u];
-        for (uint32_t pos = 0u; pos + 16u <= bytes; pos += 16u)
-        {
-            uint64_t lo = 0u;
-            uint64_t hi = 0u;
-            std::memcpy(&lo, data + pos, 8u);
-            std::memcpy(&hi, data + pos + 8u, 8u);
-            if (st.left == 0u)
-            {
-                const uint32_t nloop = static_cast<uint32_t>(lo & 0x7FFFu);
-                st.flg = static_cast<uint32_t>((lo >> 58u) & 3u);
-                st.nreg = static_cast<uint32_t>((lo >> 60u) & 0xFu);
-                if (st.nreg == 0u)
-                    st.nreg = 16u;
-                for (uint32_t i = 0u; i < 16u; ++i)
-                    st.regs[i] = static_cast<uint8_t>((hi >> (4u * i)) & 0xFu);
-                st.idx = 0u;
-                st.left = st.flg == 0u ? nloop * st.nreg : st.flg == 1u ? (nloop * st.nreg + 1u) / 2u : nloop;
-                continue;
-            }
-            if (st.flg == 0u)
-            {
-                if (st.regs[st.idx % st.nreg] == 0xEu) // A+D
-                {
-                    const uint32_t addr = static_cast<uint32_t>(hi & 0xFFu);
-                    if ((addr == 0x18u || addr == 0x19u) && ((lo >> 32u) & 0xFu) == 8u) // XYOFFSET_1/2, OFY x.5
-                    {
-                        // DOD_GS_FIELD_LOG=<n>: the first n changes (path, offset, the qword before the change)
-                        static const int logLeft = []() { const char *v = std::getenv("DOD_GS_FIELD_LOG"); return v ? std::atoi(v) : 0; }();
-                        static int logged = 0;
-                        if (logged < logLeft)
-                        {
-                            ++logged;
-                            std::fprintf(stderr, "[gs-field] path %u pos %u nreg %u idx %u left %u lo %016llX hi %016llX\n", path, pos,
-                                         st.nreg, st.idx, st.left, static_cast<unsigned long long>(lo),
-                                         static_cast<unsigned long long>(hi));
-                        }
-                        g_halfLineOffsets.fetch_add(1u, std::memory_order_relaxed);
-                        if (fieldOffsetStrip())
-                        {
-                            lo &= ~(0xFull << 32u);
-                            std::memcpy(data + pos, &lo, 8u);
-                        }
-                    }
-                }
-                ++st.idx;
-            }
-            --st.left;
-        }
-    }
-
     // [DoD] std::vector::resize value-initializes (zero-fills) the new qwords, which push() then overwrites at once:
     // 8% of the EE thread's memcpy/memset time in room 0x386 (RUNTIME_PATCHES row 120). New qwords stay uninitialized.
     template <class T>
@@ -877,8 +664,6 @@ namespace dodpcsx2
             kVsync = 2,
             kReset = 3,
             kReadFifo = 4,
-            kCgSubmit = 5,
-            kHdCg = 6,
             kHdMovie = 7, // ours (stop 46): payload HdMovieFrame
             kMovieHalf = 8, // ours (stop 46): arg = which half of a movie picture was drawn
             kAspect = 9, // ours (stop 47): arg = 0 4:3, 1 16:9
@@ -926,8 +711,6 @@ namespace dodpcsx2
                 if ((bytes & 15u) != 0u) // the rest of the last qword, zero as before
                     std::memset(reinterpret_cast<uint8_t *>(&m_open[at + 1u]) + bytes, 0, 16u - (bytes & 15u));
             }
-            if (op == kGif && fieldOffsetFixOn())
-                fixFieldOffsets(arg, reinterpret_cast<uint8_t *>(&m_open[at + 1u]), bytes);
             if (op == kVsync)
             {
                 m_vsyncsInFlight.fetch_add(1u, std::memory_order_relaxed);
@@ -964,24 +747,6 @@ namespace dodpcsx2
             const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
             if (ns > 1000)
                 g_ps2tkGsBackpressureNs.fetch_add(static_cast<uint64_t>(ns), std::memory_order_relaxed);
-        }
-
-        // Stop 58 test: PS2TK_TEST_GS_STALL=<field>:<ms> holds the GS thread once after presenting that field (a GS
-        // hitch on demand, e.g. to check the EE scheduler's present backlog drain, PS2Recomp patch 0071).
-        static void testStall()
-        {
-            static const std::pair<uint64_t, int> at = [] {
-                std::pair<uint64_t, int> r{0u, 0};
-                if (const char *v = std::getenv("PS2TK_TEST_GS_STALL"))
-                {
-                    char *end = nullptr;
-                    r.first = std::strtoull(v, &end, 10);
-                    r.second = (end && *end == ':') ? std::atoi(end + 1) : 60;
-                }
-                return r;
-            }();
-            if (at.first != 0u && g_presents.load(std::memory_order_relaxed) == at.first)
-                std::this_thread::sleep_for(std::chrono::milliseconds(at.second));
         }
 
         void publish()
@@ -1085,7 +850,6 @@ namespace dodpcsx2
                     Pcsx2GsPrivRegs priv;
                     std::memcpy(&priv, payload, sizeof(priv));
                     vsyncDirect(priv);
-                    testStall();
                     {
                         std::lock_guard lock(m_mutex);
                         m_vsyncsInFlight.fetch_sub(1u, std::memory_order_relaxed);
@@ -1095,9 +859,6 @@ namespace dodpcsx2
                 }
                 case kReset:
                     resetDirect();
-                    break;
-                case kHdCg:
-                    if(auto fn=g_hdCg.load(std::memory_order_acquire)) fn(header[2]?payload:nullptr,header[2]);
                     break;
                 case kMovieHalf:
                     if (auto fn = g_movieHalf.load(std::memory_order_acquire))
@@ -1115,13 +876,6 @@ namespace dodpcsx2
                         fn(f.pixels, f.width, f.height, f.fbp, f.fbw, f.lines, f.which);
                     if (f.done)
                         f.done(f.user);
-                    break;
-                }
-                case kCgSubmit:
-                {
-                    uint64_t queued = 0;
-                    std::memcpy(&queued, payload, sizeof(queued));
-                    cgtrace::submitted(header[1] & 0x7fffffffu, queued, (header[1] >> 31) != 0);
                     break;
                 }
                 case kReadFifo:
@@ -1206,8 +960,6 @@ namespace dodpcsx2
             gifDirect(path, data, sizeBytes);
     }
 
-    bool hdCgSupported() { return active() && g_hdCg.load(std::memory_order_acquire)!=nullptr; }
-    const wchar_t* hdCgDefaultRoot() { static const std::wstring path=(exeDirectory()/"movies_hd").wstring(); return path.c_str(); }
     bool hdMovieSupported() { return active() && g_hdMovie.load(std::memory_order_acquire) != nullptr; }
     // Ours (stop 47). Game thread, in stream order: the picture's shape from here on (0 = 4:3, 1 = 16:9).
     void setAspect(uint32_t mode)
@@ -1250,24 +1002,6 @@ namespace dodpcsx2
                 frame.done(frame.user);
         }
     }
-    void hdCgFrame(const void* data, uint32_t bytes)
-    {
-        if (!hdCgSupported() || !onGsThread()) return;
-        if (GsThread* thread=gsThread()) thread->push(GsThread::kHdCg,0,data,bytes);
-        else if (ensureOpen()) g_hdCg.load(std::memory_order_acquire)(data,bytes);
-    }
-
-    // Called only by the guarded story-player hook, in game-thread order.
-    void cgSubmit(uint32_t frame, bool eligible)
-    {
-        if (!active() || !cgtrace::cadenceOn() || !onGsThread()) return;
-        const uint64_t queued = g_queuedVsyncs.load(std::memory_order_relaxed);
-        if (GsThread* thread = gsThread())
-            thread->push(GsThread::kCgSubmit, (frame & 0x7fffffffu) | (eligible ? 0x80000000u : 0u),
-                         &queued, sizeof(queued));
-        else
-            cgtrace::submitted(frame, queued, eligible);
-    }
 
     void vsync(const GSRegisters &regs)
     {
@@ -1276,19 +1010,6 @@ namespace dodpcsx2
         const uint64_t queued = g_queuedVsyncs.fetch_add(1u, std::memory_order_relaxed) + 1u;
         for (int i = 0; i < 8; ++i)
             g_clockRing[queued % kClockRing][i] = g_ps2tkClockDiag[i].load(std::memory_order_relaxed);
-        // Ours (stop 45): PS2TK_RPC_LOG_AT=<field>:<count> logs the RPCs of <count> fields from <field>, no pictures.
-        static const std::pair<uint64_t, int> rpcLogAt = [] {
-            std::pair<uint64_t, int> r{0u, 0};
-            if (const char *v = std::getenv("PS2TK_RPC_LOG_AT"))
-            {
-                char *end = nullptr;
-                r.first = std::strtoull(v, &end, 10);
-                r.second = (end && *end == ':') ? std::atoi(end + 1) : 300;
-            }
-            return r;
-        }();
-        if (rpcLogAt.first != 0u && queued == rpcLogAt.first)
-            g_ps2tkRpcLogFields.store(rpcLogAt.second, std::memory_order_relaxed);
         if (g_ps2tkRpcLogFields.load(std::memory_order_relaxed) > 0)
         {
             g_ps2tkRpcLogFields.fetch_sub(1, std::memory_order_relaxed);
@@ -1300,11 +1021,6 @@ namespace dodpcsx2
                                       regs.display2, regs.extbuf, regs.extdata, regs.extwrite, regs.bgcolor};
         std::memcpy(priv.regset1, regset1, sizeof(regset1));
         priv.csr = regs.csr.load(std::memory_order_acquire);
-        // [DoD] diagnostics: DOD_GS_FIELD_INVERT=1 gives PCSX2's GS the other field (CSR.FIELD flipped) than the game
-        // sees, to check which field order lines up with the half-line offset DoD renders alternate fields with.
-        static const bool fieldInvert = []() { const char *v = std::getenv("DOD_GS_FIELD_INVERT"); return v && v[0] == '1'; }();
-        if (fieldInvert)
-            priv.csr ^= 0x2000ull;
         priv.imr = regs.imr;
         priv.busdir = regs.busdir;
         priv.siglblid = regs.siglblid;
@@ -1382,14 +1098,12 @@ namespace dodpcsx2
             dumpNow(draws.c_str(), 2u);
         if (FILE *f = std::fopen((std::string(dir) + "/info.txt").c_str(), "w"))
         {
-            const char *edges = std::getenv("DOD_PARTICLE_EDGES");
-            std::fprintf(f, "%sscene prefetched 0x%X\nfields presented %llu\nscale %d\noptions %s\ncapture %s\n"
-                            "particle edge fix %s\ndraw dump %s\n",
-                         gameInfo ? gameInfo : "", g_lastScene.load(), static_cast<unsigned long long>(g_presents.load()),
+            std::fprintf(f, "%sfields presented %llu\nscale %d\noptions %s\ncapture %s\n"
+                            "draw dump %s\n",
+                         gameInfo ? gameInfo : "", static_cast<unsigned long long>(g_presents.load()),
                          g_scale, g_options.c_str(),
                          ab ? "A/B (1 snapshot; baseline frame and forced-off frame; baseline may already be profile-disabled)"
                          : light ? "light (1 snapshot, frame output)" : "full",
-                         edges && edges[0] == '0' ? "OFF (DOD_PARTICLE_EDGES=0)" : "see GS draw log (profile/env/draw gates; not assumed enabled)",
                          capture ? "draws\\: dod_draws_summary.txt (each frame's draws by effect kind), dod_draws.tsv (one line per draw), frame PNGs"
                          : dumpNow ? "draws\\ (old pcsx2gs.dll: per-draw info, BMP; no draw table)"
                                    : "no (pcsx2gs.dll lacks pcsx2gs_dod_capture)");
@@ -1404,18 +1118,6 @@ namespace dodpcsx2
             }
             std::fclose(f);
         }
-    }
-
-    void prefetchScene(uint32_t scene)
-    {
-        g_lastScene.store(scene, std::memory_order_relaxed);
-        if (const PrefetchSceneFn fn = g_prefetchScene.load(std::memory_order_acquire))
-            fn(scene);
-    }
-
-    uint64_t queuedVsyncs()
-    {
-        return g_queuedVsyncs.load(std::memory_order_relaxed);
     }
 
     void setMenu(void (*draw)(const ::Pcsx2GsUi *ui, void *user), void *user)
@@ -1564,9 +1266,6 @@ namespace dodpcsx2
     bool asynchronous() { return false; }
     uint64_t takeGuestWaitNs() { return 0u; }
     uint32_t fieldsInFlight() { return 0u; }
-    bool hdCgSupported() { return false; }
-    const wchar_t* hdCgDefaultRoot() { return L""; }
-    void hdCgFrame(const void*, uint32_t) {}
     bool hdMovieSupported() { return false; }
     void movieHalf(uint32_t) {}
     void setAspect(uint32_t) {}
@@ -1578,9 +1277,6 @@ namespace dodpcsx2
     void requestSnapshot(const char *) {}
     void requestLineCapture(const char *, bool, bool, const char *) {}
     uint64_t presents() { return 0u; }
-    void prefetchScene(uint32_t) {}
-    uint64_t queuedVsyncs() { return 0u; }
-    void cgSubmit(uint32_t, bool) {}
     void setMenu(void (*)(const ::Pcsx2GsUi *, void *), void *) {}
     void setOsd(const char *, uint32_t, float, const char *) {}
     bool setOsdBanner(const char *) { return false; }

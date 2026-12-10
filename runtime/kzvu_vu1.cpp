@@ -30,73 +30,8 @@ namespace dodkzvu
         uint64_t g_codeGeneration = ~0ull;
         constexpr uint32_t kBudget = 1u << 24; // run programs to their E bit (VIF1 is synchronous here)
 
-        // PS2TK_VU1_TRACE=<file>:<seconds>:<programs> (diagnostics): from <seconds> after start, records for the next
-        // <programs> VU1 runs: 'C' VU1 code once, 'M' pc/top/itop + VU1 data memory before each run, 'K' XGKICK packets.
-        struct Vu1Trace
-        {
-            FILE *file = nullptr;
-            std::chrono::steady_clock::time_point at;
-            int left = 0;
-            bool codeDone = false;
-        };
-        Vu1Trace &vu1Trace()
-        {
-            static Vu1Trace t = []()
-            {
-                Vu1Trace r;
-                if (const char *e = std::getenv("PS2TK_VU1_TRACE"))
-                {
-                    std::string spec(e);
-                    const size_t b = spec.rfind(':');
-                    const size_t a = spec.rfind(':', b - 1);
-                    if (a != std::string::npos && b != std::string::npos)
-                    {
-                        r.file = std::fopen(spec.substr(0, a).c_str(), "wb");
-                        r.at = std::chrono::steady_clock::now() + std::chrono::seconds(std::atoi(spec.c_str() + a + 1));
-                        r.left = std::atoi(spec.c_str() + b + 1);
-                    }
-                }
-                return r;
-            }();
-            return t;
-        }
-        void traceRun(uint32_t pc, uint32_t top, uint32_t itop)
-        {
-            Vu1Trace &t = vu1Trace();
-            if (!t.file || std::chrono::steady_clock::now() < t.at)
-                return;
-            if (t.left <= 0)
-            {
-                std::fclose(t.file);
-                t.file = nullptr;
-                std::fprintf(stderr, "[vu1-trace] done\n");
-                return;
-            }
-            --t.left;
-            if (!t.codeDone)
-            {
-                t.codeDone = true;
-                const uint32_t h[4] = {'C', static_cast<uint32_t>(kKzvuCodeSize), 0u, 0u};
-                std::fwrite(h, sizeof(h), 1, t.file);
-                std::fwrite(kzvuCodeMem(), 1, kKzvuCodeSize, t.file);
-            }
-            const uint32_t h[4] = {'M', pc, top, itop};
-            std::fwrite(h, sizeof(h), 1, t.file);
-            std::fwrite(kzvuDataMem(), 1, kKzvuDataSize, t.file);
-        }
-        void traceKick(const uint8_t *packet, uint32_t bytes)
-        {
-            Vu1Trace &t = vu1Trace();
-            if (!t.file || !t.codeDone)
-                return;
-            const uint32_t h[4] = {'K', bytes, 0u, 0u};
-            std::fwrite(h, sizeof(h), 1, t.file);
-            std::fwrite(packet, 1, bytes, t.file);
-        }
-
         void onXgkick(void *, const uint8_t *packet, uint32_t bytes, uint32_t)
         {
-            traceKick(packet, bytes);
             g_runtime->memory().submitGifPacket(GifPathId::Path1, packet, bytes);
         }
 
@@ -162,13 +97,11 @@ bool dodKzvuInstall(PS2Runtime &runtime, const char *mode)
     memory.setVu1MscalCallback([](uint32_t startPC, uint32_t top, uint32_t itop)
                                {
                                    prepare(top, itop);
-                                   traceRun(startPC, top, itop);
                                    kzvuExecute(startPC, kBudget);
                                    finish(); });
     memory.setVu1MscntCallback([](uint32_t top, uint32_t itop)
                                {
                                    prepare(top, itop);
-                                   traceRun(0xFFFFFFFFu, top, itop);
                                    kzvuExecute(0xFFFFFFFFu, kBudget);
                                    finish(); });
     std::fprintf(stderr, "[vu1] %s (kzvu, PCSX2 646df006a4), clamp 1\n",

@@ -1,15 +1,5 @@
-// Ours: what dod_pcsx2_gs.cpp expects from the rest of PS2Recomp-Fixer's runtime, which this port does not have.
-// "dod" / "DoD" in these names is Fixer's reference game, Shin Onimusha: Dawn of Dreams, not Dirge of Cerberus.
-#include <atomic>
-#include <cstdint>
-
-std::atomic<uint64_t> g_dodIopEeCyclesTotal{0}; // Fixer counts EE cycles here; nothing feeds it in this port, so
-                                                // DOD_FPS's "EE clock" reads 0
-extern "C" void ps2_ipu_report(void) {}         // Fixer's IPU report (DOD_IPU_REPORT). This port's movies use kzipu
-                                                // (runtime/kzipu_ipu.cpp), which has no report, so it does nothing
-
 // Ours: DoC's external-GS install (main.cpp patch 0035 calls it before PS2Runtime::run). PCSX2's GS is used when
-// pcsx2gs.dll sits next to the exe (the default; PS2TK_GS=soft keeps the software GS). Settings:
+// pcsx2gs.dll sits next to the exe (the software GS is the fallback). Settings:
 //   PS2TK_GS_SCALE   internal resolution 1..8 (default 4)
 //   PS2TK_GS_VSYNC   0 off / 1 on (default) / 2 mailbox ("Fast"); settings.ini vsync=, the Insert menu (stop 66)
 //   PS2TK_VOLUME     0..100 (default 100), PS2TK_MUTE=1: the game's sound (stop 66; settings.ini volume=, mute=)
@@ -24,6 +14,8 @@ extern "C" void ps2_ipu_report(void) {}         // Fixer's IPU report (DOD_IPU_R
 //                    monitor; exclusive asks for DXGI exclusive, which falls back to borderless (child window)
 // PCSX2's GameIndex GS fixes for SLUS-21419 are always applied.
 #include "dod_pcsx2_gs.h"
+#include <atomic>
+#include <cstdint>
 void ps2tkWidescreenField(); // widescreen.cpp (stop 47)
 bool ps2tkWidescreenOn();     // widescreen.cpp (stop 47)
 #include "runtime/ps2tk_gs_hooks.h"
@@ -671,27 +663,6 @@ namespace
                 accVblanks = 0;
             }
         }
-        // PS2TK_GS_LINECAP=<s>:<folder> (tests): the bridge's line capture (30 fields of snapshots, the draw table and
-        // PCSX2's dump of the draws) once, at that second.
-        static int linecapAt = -1;
-        static std::string linecapDir;
-        static bool linecapInit = false;
-        if (!linecapInit)
-        {
-            linecapInit = true;
-            if (const char *e = std::getenv("PS2TK_GS_LINECAP"))
-                if (const char *colon = std::strchr(e, ':'))
-                {
-                    linecapAt = std::atoi(e);
-                    linecapDir = colon + 1;
-                }
-        }
-        if (linecapAt >= 0 && sec >= linecapAt)
-        {
-            linecapAt = -1;
-            dodpcsx2::requestLineCapture(linecapDir.c_str(), false, false, "Dirge of Cerberus SLUS-21419 (ps2-recomp-toolkit test)");
-            std::fprintf(stderr, "[gs] line capture requested into %s\n", linecapDir.c_str());
-        }
         for (int &t : at)
             if (t >= 0 && sec >= t)
             {
@@ -745,8 +716,7 @@ namespace
         h.vsync = &countedVsync;
         h.reset = &countedReset;
         h.readFifo = &countedReadFifo;
-        // PS2TK_GS_BUILTIN=1 (tests): our software GS keeps drawing everything too (slow; for comparisons).
-        h.exclusive = std::getenv("PS2TK_GS_BUILTIN") == nullptr;
+        h.exclusive = true; // our software GS draws nothing while PCSX2's does
         std::fprintf(stderr, "[gs] PCSX2's GS presents (pcsx2gs.dll)\n");
         return true;
     }
@@ -754,11 +724,8 @@ namespace
 
 void ps2tkGsInstall()
 {
-    // Default since 2026-11-04. PS2TK_GS=soft keeps the runtime's software GS (also used when pcsx2gs.dll is missing
-    // or fails to open: attach() then returns false and the runtime presents as before).
-    const char *mode = std::getenv("PS2TK_GS");
-    if (mode && (std::strcmp(mode, "soft") == 0 || std::strcmp(mode, "software") == 0))
-        return;
+    // The runtime's software GS is the safety net: when pcsx2gs.dll is missing or fails to open, attach() returns
+    // false and the runtime draws and presents itself.
     // PCSX2 GameIndex, SLUS-21419: autoFlush 1 (lighting), halfPixelOffset 5 (ghosting), nativeScaling 2
     // (post-processing), recommendedBlendingLevel 4 (light brightness).
     std::string options = "autoflush=1;half_pixel_offset=5;native_scaling=2;blending=4;anisotropy=16";

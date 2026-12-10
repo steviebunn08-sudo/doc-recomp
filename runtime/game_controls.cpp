@@ -1,6 +1,6 @@
 // Stop 56: the game's own control settings, read and changed by the Insert menu's Controls tab.
 //
-// Dirge of Cerberus keeps three tables in EE RAM, its Options > Config's settings (found with a RAM dump, ram_dump.cpp,
+// Dirge of Cerberus keeps three tables in EE RAM, its Options > Config's settings (found with a RAM dump
 // and the generated code; the save routine 0x256358 copies all three into the save data, so they go onto the memory
 // card with the game's settings, and loading a save puts its own back):
 //   controller 0x4DF840, 6-byte entries, count u32 at 0x4DF9C0 (37 at the start, room for 64):

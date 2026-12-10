@@ -1,0 +1,1308 @@
+ps2-recomp-toolkit patch 0076 (Dirge of Cerberus stop 78, 2026-12-10; ours, written by Claude, an AI). GPL-3.0.
+Removes test switches and one-off diagnostics that earlier patches of ours added and that have done their work. Nothing
+changes for a game started without them. Gone: DOD_IO_CENSUS (its IOP side), DOD_ADMA_WATCH(_PC), DOD_SPU2_TRACE,
+DOD_SPU2_STEMS, DOD_SPU2_REVERB(_STEMS, _CORE) and the audio trace sinks; PS2TK_ADMA_MADR, PS2TK_IOP_CALL_LOG,
+PS2TK_IOP_CUT_DUMP, PS2TK_IOP_CLOCK(_LOG), PS2TK_IOP_IDLE_FASTPATH, PS2TK_IOP_VBLANK_SYNC; PS2TK_EE_BATCH, PS2TK_EE_PACING,
+PS2TK_EE_BACKLOG(_LOG); PS2TK_VIF_FASTPATH, PS2TK_VIF1_LOG; PS2TK_GS_THREAD(S). What each of them switched is now always
+in its default state.
+
+diff --git a/ps2xIOP/include/ps2x/iop/iop_subsystem.h b/ps2xIOP/include/ps2x/iop/iop_subsystem.h
+index dfdd9d8..722ff58 100644
+--- a/ps2xIOP/include/ps2x/iop/iop_subsystem.h
++++ b/ps2xIOP/include/ps2x/iop/iop_subsystem.h
+@@ -56,8 +56,6 @@ namespace ps2x::iop
+         void enableThread(bool enable);
+         [[nodiscard]] bool threadEnabled() const noexcept;
+         void publishEeCycles(uint64_t totalEeCycles) noexcept;
+-        // Patch 0065: runs the IOP up to the published EE time on the calling thread (no-op unthreaded).
+-        void catchUpToEe() noexcept;
+ 
+     private:
+         class Impl;
+diff --git a/ps2xIOP/src/emulator/core/iop_memory.cpp b/ps2xIOP/src/emulator/core/iop_memory.cpp
+index 102d957..2c3a595 100644
+--- a/ps2xIOP/src/emulator/core/iop_memory.cpp
++++ b/ps2xIOP/src/emulator/core/iop_memory.cpp
+@@ -98,9 +98,8 @@ namespace ps2x::iop::detail
+             // sceSdBlockTransStatus returns it; Dirge of Cerberus's stream thread feeds 4 KB chunks by it. With the
+             // address frozen at the start of each 32 KB half, the game fed eight chunks at once every 10.24 fields
+             // (seven rpc 11 calls in one field). The visible truck jitter in chapter 2 turned out to be in the original
+-            // game too (PCSX2 recording). PS2TK_ADMA_MADR=off gives the old frozen address.
+-            static const bool movingMadr = [] { const char *v = std::getenv("PS2TK_ADMA_MADR"); return !(v && std::strcmp(v, "off") == 0); }();
+-            if (movingMadr && (phys == kDmaSpu0Chcr - 8u || phys == kDmaSpu1Chcr - 8u))
++            // game too (PCSX2 recording).
++            if (phys == kDmaSpu0Chcr - 8u || phys == kDmaSpu1Chcr - 8u)
+             {
+                 uint32_t moving = 0u;
+                 if (m_spu2.autoDmaAddress(phys == kDmaSpu1Chcr - 8u ? 1 : 0, moving))
+@@ -132,7 +131,7 @@ namespace ps2x::iop::detail
+         if (isSpu2Address(phys))
+         {
+             const uint32_t shift = (phys & 1u) * 8u;
+-            const uint16_t current = m_spu2.read16Raw(phys - Spu2Base);
++            const uint16_t current = m_spu2.read16(phys - Spu2Base);
+             m_spu2.write16(phys - Spu2Base, static_cast<uint16_t>((current & ~(0xFFu << shift)) | (static_cast<uint32_t>(value) << shift)));
+             return;
+         }
+diff --git a/ps2xIOP/src/emulator/core/iop_spu2.cpp b/ps2xIOP/src/emulator/core/iop_spu2.cpp
+index 45a56bc..6d68376 100644
+--- a/ps2xIOP/src/emulator/core/iop_spu2.cpp
++++ b/ps2xIOP/src/emulator/core/iop_spu2.cpp
+@@ -5,188 +5,9 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+-#include <chrono>
+-#include <map>
+-#include <mutex>
+-#include <string>
+ #include <unordered_map>
+ #include <utility>
+ 
+-namespace ps2x::iop
+-{
+-    void (*g_dodSpu2StemsSink)(const int16_t *stems6) = nullptr;
+-    void (*g_dodSpu2EventSink)(const char *text) = nullptr;
+-    uint32_t *g_dodAdmaLastWrite = nullptr;
+-    uint32_t g_dodAdmaNow = 1u;
+-    uint32_t *g_dodAdmaLastPc = nullptr;
+-    uint32_t *g_dodAdmaLastSrc = nullptr;
+-    uint32_t g_dodIopStorePc = 0u;
+-    bool g_dodAdmaCopyActive = false;
+-    uint32_t g_dodAdmaCopyDelta = 0u;
+-
+-    uint32_t g_dodAdmaLoadPcLo = 0u;
+-    uint32_t g_dodAdmaLoadPcHi = 0u;
+-    DodSchedEvent g_dodSchedRing[256]{};
+-    uint32_t g_dodSchedCount = 0u;
+-    void (*g_dodDescribeIopThreads)() = nullptr;
+-
+-    namespace
+-    {
+-        struct IopIoEntry
+-        {
+-            uint64_t reads = 0u, writes = 0u;
+-            uint32_t orBits = 0u, andBits = ~0u, lastWrite = 0u, lastRead = 0u;
+-        };
+-        struct IopIoCensus
+-        {
+-            std::mutex mutex;
+-            std::map<uint32_t, IopIoEntry> entries;
+-            std::string path;
+-            std::chrono::steady_clock::time_point lastDump = std::chrono::steady_clock::now();
+-            uint32_t sinceCheck = 0u;
+-            void dump()
+-            {
+-                std::FILE *f = std::fopen(path.c_str(), "w");
+-                if (!f)
+-                    return;
+-                std::fprintf(f, "address,reads,writes,or_bits,and_bits,last_write,last_read\n");
+-                for (const auto &[addr, e] : entries)
+-                    std::fprintf(f, "%08X,%llu,%llu,%08X,%08X,%08X,%08X\n", addr, static_cast<unsigned long long>(e.reads),
+-                                 static_cast<unsigned long long>(e.writes), e.orBits, e.writes ? e.andBits : 0u, e.lastWrite, e.lastRead);
+-                std::fclose(f);
+-            }
+-            ~IopIoCensus()
+-            {
+-                std::lock_guard<std::mutex> lock(mutex);
+-                dump();
+-            }
+-        };
+-        IopIoCensus *iopIoCensus()
+-        {
+-            static IopIoCensus *const c = []() -> IopIoCensus * {
+-                const char *v = std::getenv("DOD_IO_CENSUS");
+-                if (!v || !*v)
+-                    return nullptr;
+-                static IopIoCensus instance;
+-                instance.path = std::string(v) + ".iop.csv";
+-                return &instance;
+-            }();
+-            return c;
+-        }
+-    }
+-
+-    void dodIopIoNote(uint32_t address, bool write, uint32_t value)
+-    {
+-        IopIoCensus *c = iopIoCensus();
+-        if (!c)
+-            return;
+-        std::lock_guard<std::mutex> lock(c->mutex);
+-        IopIoEntry &e = c->entries[address];
+-        if (write)
+-        {
+-            ++e.writes;
+-            e.orBits |= value;
+-            e.andBits &= value;
+-            e.lastWrite = value;
+-        }
+-        else
+-        {
+-            ++e.reads;
+-            e.lastRead = value;
+-        }
+-        if (++c->sinceCheck >= 4096u)
+-        {
+-            c->sinceCheck = 0u;
+-            const auto now = std::chrono::steady_clock::now();
+-            if (now - c->lastDump >= std::chrono::seconds(20))
+-            {
+-                c->lastDump = now;
+-                c->dump();
+-            }
+-        }
+-    }
+-
+-    namespace
+-    {
+-        uint32_t *g_dodAdmaLastRead = nullptr;
+-
+-        // Consecutive stale halfwords read by the mixer, printed as one line.
+-        struct StaleRun
+-        {
+-            uint32_t first = 0u, next = 0u, count = 0u, pc = 0u, writer = 0u, writtenAgo = 0u, readAgo = 0u, at = 0u;
+-        };
+-        void flushStaleRun(StaleRun &run)
+-        {
+-            static uint32_t lines = 0u;
+-            if (run.count >= 16u && lines < 1500u) // shorter runs are mixer state words read every pass
+-            {
+-                ++lines;
+-                std::fprintf(stderr, "[adma-load] stale run sample %u pc %05X addr %05X..%05X (%u halfwords) written %u ago by %05X, last read %u ago\n",
+-                             run.at, run.pc, run.first, run.next - 2u, run.count, run.writtenAgo, run.writer, run.readAgo);
+-            }
+-            run.count = 0u;
+-        }
+-    }
+-
+-    void dodAdmaNoteLoad(uint32_t pc, uint32_t address, uint32_t size)
+-    {
+-        if (!g_dodAdmaLastWrite)
+-            return;
+-        if (!g_dodAdmaLastRead)
+-            g_dodAdmaLastRead = new uint32_t[0x200000u / 2u]();
+-        static StaleRun run;
+-        struct Counter
+-        {
+-            uint32_t staleBlock = 0u, staleCpu = 0u, firstAddr = 0u, lastAddr = 0u, writerPc = 0u;
+-        };
+-        static std::map<uint32_t, Counter> counters; // by load pc
+-        static uint32_t nextReport = 5u * 48000u, detailLines = 0u;
+-        const uint32_t now = g_dodAdmaNow;
+-        const uint32_t phys = address & 0x1FFFFFu;
+-        for (uint32_t h = phys >> 1u; h <= (phys + size - 1u) >> 1u && h < 0x100000u; ++h)
+-        {
+-            const uint32_t written = g_dodAdmaLastWrite[h] & 0x7FFFFFFFu;
+-            const uint32_t read = g_dodAdmaLastRead[h];
+-            // Stale: written once, read since, not rewritten, and that read was a while ago (not the same pass).
+-            if (written != 0u && read != 0u && written <= read && now > read + 64u)
+-            {
+-                Counter &c = counters[pc];
+-                const bool block = (g_dodAdmaLastWrite[h] & 0x80000000u) != 0u;
+-                (block ? c.staleBlock : c.staleCpu)++;
+-                if (c.firstAddr == 0u || (h << 1u) < c.firstAddr)
+-                    c.firstAddr = h << 1u;
+-                c.lastAddr = std::max(c.lastAddr, h << 1u);
+-                c.writerPc = g_dodAdmaLastPc[h];
+-                if (run.count != 0u && (h << 1u) == run.next)
+-                {
+-                    ++run.count;
+-                    run.next += 2u;
+-                }
+-                else
+-                {
+-                    flushStaleRun(run);
+-                    run = StaleRun{h << 1u, (h << 1u) + 2u, 1u, pc, g_dodAdmaLastPc[h], now - written, now - read, now};
+-                }
+-            }
+-            else if (run.count != 0u && (h << 1u) != run.next - 2u)
+-                flushStaleRun(run);
+-            (void)detailLines;
+-            g_dodAdmaLastRead[h] = now;
+-        }
+-        if (now >= nextReport)
+-        {
+-            nextReport = now + 5u * 48000u;
+-            std::fprintf(stderr, "[adma-load] %.1f s stale reads by load pc:", now / 48000.0);
+-            for (const auto &[loadPc, c] : counters)
+-                if (c.staleBlock + c.staleCpu >= 8u)
+-                    std::fprintf(stderr, " %05X: block %u cpu %u [%05X..%05X] writer %05X;", loadPc, c.staleBlock, c.staleCpu, c.firstAddr,
+-                                 c.lastAddr, c.writerPc);
+-            std::fprintf(stderr, "\n");
+-            counters.clear();
+-        }
+-    }
+-}
+-
+ namespace ps2x::iop::detail
+ {
+     namespace
+@@ -234,55 +55,12 @@ namespace ps2x::iop::detail
+             return up;
+         }();
+ 
+-        // [DoD] DOD_SPU2_REVERB=0: no reverb (the mix of build 276 and before, for A/B); on by default.
+-        bool reverbOn()
+-        {
+-            static const bool on = []() { const char *v = std::getenv("DOD_SPU2_REVERB"); return !(v && v[0] == '0'); }();
+-            return on;
+-        }
+-
+-        // [DoD] DOD_SPU2_REVERB_STEMS=<file>: raw 4-channel 16-bit 48 kHz: core 1 reverb input (the wet sum,
+-        // saturated) L/R and core 1 reverb return after EVOL L/R. DOD_SPU2_REVERB_CORE=0 selects core 0 instead (a game
+-        // that puts its effects there). Selection never changes routing, effect registers or the audio mix.
+-        int reverbStemsCore()
+-        {
+-            static const int core = []() { const char *v = std::getenv("DOD_SPU2_REVERB_CORE"); return v && std::strcmp(v, "0") == 0 ? 0 : 1; }();
+-            return core;
+-        }
+-
+-        std::FILE *reverbStemsFile()
+-        {
+-            static std::FILE *const file = []() -> std::FILE * {
+-                const char *path = std::getenv("DOD_SPU2_REVERB_STEMS");
+-                return path && *path ? std::fopen(path, "wb") : nullptr;
+-            }();
+-            return file;
+-        }
+-
+         // PCSX2's MUL(x, y) = x * y >> 15 on 32-bit int (wraps like x86 imul if it ever overflows).
+         int32_t revbMul(int32_t x, int32_t y)
+         {
+             return static_cast<int32_t>(static_cast<uint32_t>(x) * static_cast<uint32_t>(y)) >> 15;
+         }
+ 
+-        // [DoD] DOD_SPU2_TRACE=1: the first AutoDMA and routing events on stderr.
+-        bool traceOn()
+-        {
+-            static const bool on = []() { const char *v = std::getenv("DOD_SPU2_TRACE"); return v && v[0] == '1'; }();
+-            return on;
+-        }
+-
+-        void trace(const char *format, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+-        {
+-            static int count = 0;
+-            if (!traceOn() || count >= 400)
+-                return;
+-            ++count;
+-            std::fprintf(stderr, "[spu2-trace] ");
+-            std::fprintf(stderr, format, a, b, c, d);
+-            std::fprintf(stderr, "\n");
+-        }
+-
+         // [DoD] PS2TK_SPU2_VOICE_LOG=1 (stop 72): every key on / key off and every voice that keeps looping, on stderr.
+         bool voiceLogOn()
+         {
+@@ -378,35 +156,6 @@ namespace ps2x::iop::detail
+             s.startHi = s.srcHi = 0u;
+         }
+ 
+-        // AutoDMA underruns (a gap of silence in the streamed sound) are counted apart from the other events, so a long
+-        // run still reports every one of them (up to 2000).
+-        void traceUnderrun(uint32_t core, uint32_t filled, uint32_t inputPos, uint32_t sample)
+-        {
+-            if (g_dodSpu2EventSink)
+-            {
+-                char text[160];
+-                std::snprintf(text, sizeof(text), "SPU2 core %u AutoDMA underrun: %u of 1024 bytes (silence in the stream), SPU2 sample %u",
+-                              core, filled, sample);
+-                g_dodSpu2EventSink(text);
+-            }
+-            static uint32_t count = 0;
+-            if (!traceOn() || count >= 2000u)
+-                return;
+-            ++count;
+-            std::fprintf(stderr, "[spu2-underrun] #%u core %u AutoDMA underrun: pulled %u of 1024 bytes at inputPos %03X, sample %u (%.2f s)\n",
+-                         count, core, filled, inputPos, sample, sample / 48000.0);
+-        }
+-
+-        // [DoD] DOD_SPU2_STEMS=<file>: raw 6-channel 16-bit 48 kHz stems (see generate).
+-        std::FILE *stemsFile()
+-        {
+-            static std::FILE *const file = []() -> std::FILE * {
+-                const char *path = std::getenv("DOD_SPU2_STEMS");
+-                return path && *path ? std::fopen(path, "wb") : nullptr;
+-            }();
+-            return file;
+-        }
+-
+         int32_t clamp16(int32_t value)
+         {
+             return std::clamp(value, -32768, 32767);
+@@ -433,33 +182,6 @@ namespace ps2x::iop::detail
+             return lanes[0];
+         }
+ 
+-        // [DoD] DOD_ADMA_WATCH=1: see g_dodAdmaLastWrite. lastPull is the SPU2 sample (+1) at which each IOP RAM
+-        // halfword was last pulled by AutoDMA. Bit 31 of a last-write entry marks a block write (writeRam / zeroRam:
+-        // HLE memcpy, SIF, loader) rather than a CPU store.
+-        uint32_t *admaLastPull()
+-        {
+-            static uint32_t *const table = []() -> uint32_t * {
+-                const char *v = std::getenv("DOD_ADMA_WATCH");
+-                if (!v || v[0] != '1')
+-                    return nullptr;
+-                constexpr size_t halfwords = 0x200000u / 2u;
+-                g_dodAdmaLastWrite = new uint32_t[halfwords]();
+-                g_dodAdmaLastPc = new uint32_t[halfwords]();
+-                g_dodAdmaLastSrc = new uint32_t[halfwords]();
+-                // Load checks only with DOD_ADMA_WATCH_PC (e.g. BE000:BF130 = CRI_ADXI's mixer at base 0xBA400): they
+-                // slow the IOP enough that the right-channel fault stopped showing up.
+-                if (const char *range = std::getenv("DOD_ADMA_WATCH_PC"))
+-                    (void)std::sscanf(range, "%x:%x", &g_dodAdmaLoadPcLo, &g_dodAdmaLoadPcHi);
+-                return new uint32_t[halfwords]();
+-            }();
+-            return table;
+-        }
+-
+-        struct AdmaWatchStats
+-        {
+-            uint32_t pulls = 0u, staleL = 0u, staleR = 0u, staleHwL = 0u, staleHwR = 0u, lines = 0u, nextSummary = 48000u;
+-        };
+-
+         uint32_t setLow16(uint32_t current, uint16_t value)
+         {
+             return (current & 0xFFFF0000u) | value;
+@@ -575,7 +297,6 @@ namespace ps2x::iop::detail
+     IopSpu2::IopSpu2()
+         : m_ram(RamHalfwords)
+     {
+-        (void)admaLastPull(); // [DoD] DOD_ADMA_WATCH: allocate the tables before the first IOP write
+         reset();
+     }
+ 
+@@ -624,13 +345,6 @@ namespace ps2x::iop::detail
+     }
+ 
+     uint16_t IopSpu2::read16(uint32_t offset) const
+-    {
+-        const uint16_t value = read16Raw(offset);
+-        dodIopIoNote(0x1F900000u + (offset & (RegisterBytes - 2u)), false, value); // [DoD] DOD_IO_CENSUS
+-        return value;
+-    }
+-
+-    uint16_t IopSpu2::read16Raw(uint32_t offset) const
+     {
+         offset &= (RegisterBytes - 1u) & ~1u;
+         // [DoD] The master area (0x760..0x7AF) lies inside core 1's 0x400..0x7FF block, so it is checked first (it
+@@ -669,7 +383,6 @@ namespace ps2x::iop::detail
+ 
+     void IopSpu2::write16(uint32_t offset, uint16_t value)
+     {
+-        dodIopIoNote(0x1F900000u + (offset & (RegisterBytes - 2u)), true, value); // [DoD] DOD_IO_CENSUS
+         offset &= (RegisterBytes - 1u) & ~1u;
+         m_regs[offset / 2u] = value;
+         // [DoD] Master area first: it lies inside core 1's 0x400..0x7FF block, and checked after the core block it was
+@@ -680,28 +393,24 @@ namespace ps2x::iop::detail
+             switch ((offset - kMasterBase) % kMasterStride)
+             {
+             case 0x0u:
+-                trace("core %u MVOLL=%04X at sample %u", (offset - kMasterBase) / kMasterStride, value, m_sampleCounter, 0u);
+                 core.mvolL.write(value);
+                 break;
+             case 0x2u:
+                 core.mvolR.write(value);
+                 break;
+             case 0x4u:
+-                trace("core %u EVOLL=%04X at sample %u", (offset - kMasterBase) / kMasterStride, value, m_sampleCounter, 0u);
+                 core.evolL = static_cast<int16_t>(value);
+                 break;
+             case 0x6u:
+                 core.evolR = static_cast<int16_t>(value);
+                 break;
+             case 0x8u:
+-                trace("core %u AVOLL=%04X at sample %u", (offset - kMasterBase) / kMasterStride, value, m_sampleCounter, 0u);
+                 core.avolL = static_cast<int16_t>(value);
+                 break;
+             case 0xAu:
+                 core.avolR = static_cast<int16_t>(value);
+                 break;
+             case 0xCu:
+-                trace("core %u BVOLL=%04X at sample %u", (offset - kMasterBase) / kMasterStride, value, m_sampleCounter, 0u);
+                 core.bvolL = static_cast<int16_t>(value);
+                 break;
+             case 0xEu:
+@@ -906,13 +615,9 @@ namespace ps2x::iop::detail
+             core.vmixer = setHigh8(core.vmixer, value);
+             break;
+         case 0x198u:
+-            trace("core %u MMIX=%04X", static_cast<uint32_t>(coreIndex), value, 0u, 0u);
+             core.mmix = value;
+             break;
+         case 0x19Au:
+-            if (((core.attr ^ value) & 0x80u) != 0u)
+-                trace("core %u ATTR=%04X (effects %u) at sample %u", static_cast<uint32_t>(coreIndex), value,
+-                      (value & 0x80u) != 0u ? 1u : 0u, m_sampleCounter);
+             core.attr = value;
+             break;
+         case 0x19Cu:
+@@ -945,8 +650,6 @@ namespace ps2x::iop::detail
+             core.tsa = (core.tsa + 1u) & kAddressMask;
+             break;
+         case 0x1B0u:
+-            trace("core %u ADMAS=%04X (queued %u blocks) at sample %u", static_cast<uint32_t>(coreIndex), value,
+-                  static_cast<uint32_t>(core.autoDma.size()), m_sampleCounter);
+             core.admas = value;
+             if (!autoDmaEnabled(coreIndex))
+                 autoDmaStop(coreIndex);
+@@ -1262,14 +965,8 @@ namespace ps2x::iop::detail
+ 
+     uint32_t IopSpu2::generate(int16_t *out, uint32_t frames)
+     {
+-        struct NowAfter
+-        {
+-            const uint32_t &counter;
+-            ~NowAfter() { g_dodAdmaNow = counter + 1u; }
+-        } nowAfter{m_sampleCounter};
+         for (uint32_t frame = 0; frame < frames; ++frame)
+         {
+-            g_dodAdmaNow = m_sampleCounter + 1u;
+             bool autoDmaEnded = false;
+             int32_t coreOutL[2] = {0, 0};
+             int32_t coreOutR[2] = {0, 0};
+@@ -1315,13 +1012,6 @@ namespace ps2x::iop::detail
+                     autoDmaEnded = true;
+                 core.inputPos = (core.inputPos + 1u) & 0x1FFu;
+ 
+-                if (c == 1)
+-                {
+-                    m_stemInputL = inputL;
+-                    m_stemInputR = inputR;
+-                    m_stemVoicesL = dryL;
+-                    m_stemVoicesR = dryR;
+-                }
+                 // [DoD] Core 0's output comes in as core 1's external input, scaled by AVOL (BVOL is the sound data
+                 // input volume), as in PCSX2's SPU2; core 0 has none (its MMIX bits 0-3 are ignored).
+                 const int32_t extL = c == 1 ? (coreOutL[0] * core.avolL) >> 15 : 0;
+@@ -1359,19 +1049,11 @@ namespace ps2x::iop::detail
+                 // [DoD] Reverb return through EVOL (PCSX2: TD + ApplyVolume(DoReverb(TW), FxVol)); master volume after.
+                 int32_t revL = 0;
+                 int32_t revR = 0;
+-                if (reverbOn())
+-                    doReverb(core, revInL, revInR, revL, revR);
++                doReverb(core, revInL, revInR, revL, revR);
+                 revL = (revL * core.evolL) >> 15;
+                 revR = (revR * core.evolR) >> 15;
+                 mixL += revL;
+                 mixR += revR;
+-                if (c == reverbStemsCore() && reverbStemsFile())
+-                {
+-                    const int16_t rs[4] = {static_cast<int16_t>(clamp16(revInL)), static_cast<int16_t>(clamp16(revInR)),
+-                                           static_cast<int16_t>(clamp16(revL)), static_cast<int16_t>(clamp16(revR))};
+-                    std::fwrite(rs, sizeof(rs), 1, reverbStemsFile());
+-                }
+-
+                 core.mvolL.tick();
+                 core.mvolR.tick();
+                 coreOutL[c] = clamp16((clamp16(mixL) * core.mvolL.current) >> 15);
+@@ -1380,17 +1062,6 @@ namespace ps2x::iop::detail
+             out[frame * 2u] = static_cast<int16_t>(coreOutL[1]);
+             out[frame * 2u + 1u] = static_cast<int16_t>(coreOutR[1]);
+             ++m_sampleCounter;
+-            if (g_dodSpu2StemsSink || stemsFile())
+-            {
+-                // [DoD] diagnostics: core 0 output L/R, core 1 sound data input L/R, core 1 voices L/R.
+-                const int16_t stems[6] = {static_cast<int16_t>(coreOutL[0]), static_cast<int16_t>(coreOutR[0]),
+-                                          static_cast<int16_t>(clamp16(m_stemInputL)), static_cast<int16_t>(clamp16(m_stemInputR)),
+-                                          static_cast<int16_t>(clamp16(m_stemVoicesL)), static_cast<int16_t>(clamp16(m_stemVoicesR))};
+-                if (g_dodSpu2StemsSink)
+-                    g_dodSpu2StemsSink(stems);
+-                if (stemsFile())
+-                    std::fwrite(stems, sizeof(stems), 1, stemsFile());
+-            }
+             if (autoDmaEnded)
+                 return frame + 1u;
+         }
+@@ -1404,17 +1075,10 @@ namespace ps2x::iop::detail
+ 
+     void IopSpu2::autoDmaStart(int coreIndex, const uint8_t *source, uint32_t bytes, uint32_t iopAddress)
+     {
+-        static uint32_t s_startTraces = 0u;
+-        if (++s_startTraces <= 16u)
+-            trace("core %u AutoDMA start 0x%05X +%u bytes, inputPos %03X", static_cast<uint32_t>(coreIndex & 1), iopAddress, bytes, m_cores[coreIndex & 1].inputPos);
+-        if (admaLastPull() && s_startTraces <= 60u)
+-            std::fprintf(stderr, "[adma-watch] start core %u 0x%05X +%u at sample %u inputPos %03X queued %u\n",
+-                         static_cast<uint32_t>(coreIndex & 1), iopAddress, bytes, m_sampleCounter,
+-                         m_cores[coreIndex & 1].inputPos, static_cast<uint32_t>(m_cores[coreIndex & 1].autoDma.size()));
+         if (streamLogOn())
+             streamLogStart(coreIndex & 1, iopAddress, bytes, m_sampleCounter);
+         if (source && bytes != 0u)
+-            m_cores[coreIndex & 1].autoDma.push_back(Core::AutoDmaBlock{source, bytes, 0u, iopAddress, m_sampleCounter});
++            m_cores[coreIndex & 1].autoDma.push_back(Core::AutoDmaBlock{source, bytes, 0u, iopAddress});
+     }
+ 
+     void IopSpu2::autoDmaStop(int coreIndex)
+@@ -1457,54 +1121,13 @@ namespace ps2x::iop::detail
+         std::array<uint8_t, 0x400> bytes{};
+         uint32_t filled = 0u;
+         bool ended = false;
+-        // [DoD] DOD_ADMA_WATCH: per left/right half of this 1 KB, halfwords not rewritten since their last pull
+-        // (stale) and the age of the newest / oldest write.
+-        uint32_t *const lastPull = admaLastPull();
+-        const uint32_t now = m_sampleCounter + 1u;
+-        uint32_t stale[2] = {0u, 0u}, firstStale[2] = {~0u, ~0u}, lastStale[2] = {0u, 0u};
+-        uint32_t newest[2] = {0u, 0u}, oldest[2] = {~0u, ~0u}, newestBlockWrite[2] = {0u, 0u};
+-        uint32_t srcFirst = 0u, blockAddress = 0u, blockSample = 0u, srcStreamLog = 0u;
+-        std::array<uint32_t, 0x200> writerPc{}, writerSrc{}, writerAt{}; // per halfword of this 1 KB
++        uint32_t srcStreamLog = 0u;
+         while (filled < bytes.size() && !core.autoDma.empty())
+         {
+             Core::AutoDmaBlock &block = core.autoDma.front();
+             const uint32_t take = std::min<uint32_t>(static_cast<uint32_t>(bytes.size()) - filled, block.bytes - block.offset);
+             if (filled == 0u)
+                 srcStreamLog = block.iopAddress + block.offset;
+-            if (lastPull && g_dodAdmaLastWrite)
+-            {
+-                if (filled == 0u)
+-                {
+-                    srcFirst = block.iopAddress + block.offset;
+-                    blockAddress = block.iopAddress;
+-                    blockSample = block.startSample;
+-                }
+-                for (uint32_t i = 0; i < take; i += 2u)
+-                {
+-                    const uint32_t hw = ((block.iopAddress + block.offset + i) & 0x1FFFFFu) >> 1u;
+-                    const uint32_t pos = (filled + i) >> 1u;
+-                    const int side = pos < 0x100u ? 0 : 1;
+-                    const uint32_t local = pos & 0xFFu;
+-                    const uint32_t entry = g_dodAdmaLastWrite[hw];
+-                    const uint32_t written = entry & 0x7FFFFFFFu;
+-                    writerPc[pos] = g_dodAdmaLastPc[hw];
+-                    writerSrc[pos] = g_dodAdmaLastSrc[hw];
+-                    writerAt[pos] = written;
+-                    if (lastPull[hw] != 0u && written <= lastPull[hw])
+-                    {
+-                        ++stale[side];
+-                        firstStale[side] = std::min(firstStale[side], local);
+-                        lastStale[side] = std::max(lastStale[side], local);
+-                    }
+-                    if (written > newest[side])
+-                    {
+-                        newest[side] = written;
+-                        newestBlockWrite[side] = entry >> 31u;
+-                    }
+-                    oldest[side] = std::min(oldest[side], written);
+-                    lastPull[hw] = now;
+-                }
+-            }
+             std::memcpy(bytes.data() + filled, block.data + block.offset, take);
+             filled += take;
+             block.offset += take;
+@@ -1530,116 +1153,6 @@ namespace ps2x::iop::detail
+             core.autoDmaDone = true;
+         if (streamLogOn())
+             streamLogPull(coreIndex & 1, bytes.data(), filled, srcStreamLog, m_sampleCounter);
+-        if (filled < bytes.size() && (core.admas & static_cast<uint16_t>((coreIndex & 1) + 1)) != 0u)
+-            traceUnderrun(static_cast<uint32_t>(coreIndex & 1), filled, core.inputPos, m_sampleCounter);
+-        if (lastPull && g_dodAdmaLastWrite && filled != 0u)
+-        {
+-            static AdmaWatchStats stats;
+-            ++stats.pulls;
+-            if (stale[0] != 0u)
+-            {
+-                ++stats.staleL;
+-                stats.staleHwL += stale[0];
+-            }
+-            if (stale[1] != 0u)
+-            {
+-                ++stats.staleR;
+-                stats.staleHwR += stale[1];
+-            }
+-            const auto ago = [now](uint32_t written) { return written == 0u ? -1 : static_cast<int>(now - written); };
+-            if ((stats.pulls <= 40u || stale[0] != 0u || stale[1] != 0u) && stats.lines < 4000u)
+-            {
+-                ++stats.lines;
+-                std::fprintf(stderr,
+-                             "[adma-watch] pull sample %u core %u into %03X src 0x%05X (block 0x%05X started at %u, +%u) "
+-                             "L stale %u [%u..%u] R stale %u [%u..%u] | newest write ago L %d%s R %d%s, oldest ago L %d R %d%s\n",
+-                             m_sampleCounter, static_cast<uint32_t>(coreIndex & 1), half, srcFirst, blockAddress, blockSample,
+-                             m_sampleCounter - blockSample, stale[0], stale[0] ? firstStale[0] : 0u, stale[0] ? lastStale[0] : 0u,
+-                             stale[1], stale[1] ? firstStale[1] : 0u, stale[1] ? lastStale[1] : 0u, ago(newest[0]),
+-                             newestBlockWrite[0] ? " (block write)" : "", ago(newest[1]), newestBlockWrite[1] ? " (block write)" : "",
+-                             ago(oldest[0]), ago(oldest[1]), ended ? " ENDED" : "");
+-            }
+-            // Halfwords equal (and nonzero) to the same position 32 pulls (8192 samples) earlier: the right channel
+-            // replays old data there. Print who wrote this 1 KB, as runs of halfwords with one writer and a
+-            // contiguous source.
+-            static std::array<std::array<uint8_t, 0x400>, 64> history{};
+-            static uint32_t historyCount = 0u, repeatLines = 0u;
+-            if (filled == bytes.size())
+-            {
+-                uint32_t rep[2] = {0u, 0u}, firstRep[2] = {~0u, ~0u}, lastRep[2] = {0u, 0u};
+-                if (historyCount >= 32u)
+-                {
+-                    const auto &old = history[(historyCount - 32u) % 64u];
+-                    for (uint32_t pos = 0; pos < 0x200u; ++pos)
+-                    {
+-                        uint16_t a, b;
+-                        std::memcpy(&a, bytes.data() + pos * 2u, 2u);
+-                        std::memcpy(&b, old.data() + pos * 2u, 2u);
+-                        if (a == b && a != 0u)
+-                        {
+-                            const int side = pos < 0x100u ? 0 : 1;
+-                            ++rep[side];
+-                            firstRep[side] = std::min(firstRep[side], pos & 0xFFu);
+-                            lastRep[side] = std::max(lastRep[side], pos & 0xFFu);
+-                        }
+-                    }
+-                }
+-                const bool repeat = rep[0] > 16u || rep[1] > 16u;
+-                if ((repeat && repeatLines < 400u) || historyCount < 6u || (historyCount % 2000u) == 0u)
+-                {
+-                    ++repeatLines;
+-                    std::fprintf(stderr, "[adma-watch] %s sample %u src 0x%05X: equal to 8192 samples earlier L %u [%u..%u] R %u [%u..%u]; writers:",
+-                                 repeat ? "REPEAT" : "layout", m_sampleCounter, srcFirst, rep[0], rep[0] ? firstRep[0] : 0u,
+-                                 rep[0] ? lastRep[0] : 0u, rep[1], rep[1] ? firstRep[1] : 0u, rep[1] ? lastRep[1] : 0u);
+-                    uint32_t runStart = 0u;
+-                    for (uint32_t pos = 1; pos <= 0x200u; ++pos)
+-                    {
+-                        const bool split = pos == 0x200u || pos == 0x100u || writerPc[pos] != writerPc[pos - 1u] ||
+-                                           writerSrc[pos] != writerSrc[pos - 1u] + (writerSrc[pos - 1u] ? 2u : 0u);
+-                        if (!split)
+-                            continue;
+-                        std::fprintf(stderr, " %s%03X-%03X pc %05X src %05X age %d;", runStart < 0x100u ? "L" : "R",
+-                                     runStart & 0xFFu, (pos - 1u) & 0xFFu, writerPc[runStart], writerSrc[runStart],
+-                                     writerAt[runStart] ? static_cast<int>(now - writerAt[runStart]) : -1);
+-                        runStart = pos;
+-                    }
+-                    std::fprintf(stderr, "\n");
+-                }
+-                // A right-only replay (the fault, not repeated music): when each 32-sample group of this 1 KB was
+-                // written, and the IOP preemptions around that time.
+-                static uint32_t dumps = 0u;
+-                if (rep[1] >= 64u && rep[0] < 16u && dumps < 25u)
+-                {
+-                    if (dumps == 0u && g_dodDescribeIopThreads)
+-                        g_dodDescribeIopThreads();
+-                    ++dumps;
+-                    std::fprintf(stderr, "[adma-sched] right replay at sample %u src 0x%05X; write age per 32 samples L:", m_sampleCounter, srcFirst);
+-                    for (uint32_t g = 0; g < 8u; ++g)
+-                        std::fprintf(stderr, " %d", writerAt[g * 32u] ? static_cast<int>(now - writerAt[g * 32u]) : -1);
+-                    std::fprintf(stderr, " R:");
+-                    for (uint32_t g = 0; g < 8u; ++g)
+-                        std::fprintf(stderr, " %d", writerAt[0x100u + g * 32u] ? static_cast<int>(now - writerAt[0x100u + g * 32u]) : -1);
+-                    std::fprintf(stderr, "\n");
+-                    const uint32_t n = std::min<uint32_t>(g_dodSchedCount, 256u);
+-                    for (uint32_t k = n; k > 0u; --k)
+-                    {
+-                        const DodSchedEvent &e = g_dodSchedRing[(g_dodSchedCount - k) % 256u];
+-                        if (e.sample + 1400u < now)
+-                            continue;
+-                        std::fprintf(stderr, "[adma-sched]   preempted %d ago: thread %d (prio %d) at pc %05X -> thread %d (prio %d) at pc %05X\n",
+-                                     static_cast<int>(now - e.sample), e.fromId, e.fromPrio, e.fromPc, e.toId, e.toPrio, e.toPc);
+-                    }
+-                }
+-                history[historyCount % 64u] = bytes;
+-                ++historyCount;
+-            }
+-            if (m_sampleCounter >= stats.nextSummary)
+-            {
+-                std::fprintf(stderr, "[adma-watch] summary at %.1f s: %u pulls, stale left in %u (%u halfwords), stale right in %u (%u halfwords)\n",
+-                             m_sampleCounter / 48000.0, stats.pulls, stats.staleL, stats.staleHwL, stats.staleR, stats.staleHwR);
+-                stats.nextSummary = m_sampleCounter + 5u * 48000u;
+-            }
+-        }
+         return ended;
+     }
+ 
+diff --git a/ps2xIOP/src/emulator/core/iop_spu2.h b/ps2xIOP/src/emulator/core/iop_spu2.h
+index 86f85d9..bd8e6e9 100644
+--- a/ps2xIOP/src/emulator/core/iop_spu2.h
++++ b/ps2xIOP/src/emulator/core/iop_spu2.h
+@@ -5,51 +5,6 @@
+ #include <deque>
+ #include <vector>
+ 
+-namespace ps2x::iop
+-{
+-    // [DoD] Audio trace hooks, set by the runtime when the test launcher's audio trace is on (DOD_AUDIO_TRACE), null
+-    // otherwise: every output frame's stems (core 0 L/R, core 1 sound data input L/R, core 1 voices L/R) and SPU2
+-    // events such as an AutoDMA underrun (text). Called on the IOP thread.
+-    extern void (*g_dodSpu2StemsSink)(const int16_t *stems6);
+-    extern void (*g_dodSpu2EventSink)(const char *text);
+-
+-    // [DoD] DOD_ADMA_WATCH=1 (diagnostics): per IOP RAM halfword, the SPU2 sample at which it was last written (+1,
+-    // 0 = never); null when off. IopMemory's write paths update it, IopSpu2::pullAutoDma reports AutoDMA data that was
+-    // not rewritten since the SPU2 last pulled it (stale) or that was written only just before the pull.
+-    extern uint32_t *g_dodAdmaLastWrite;
+-    extern uint32_t g_dodAdmaNow;
+-    // Writer of each halfword: the storing instruction's pc, or (HLE memcpy) the caller's ra | 1 with the source
+-    // address in g_dodAdmaLastSrc; 2 = another block write (SIF, loader, DMA).
+-    extern uint32_t *g_dodAdmaLastPc;
+-    extern uint32_t *g_dodAdmaLastSrc;
+-    extern uint32_t g_dodIopStorePc;
+-    extern bool g_dodAdmaCopyActive;
+-    extern uint32_t g_dodAdmaCopyDelta; // source - destination of the HLE memcpy in progress
+-    // A CPU load by an instruction in DOD_ADMA_WATCH_PC (lo:hi, hex; default CRI_ADXI's software mixer at module base
+-    // 0xBA400 + 0x3C00..0x4D30) of data that was not rewritten since that halfword was last read (stale).
+-    extern uint32_t g_dodAdmaLoadPcLo;
+-    extern uint32_t g_dodAdmaLoadPcHi;
+-    void dodAdmaNoteLoad(uint32_t pc, uint32_t address, uint32_t size);
+-
+-    // IOP thread switches where the thread that ran was still ready (its timeslice ended, it was preempted), kept by
+-    // the emulator while DOD_ADMA_WATCH is on; printed with the next right-channel REPEAT.
+-    struct DodSchedEvent
+-    {
+-        uint32_t sample;
+-        int fromId, fromPrio;
+-        uint32_t fromPc;
+-        int toId, toPrio;
+-        uint32_t toPc;
+-    };
+-    extern DodSchedEvent g_dodSchedRing[256];
+-    extern uint32_t g_dodSchedCount;
+-    extern void (*g_dodDescribeIopThreads)();
+-
+-    // [DoD] DOD_IO_CENSUS=<file>: IOP hardware registers (0x1F80xxxx) and SPU2 registers (0x1F900000 + offset) the IOP
+-    // reads or writes, written to <file>.iop.csv every 20 s and at exit (see dodio in ps2xRuntime's ps2_memory.cpp).
+-    void dodIopIoNote(uint32_t address, bool write, uint32_t value);
+-}
+-
+ namespace ps2x::iop::detail
+ {
+     // SPU2 sound processor: two cores of 24 ADPCM voices each, 2 MB of sound RAM, the
+@@ -71,7 +26,6 @@ namespace ps2x::iop::detail
+ 
+         // `offset` is the byte offset from 0x1F900000.
+         [[nodiscard]] uint16_t read16(uint32_t offset) const;
+-        [[nodiscard]] uint16_t read16Raw(uint32_t offset) const; // [DoD] without DOD_IO_CENSUS
+         void write16(uint32_t offset, uint16_t value);
+ 
+         void dmaWrite(int core, const uint8_t *source, uint32_t bytes);
+@@ -202,8 +156,7 @@ namespace ps2x::iop::detail
+                 const uint8_t *data = nullptr;
+                 uint32_t bytes = 0u;
+                 uint32_t offset = 0u;
+-                uint32_t iopAddress = 0u; // [DoD] DOD_ADMA_WATCH
+-                uint32_t startSample = 0u;
++                uint32_t iopAddress = 0u; // [DoD] for autoDmaAddress
+             };
+             std::deque<AutoDmaBlock> autoDma;
+             uint32_t inputPos = 0u; // 0..0x1FF in the input area
+@@ -234,7 +187,6 @@ namespace ps2x::iop::detail
+         std::array<uint16_t, RegisterBytes / 2u> m_regs{};
+         std::array<Core, 2> m_cores{};
+         bool m_irqPending = false;
+-        int32_t m_stemInputL = 0, m_stemInputR = 0, m_stemVoicesL = 0, m_stemVoicesR = 0; // [DoD] diagnostics
+-        uint32_t m_sampleCounter = 0u;                                                    // [DoD] diagnostics
++        uint32_t m_sampleCounter = 0u; // [DoD] diagnostics
+     };
+ }
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index 582ff00..b885f25 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -148,7 +148,6 @@ namespace ps2x::iop::detail
+             totalInstructions = 0;
+             eeCycleCarry = 0;
+             eeClockIopCycles = 0;
+-            spuSkipped = 0;
+             lastLead = 0;
+             activeCpu = nullptr;
+             lastError.clear();
+@@ -585,46 +584,12 @@ namespace ps2x::iop::detail
+                 cpu.gpr[29] = kCallStackBase - 32u;
+             }
+             cpu.gpr[31] = kCallReturnSentinel;
+-            const uint32_t used = runCpu(cpu, budget);
+-            // Patch 0062 (ours, diagnostics): PS2TK_IOP_CALL_LOG=1 logs each small-budget host call (DoC: the module
+-            // loader, sid 0x800) with its a0 (the RPC function) and the instructions it used.
+-            static const bool callLog = [] { const char *v = std::getenv("PS2TK_IOP_CALL_LOG"); return v && *v && *v != '0'; }();
+-            if (callLog && budget >= kMaxCallInstructions)
+-            {
+-                std::ostringstream line;
+-                line << "[IOP] call 0x" << std::hex << address << " a0=0x" << a0 << std::dec << " used " << used << " of "
+-                     << budget << (cpu.stopped || cpu.yielded ? "" : " (cut short)");
+-                log(LogLevel::Warning, line.str());
+-            }
++            runCpu(cpu, budget);
+             if (!cpu.stopped && !cpu.yielded && budget >= kMaxCallInstructions)
+             {
+                 std::ostringstream out;
+                 out << "[IOP] host call to 0x" << std::hex << address << " cut short at pc=0x" << cpu.pc;
+                 log(LogLevel::Warning, out.str());
+-                // Patch 0062 (ours, diagnostics): PS2TK_IOP_CUT_DUMP=<folder> writes the IOP's RAM and the stopped
+-                // call's registers at the first 8 cut-short calls (iop_cut_<n>_<pc>.bin / .txt).
+-                if (const char *dir = std::getenv("PS2TK_IOP_CUT_DUMP"); dir && *dir)
+-                {
+-                    static int dumps = 0;
+-                    if (dumps < 8)
+-                    {
+-                        char name[64];
+-                        std::snprintf(name, sizeof(name), "iop_cut_%d_%x", dumps++, cpu.pc);
+-                        const std::string base = std::string(dir) + "/" + name;
+-                        if (FILE *f = std::fopen((base + ".bin").c_str(), "wb"))
+-                        {
+-                            std::fwrite(memory.ram().data(), 1, memory.ram().size(), f);
+-                            std::fclose(f);
+-                        }
+-                        if (FILE *f = std::fopen((base + ".txt").c_str(), "w"))
+-                        {
+-                            std::fprintf(f, "call 0x%x a0 0x%x a1 0x%x a2 0x%x a3 0x%x pc 0x%x\n", address, a0, a1, a2, a3, cpu.pc);
+-                            for (int r = 0; r < 32; ++r)
+-                                std::fprintf(f, "r%d 0x%08x\n", r, cpu.gpr[r]);
+-                            std::fclose(f);
+-                        }
+-                    }
+-                }
+             }
+             return cpu.gpr[2];
+         }
+@@ -743,12 +708,8 @@ namespace ps2x::iop::detail
+             // its 48 KB loop again, a 256 ms repeat ("a word said twice"); all other sound was squeezed by the speaker
+             // path's time stretch. Holding the IOP's threads back instead starves stop 38's RPC catch-up (the boot hung).
+             // A single jump of more than 0.5 s (the module loader's retries add about 4 s at each sound-driver load) is
+-            // skipped by the SPU2, as before (runEeCycles). PS2TK_IOP_CLOCK=delta: the SPU2 follows IOP time again.
+-            static const bool spuOnIopTime = [] {
+-                const char *v = std::getenv("PS2TK_IOP_CLOCK");
+-                return v != nullptr && std::strcmp(v, "delta") == 0;
+-            }();
+-            const uint64_t spuLimit = spuOnIopTime ? totalCycles : std::min(totalCycles, eeClockIopCycles);
++            // skipped by the SPU2, as before (runEeCycles).
++            const uint64_t spuLimit = std::min(totalCycles, eeClockIopCycles);
+             while (spuCycle + kCyclesPerSample <= spuLimit)
+             {
+                 const uint32_t frames = static_cast<uint32_t>(
+@@ -799,14 +760,9 @@ namespace ps2x::iop::detail
+         // with small slices. While every IOP thread sleeps until a known time (idleUntil), such a call only adds the
+         // cycles and keeps the SPU2 playing, instead of scanning every thread and timer again; an SPU2 interrupt,
+         // and every IopEmulator entry point that can wake a thread (RPC, SIF, module load, memory writes), ends it.
+-        // PS2TK_IOP_IDLE_FASTPATH=0 turns it off for comparisons.
+         void runCycles(uint64_t cycles) noexcept
+         {
+-            static const bool fastPath = []() {
+-                const char *v = std::getenv("PS2TK_IOP_IDLE_FASTPATH");
+-                return !(v && v[0] == '0');
+-            }();
+-            if (fastPath && idleUntil != 0 && totalCycles + cycles < idleUntil)
++            if (idleUntil != 0 && totalCycles + cycles < idleUntil)
+             {
+                 totalCycles += cycles; // exactly what the idle branch below would do
+                 if (advanceSpu())
+@@ -1167,7 +1123,6 @@ namespace ps2x::iop::detail
+         uint64_t totalInstructions = 0;
+         uint64_t eeCycleCarry = 0;
+         uint64_t eeClockIopCycles = 0; // patch 0064: the IOP time the EE clock has reached (EE cycles / 8)
+-        uint64_t spuSkipped = 0;       // patch 0064: IOP cycles the SPU2 skipped (single long host calls)
+         uint64_t lastLead = 0;         // patch 0064: how far the IOP was ahead of the EE clock after the last EE batch
+         CpuState *activeCpu = nullptr;
+         std::string lastError;
+@@ -1221,26 +1176,13 @@ namespace ps2x::iop::detail
+         Impl &impl = *m_impl;
+         const uint64_t lead = impl.totalCycles - std::min(impl.totalCycles, impl.eeClockIopCycles);
+         if (lead > impl.lastLead + kIopClockHz / 2u)
+-        {
+-            impl.spuSkipped += lead - impl.lastLead;
+             impl.eeClockIopCycles += lead - impl.lastLead;
+-        }
+         impl.eeClockIopCycles += iopCycles;
+         if (iopCycles)
+             impl.runCycles(iopCycles);
+         g_ps2tkClockDiag[5].store(impl.totalCycles, std::memory_order_relaxed); // patch 0065
+         g_ps2tkClockDiag[6].store(impl.eeClockIopCycles, std::memory_order_relaxed);
+         impl.lastLead = impl.totalCycles - std::min(impl.totalCycles, impl.eeClockIopCycles);
+-        // PS2TK_IOP_CLOCK_LOG=1 (patch 0064): every 10 s of EE time, how far the IOP is ahead of the EE clock and how
+-        // much time the SPU2 has skipped in all.
+-        static const bool clockLog = std::getenv("PS2TK_IOP_CLOCK_LOG") != nullptr;
+-        if (clockLog && m_impl->eeClockIopCycles / (10u * kIopClockHz) != (m_impl->eeClockIopCycles - iopCycles) / (10u * kIopClockHz))
+-        {
+-            std::fprintf(stderr, "[iop] clock: EE %.1f s, IOP %.3f s ahead, SPU2 %.3f s behind the IOP, skipped %.3f s in all\n",
+-                         m_impl->eeClockIopCycles / static_cast<double>(kIopClockHz), impl.lastLead / static_cast<double>(kIopClockHz),
+-                         (m_impl->totalCycles - m_impl->spuCycle) / static_cast<double>(kIopClockHz),
+-                         m_impl->spuSkipped / static_cast<double>(kIopClockHz));
+-        }
+     }
+ 
+     RpcResult IopEmulator::handleRpc(const RpcRequest &request)
+diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
+index b9024ab..40084bc 100644
+--- a/ps2xIOP/src/iop_subsystem.cpp
++++ b/ps2xIOP/src/iop_subsystem.cpp
+@@ -603,18 +603,6 @@ namespace ps2x::iop
+         m_impl->threaded.store(false, std::memory_order_release);
+     }
+ 
+-    // Patch 0065 (ours, Dirge of Cerberus stop 45): the EE scheduler calls this at every VBlank start, so each field
+-    // begins with the IOP (and the SPU2) exactly at the EE's time, as unthreaded. Between catch-ups the IOP thread
+-    // trails the EE by a varying few ms (it sleeps ~100 us between runs, an EE idle wait hands it a whole field), and
+-    // DoC's in-engine cutscenes are timed by the sound position: the SPU2 made 1217, 440, 740 samples in the fields
+-    // around each AutoDMA block end instead of 800 each, and vehicles jumped a step ahead of the camera every ~10
+-    // fields (chapter 2 truck cutscene). Only with PS2TK_IOP_VBLANK_SYNC=on: it does make the SPU2 an even 800 samples
+-    // a field, but the jitter stayed (stop 45), so it is a test switch, off by default.
+-    void IopSubsystem::catchUpToEe() noexcept
+-    {
+-        const Impl::ExecGuard guard(*m_impl, Impl::CatchUp::Yes);
+-    }
+-
+     bool IopSubsystem::threadEnabled() const noexcept
+     {
+         return m_impl->threaded.load(std::memory_order_acquire);
+diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+index 9590e3b..18af806 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+@@ -114,8 +114,7 @@ public:
+     void reset();
+     void setRasterBackend(std::unique_ptr<GSRasterBackend> backend);
+ 
+-    // With the GS thread on (default; PS2TK_GS_THREAD=0 turns it off), queues a copy
+-    // of the packet and returns; the GS thread runs it. Everything else that touches
++    // With the GS thread on, queues a copy of the packet and returns; the GS thread runs it. Everything else that touches
+     // GS state from outside calls sync() first.
+     void processGIFPacket(const uint8_t *data, uint32_t sizeBytes);
+     void sync();
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index 6cbae95..2e64e59 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -400,21 +400,11 @@ bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
+ // Patch 0044 (ours): accountCycles runs at every checkpoint of the recompiled code, i.e. every few EE cycles. Advancing
+ // the EE timers and the IOP by those few cycles each time cost DoC's gameplay about a quarter of the game thread (the
+ // IOP ran a busy thread one or two instructions per call, rescanning its threads each time). The cycles are now handed
+-// over in batches of PS2TK_EE_BATCH EE cycles (default 2048, ~7 us; 1 = every checkpoint as before), never past the
+-// next EE timer interrupt, and before anything reads or writes an EE timer register.
++// over in batches of 2048 EE cycles (~7 us), never past the next EE timer interrupt, and before anything reads or writes an EE timer register.
+ namespace
+ {
+     EeScheduler *g_cycleDebtOwner = nullptr;
+-    uint64_t eeBatchCycles()
+-    {
+-        static const uint64_t batch = []() -> uint64_t
+-        {
+-            const char *v = std::getenv("PS2TK_EE_BATCH");
+-            const long long n = v ? std::atoll(v) : 2048;
+-            return n < 1 ? 1u : static_cast<uint64_t>(n);
+-        }();
+-        return batch;
+-    }
++    constexpr uint64_t kEeBatchCycles = 2048u;
+ }
+ extern void (*g_ps2tkEeTimerSync)(); // ps2_memory.cpp
+ 
+@@ -434,7 +424,7 @@ std::atomic<uint64_t> g_ps2tkVblanks{0};
+ // Now a deadline is the host time its cycle has on the timeline: after an overrun, the next waits are shorter (or
+ // skipped) and the field still lands on time. A VBlank more than kMaxTimelineLag behind its slot re-anchors the
+ // timeline (the lag is dropped, so a long load is not followed by a fast-forward). The scheduler is single-instance,
+-// so the anchor is file-local (no header change). PS2TK_EE_PACING=now restores the old "now + duration" deadlines.
++// so the anchor is file-local (no header change).
+ namespace
+ {
+     constexpr auto kMaxTimelineLag = std::chrono::milliseconds(100);
+@@ -452,8 +442,7 @@ namespace
+     // waits to g_ps2tkGsBackpressureNs), the timeline is moved on once by the lag plus kBacklogExtra: the EE waits it
+     // out, the queues drain, and the fields are paced as in a good run. A game too slow for real time is late too: if
+     // the GS is what is slow (it waits on it as well), its window takes longer than kBacklogMaxSpan, while a backlog
+-    // still runs at the display's rate, so only that is drained. PS2TK_EE_BACKLOG=off turns it off, PS2TK_EE_BACKLOG_LOG=1 logs every window (tests; the
+-    // stop 58 test hitch is PS2TK_TEST_GS_STALL=<field>:<ms>, doc-recomp's dod_pcsx2_gs.cpp).
++    // still runs at the display's rate, so only that is drained.
+     constexpr uint32_t kBacklogFields = 60u;
+     constexpr auto kBacklogLate = std::chrono::milliseconds(4);
+     constexpr uint64_t kBacklogGsWaitNs = 60000000u;
+@@ -463,26 +452,6 @@ namespace
+     std::chrono::steady_clock::time_point g_backlogWindowStart{};
+     uint32_t g_backlogFields = 0u, g_backlogLateFields = 0u;
+ 
+-    bool backlogDrain()
+-    {
+-        static const bool on = []()
+-        {
+-            const char *v = std::getenv("PS2TK_EE_BACKLOG");
+-            return !(v && std::strcmp(v, "off") == 0);
+-        }();
+-        return on;
+-    }
+-
+-    bool timelinePacing()
+-    {
+-        static const bool on = []()
+-        {
+-            const char *v = std::getenv("PS2TK_EE_PACING");
+-            return !(v && std::strcmp(v, "now") == 0);
+-        }();
+-        return on;
+-    }
+-
+     void anchorTimeline(std::chrono::steady_clock::time_point host, uint64_t cycle)
+     {
+         g_timelineHost = host;
+@@ -490,10 +459,10 @@ namespace
+         g_timelineSet = true;
+     }
+ 
+-    // Host time of an EE cycle on the timeline; `fallback` (the old now-relative deadline) when it is off or unset.
++    // Host time of an EE cycle on the timeline; `fallback` (the old now-relative deadline) when it is unset.
+     std::chrono::steady_clock::time_point timelineHostTime(uint64_t cycle, std::chrono::steady_clock::time_point fallback)
+     {
+-        if (!timelinePacing() || !g_timelineSet)
++        if (!g_timelineSet)
+             return fallback;
+         if (cycle >= g_timelineCycle)
+             return g_timelineHost + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+@@ -504,7 +473,6 @@ namespace
+ }
+ 
+ extern std::atomic<uint64_t> g_ps2tkClockDiag[8]; // patch 0065, defined in ps2xIOP iop_emulator.cpp
+-extern void (*g_ps2tkIopVblankSync)(); // patch 0065, ps2_runtime.cpp
+ 
+ void EeScheduler::syncCycleDebt() noexcept
+ {
+@@ -519,7 +487,7 @@ void EeScheduler::syncCycleDebt() noexcept
+         m_runtime.advanceIopEeCycles(debt);
+     }
+     const uint64_t timerCycles = m_runtime.memory().cyclesUntilNextEeTimerInterrupt();
+-    m_cycleFlushAt = std::max<uint64_t>(1u, std::min<uint64_t>(eeBatchCycles(), timerCycles));
++    m_cycleFlushAt = std::max<uint64_t>(1u, std::min<uint64_t>(kEeBatchCycles, timerCycles));
+ }
+ 
+ void EeScheduler::accountCycles(uint32_t cycles) noexcept
+@@ -2019,10 +1987,10 @@ void EeScheduler::processDueDeadlines()
+                                                   std::memory_order_relaxed);
+                 g_ps2tkVblanks.fetch_add(1u, std::memory_order_relaxed);
+                 // Patch 0047: too far behind the timeline (a load, a stall): drop the lag instead of fast-forwarding.
+-                if (timelinePacing() && late > kMaxTimelineLag)
++                if (late > kMaxTimelineLag)
+                     anchorTimeline(now, scheduled.deadlineCycle);
+                 // Patch 0071: a present backlog (see kBacklogFields) is waited out once.
+-                else if (timelinePacing() && backlogDrain())
++                else
+                 {
+                     if (late > kBacklogLate)
+                         ++g_backlogLateFields;
+@@ -2033,15 +2001,15 @@ void EeScheduler::processDueDeadlines()
+                         const auto span = now - g_backlogWindowStart;
+                         const bool drain = g_backlogLateFields * 10u >= kBacklogFields * 9u && gsWait >= kBacklogGsWaitNs &&
+                                            span <= kBacklogMaxSpan;
+-                        static const bool log = std::getenv("PS2TK_EE_BACKLOG_LOG") != nullptr;
+-                        if (drain || log)
++                        if (drain)
++                        {
+                             std::fprintf(stderr, "[ee-pacing] %u of %u fields late, %.0f ms waited on full GS queues, "
+-                                                 "%.0f ms behind, window %.2f s%s\n",
++                                                 "%.0f ms behind, window %.2f s: GS backlog, waited out\n",
+                                          g_backlogLateFields, kBacklogFields, gsWait / 1e6,
+                                          std::chrono::duration<double, std::milli>(late).count(),
+-                                         std::chrono::duration<double>(span).count(), drain ? ": GS backlog, waited out" : "");
+-                        if (drain)
++                                         std::chrono::duration<double>(span).count());
+                             anchorTimeline(now + late + kBacklogExtra, scheduled.deadlineCycle);
++                        }
+                         g_backlogGsWaitStart = gsTotal;
+                         g_backlogWindowStart = now;
+                         g_backlogFields = 0u;
+@@ -2075,8 +2043,6 @@ void EeScheduler::processEvent(const EeEvent &event)
+         // thread). Without this the queue grew to seconds of work in DoC's boot
+         // animation, and the next GS register read waited for all of it.
+         gsSyncPending();
+-        if (g_ps2tkIopVblankSync) // patch 0065: each field starts with the IOP and SPU2 at the EE's time
+-            g_ps2tkIopVblankSync();
+         ++m_vsyncTick;
+         m_runtime.memory().gs().vsyncTick.store(m_vsyncTick, std::memory_order_release);
+         if ((m_vsyncTick & 1u) != 0u)
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index 2c3b787..2ffb20f 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -486,10 +486,8 @@ namespace
+         RowBandPool()
+         {
+             const unsigned hw = std::thread::hardware_concurrency();
+-            // Leave cores for the EE, IOP and audio threads. PS2TK_GS_THREADS overrides (0 = draw serially).
+-            unsigned count = hw > 4u ? std::min(hw - 3u, 12u) : 0u;
+-            if (const char *env = std::getenv("PS2TK_GS_THREADS"))
+-                count = static_cast<unsigned>(std::strtoul(env, nullptr, 10));
++            // Leave cores for the EE, IOP and audio threads.
++            const unsigned count = hw > 4u ? std::min(hw - 3u, 12u) : 0u;
+             for (unsigned i = 0; i < count; ++i)
+                 m_workers.emplace_back([this] { workerLoop(); });
+         }
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index b57c276..d06f928 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -148,8 +148,6 @@ void GS::startWorker()
+ {
+     if (m_worker.joinable())
+         return;
+-    if (const char *env = std::getenv("PS2TK_GS_THREAD"); env && std::strcmp(env, "0") == 0)
+-        return;
+     m_stopWorker = false;
+     m_worker = std::thread([this] { workerLoop(); });
+     m_workerId = m_worker.get_id();
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index e483b76..83c652d 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -485,12 +485,6 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+     s_hasUploadedFrame = true;
+ }
+ 
+-// Patch 0065: the IOP catches up with the EE at each VBlank start (threaded IOP; see IopSubsystem::catchUpToEe).
+-// Set by the constructor when the thread is on and PS2TK_IOP_VBLANK_SYNC=on (a test switch: it evens out the SPU2 per
+-// field but did not cure the stop 45 vehicle jitter); called by the EE scheduler.
+-void (*g_ps2tkIopVblankSync)() = nullptr;
+-static PS2Runtime *g_ps2tkIopSyncRuntime = nullptr;
+-
+ PS2Runtime::PS2Runtime()
+ {
+     m_iopHost = std::make_unique<PS2IopHostAdapter>(*this);
+@@ -505,19 +499,6 @@ PS2Runtime::PS2Runtime()
+             m_iopHost->setPostSifCommands(true);
+             m_iopSubsystem->enableThread(true);
+             std::fprintf(stderr, "[iop] threaded IOP on (PS2TK_IOP_THREAD)\n");
+-            const char *s = std::getenv("PS2TK_IOP_VBLANK_SYNC"); // patch 0065, off by default (test switch)
+-            if (s && std::strcmp(s, "on") == 0)
+-            {
+-                // Like every other EE-side call into the IOP, inside a host call scope (RDRAM for SIF transfers and
+-                // module loads); without it the boot's first module load failed and the game hung (stop 45).
+-                g_ps2tkIopSyncRuntime = this;
+-                g_ps2tkIopVblankSync = [] {
+-                    PS2Runtime *rt = g_ps2tkIopSyncRuntime;
+-                    auto scope = rt->m_iopHost->enterCall(nullptr, rt->m_memory.getRDRAM());
+-                    rt->m_iopSubsystem->catchUpToEe();
+-                };
+-                std::fprintf(stderr, "[iop] IOP catches up at each VBlank (PS2TK_IOP_VBLANK_SYNC)\n");
+-            }
+         }
+         else
+         {
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+index 9d166b4..5a59bca 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+@@ -41,20 +41,6 @@ namespace
+     // skipping writes) and a known format. Running counters replace a divide and a modulo per vector, and one loop per
+     // format replaces the per-vector format choice and the per-lane mask/mode logic. It writes exactly what the general
+     // loop writes: the first NUM components (a scalar format fills all four lanes), other lanes keep their contents.
+-    // PS2TK_VIF_FASTPATH=0 keeps the general loop for every UNPACK (for comparisons).
+-    const bool kFastUnpack = []()
+-    {
+-        const char *v = std::getenv("PS2TK_VIF_FASTPATH");
+-        return !(v && v[0] == '0');
+-    }();
+-    // PS2TK_VIF_FASTPATH=verify (tests): every fast-path UNPACK also runs the general loop, into the real VU memory,
+-    // and the fast path's result (written to a copy) must match it byte for byte; differences are logged.
+-    const bool kVerifyUnpack = []()
+-    {
+-        const char *v = std::getenv("PS2TK_VIF_FASTPATH");
+-        return v && std::strcmp(v, "verify") == 0;
+-    }();
+-
+     template <uint32_t VN, uint32_t VL>
+     inline void unpackVector(const uint8_t *src, uint8_t *dst, bool zeroExtend)
+     {
+@@ -565,50 +551,6 @@ void PS2Memory::processVIF0Data(const uint8_t *data, uint32_t sizeBytes)
+     }
+ }
+ 
+-// PS2TK_VIF1_LOG=<file>:<seconds>:<codes> (diagnostics): VIF1 codes as text, with the registers an UNPACK reads and
+-// its first source bytes.
+-namespace
+-{
+-    struct Ps2tkVif1Log
+-    {
+-        FILE *file = nullptr;
+-        std::chrono::steady_clock::time_point at;
+-        uint64_t left = 0u;
+-    };
+-    Ps2tkVif1Log g_ps2tkVif1Log = []()
+-    {
+-        Ps2tkVif1Log l;
+-        if (const char *e = std::getenv("PS2TK_VIF1_LOG"))
+-        {
+-            std::string spec(e);
+-            const size_t b = spec.rfind(':');
+-            const size_t a = spec.rfind(':', b - 1);
+-            l.at = std::chrono::steady_clock::now() + std::chrono::seconds(std::atoi(spec.c_str() + a + 1));
+-            l.left = std::strtoull(spec.c_str() + b + 1, nullptr, 10);
+-            l.file = std::fopen(spec.substr(0, a).c_str(), "w");
+-        }
+-        return l;
+-    }();
+-    void ps2tkVif1LogCode(const VIFRegisters &regs, uint32_t cmd, const uint8_t *next, uint32_t available)
+-    {
+-        Ps2tkVif1Log &l = g_ps2tkVif1Log;
+-        if (std::chrono::steady_clock::now() < l.at)
+-            return;
+-        if (l.left == 0u)
+-        {
+-            std::fclose(l.file);
+-            l.file = nullptr;
+-            return;
+-        }
+-        --l.left;
+-        std::fprintf(l.file, "%08X cyc %04X mode %u mask %08X row %08X %08X %08X %08X tops %03X",
+-                     cmd, regs.cycle & 0xFFFFu, regs.mode, regs.mask, regs.row[0], regs.row[1], regs.row[2], regs.row[3], regs.tops);
+-        for (uint32_t i = 0; i < 16u && i < available; ++i)
+-            std::fprintf(l.file, " %02X", next[i]);
+-        std::fprintf(l.file, "\n");
+-    }
+-}
+-
+ void PS2Memory::processVIF1Data(uint32_t srcPhys, uint32_t sizeBytes)
+ {
+     if (sizeBytes == 0u || srcPhys >= PS2_RAM_SIZE)
+@@ -660,8 +602,6 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+         vif1_regs.num = num;
+         if (irq)
+             vif1_regs.stat |= (1u << 11); // INT
+-        if (g_ps2tkVif1Log.file)
+-            ps2tkVif1LogCode(vif1_regs, cmd, data + pos, sizeBytes - pos);
+ 
+         if (opcode == VIF_NOP)
+         {
+@@ -884,28 +824,12 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+ 
+             // Patch 0046: the common case without the per-vector divides and per-lane mask/mode logic (see unpackFast).
+             const uint32_t unpackMode = vif1_regs.mode & 3u;
+-            static thread_local std::vector<uint8_t> verifyCopy;
+-            bool verifying = false;
+-            if (kFastUnpack && m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes && !maskEnable &&
+-                (unpackMode == 0u || unpackMode == 3u) && cl >= wl)
++            if (m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes && !maskEnable &&
++                (unpackMode == 0u || unpackMode == 3u) && cl >= wl &&
++                unpackFast(vn, vl, data + pos, m_vu1Data, writeVectorCount, vuAddr, cl, wl, zeroExtend))
+             {
+-                uint8_t *target = m_vu1Data;
+-                if (kVerifyUnpack)
+-                {
+-                    verifyCopy.assign(m_vu1Data, m_vu1Data + PS2_VU1_DATA_SIZE);
+-                    target = verifyCopy.data();
+-                }
+-                if (unpackFast(vn, vl, data + pos, target, writeVectorCount, vuAddr, cl, wl, zeroExtend))
+-                {
+-                    if (!kVerifyUnpack)
+-                    {
+-                        pos += totalBytes;
+-                        if (pos > sizeBytes)
+-                            break;
+-                        continue;
+-                    }
+-                    verifying = true; // the general loop below writes the real memory; compared after it
+-                }
++                pos += totalBytes;
++                continue;
+             }
+ 
+             // CL=0 (WL=N) reads no source data, so totalBytes is 0, but it still writes NUM qwords from ROW/COL: DoC fills
+@@ -1110,21 +1034,6 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+                     std::memcpy(m_vu1Data + destOff, lanes, sizeof(lanes));
+                 }
+             }
+-            if (verifying)
+-            {
+-                static uint64_t checked = 0u, mismatches = 0u;
+-                ++checked;
+-                if (std::memcmp(verifyCopy.data(), m_vu1Data, PS2_VU1_DATA_SIZE) != 0)
+-                {
+-                    if (++mismatches <= 20u)
+-                        std::fprintf(stderr, "[vif-verify] MISMATCH #%llu: vn %u vl %u num %u cl %u wl %u addr 0x%x zx %d mode %u\n",
+-                                     static_cast<unsigned long long>(mismatches), vn, vl, writeVectorCount, cl, wl,
+-                                     vuAddr, zeroExtend ? 1 : 0, unpackMode);
+-                }
+-                if ((checked & 0xFFFFFu) == 0u)
+-                    std::fprintf(stderr, "[vif-verify] %llu fast-path UNPACKs checked, %llu mismatches\n",
+-                                 static_cast<unsigned long long>(checked), static_cast<unsigned long long>(mismatches));
+-            }
+             pos += totalBytes;
+ 
+             if (pos > sizeBytes)

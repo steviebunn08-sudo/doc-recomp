@@ -65,7 +65,7 @@ only ever been set up on that one PC (see "Getting started").
 | Area | State |
 |---|---|
 | Boot | Boots from the ISO through the disc, the game's own I/O-processor modules (sound driver, memory card) and into the game's main loop. The game's USB keyboard and mouse drivers load and register their services, but have no USB stack to find a device with (the log shows `unhandled import usbd:4` twice at each boot); since stop 52 the port answers their calls with the PC's keyboard and mouse (see below) |
-| Graphics | Drawn by **PCSX2's own hardware GS** (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), the default renderer since 2026-11-04, through the bridge from PS2Recomp-Fixer by She39. Title sequence, main menu (right position and backdrop), font text, 3D scenes, cutscenes with subtitles and gameplay with HUD all draw. The old software GS (`PS2TK_GS=soft`) is kept for comparisons; with it the menu is offset and its backdrop is missing |
+| Graphics | Drawn by **PCSX2's own hardware GS** (DX11, 4x resolution by default, `PS2TK_GS_SCALE=1..8`), the default renderer since 2026-11-04, through the bridge from PS2Recomp-Fixer by She39. Title sequence, main menu (right position and backdrop), font text, 3D scenes, cutscenes with subtitles and gameplay with HUD all draw. The old software GS only draws when `pcsx2gs.dll` cannot start (no file, no DirectX 11); with it the menu is offset and its backdrop is missing |
 | Speed | **A steady 60 fields/s through menus, movies, cutscenes and ordinary gameplay.** Heavy fights too since stop 39: with the IOP and SPU2 on their own thread (now the default) the chapter 1 final boss runs at a median of 60.0 fields/s (lowest about 59; about 56 without it, `PS2TK_IOP_THREAD=off`). Below 60 the game and its sound slow down together instead of stuttering. VU1 and VU0 run on PCSX2's microVU (kzvu), the IOP skips its idle scans (0041), EE timers / IOP get time in batches (0044), VIF1 UNPACK has a verified fast path (0046), and every EE wait is paced on one timeline so overruns are made up (0047). PCSX2's shader cache survives rebuilds (fewer first-time hitches at scene changes) |
 | Audio | **Menu music, movies, cutscenes, dialogue and gameplay sound all sound right** (playtester, 2026-11-06, stop 35). **Sound is on by default** (`PS2TK_AUDIO=off` silences it). The SPU2 is emulated (upstream PR #308 by VariableDeclared, patch 0038) with PS2Recomp-Fixer's AutoDMA streaming, reverb and interpolation (She39, patch 0040). Music is ATRAC3, decoded by the game's own code on the EE, which needed correct MMI instructions (patch 0057). When the game runs below full speed the sound slows with it at the same pitch instead of breaking up (patch 0058). The SPU2 keeps time with the EE, so sound stays in step with the picture: before patch 0064 it ran 1.4 % fast in movies and repeated short stretches of speech (playtester confirmed the fix 2026-11-16) |
 | Input | A controller drives the menus and **gameplay**: Vincent runs with the left stick, the right stick turns the camera and aim, R1 fires and R2 reloads. The playtester has played the whole of chapter 1 with it (only an Xbox controller tried so far). The broken controls were a recompiler bug: `sqrt.s` read register $f0 instead of its operand, so all 357 square roots in the game (vector lengths, normalisation) were wrong; fixed with PS2Recomp-Fixer's FPU/VU0/MMI fixes (patch 0048). LT/RT reach the game as L2/R2 (patch 0045). No keyboard or mouse yet |
@@ -114,8 +114,8 @@ the upscale (640x448 x `PS2TK_GS_SCALE`) are scaled down to it. How it works: `r
   Fast (realesr-animevideov3) about 25 frames a second. Side by side in game (opening movie, 2026-11-19) the playtester saw no difference, so Fast is the default. Output is about 115 MB a minute. Video2X 6.4.0 crashes as
   it exits after writing the whole file; the port keeps the file (frame counts checked).
 - **Subtitles over movies:** the game draws each subtitle into both halves of its split-field picture, each half with
-  its own rows of the font. The port now gives each half back its own subtitle when that half gets its new picture
-  (`PS2TK_MOVIE_SUBS=off` for the old behaviour). Subtitles stay at the PS2's resolution.
+  its own rows of the font. The port now gives each half back its own subtitle when that half gets its new picture.
+  Subtitles stay at the PS2's resolution.
 
 ## HD textures
 
@@ -307,7 +307,7 @@ mouse, the arrow keys or the D-pad; a gold frame, and a gold ring on the control
 Enter / A: a drop-down lists what it can do. The choice goes straight into **the game's own settings** (its Options >
 Config shows it, it goes onto the memory card when the game saves its settings, and a change made in the game's
 Config shows in the tab). The game keeps them in three tables in its memory (controller 0x4DF840, keyboard 0x4DFA70,
-mouse 0x4DFA08, found with a RAM dump and diff, `runtime/ram_dump.cpp`, `PS2TK_RAM_DUMP=<dir>` then Ctrl+F9) and in a
+mouse 0x4DFA08, found with a RAM dump and diff) and in a
 settings block it applies when, for example, a save is loaded; the port writes both (`runtime/game_controls.cpp`).
 Rows above the pictures: **Controller layout** (Default, Modern shooter: R2 shoot, L2 zoom, R1 switch weapon, square
 reload, circle crouch, R3 melee; Southpaw: the sticks swapped; Swap shoot and reload), **Keyboard and mouse layout**
@@ -317,7 +317,7 @@ swapped) and **Zoom / scope** (toggle as the game does, or hold: letting go send
 Keyboard and mouse Off the keys are the keyboard-as-controller's (kept in `settings.ini` `key_*` lines). This port's
 own options (`runtime/pad_options.cpp`, `settings.ini` `pad_sticks=swapped`, `pad_zoom=hold`, PS2Recomp patch 0070):
 the sticks, the zoom hold, and a DualSense's or DualShock 4's touchpad click as Select. Stop 59 added a round dead
-zone for each stick (0-50 %, `pad_deadzone_left=N` / `pad_deadzone_right=N`; `PS2TK_DEADZONE_LOG=1` logs it). The hotspots and drop-down
+zone for each stick (0-50 %, `pad_deadzone_left=N` / `pad_deadzone_right=N`). The hotspots and drop-down
 are UI table version 6 (`patches/pcsx2gs/0008`). Approved by the playtester in game, 2026-11-20 ("our new control
 scheme works"; Zoom held, the mouse wheel and the touchpad confirmed too). The save files carry their own copy of
 the settings, so the newest layout (picked in the tab, or stored by the game's Config) is also kept in `settings.ini`
@@ -491,9 +491,6 @@ say what the default is where there is one.
 | `PS2TK_DUMP_IRX=C:\some\dir` | Save every IOP module the game loads from IOP RAM, and every block an IOP module pulls from EE memory |
 | `PS2TK_THREAD_DUMP=10` | Print every game thread's state every 10 s, stalled or not (the stall watchdog alone stays silent while a thread spins). `PS2TK_THREAD_DUMP_PEEK=ac0090:12/ac1b40:9` adds guest memory words (hex address:count) to each dump |
 | `PS2TK_WATCH_WORD=4faf50` | Log each change of one guest word, with the branches around it (finds who writes a value) |
-| `PS2TK_GS=soft` | Draw with the runtime's software GS instead of PCSX2's hardware GS (which is the default whenever `pcsx2gs.dll` sits next to the exe) |
-| `PS2TK_GS_THREADS=8` | Software GS only: worker threads for large sprite and triangle draws (0 = draw serially) |
-| `PS2TK_GS_THREAD=0` | Software GS only: draw on the game thread instead of its own thread (for comparison) |
 | `PS2TK_GS_SCALE=4` | PCSX2 GS internal resolution, 1-8 (default 4, or what `PS2TK_RESOLUTION` asks for) |
 | `PS2TK_WIDESCREEN=off` | Original 4:3 picture; true 16:9 is the default since stop 48 (see "Widescreen and display") |
 | `PS2TK_RESOLUTION=1080p` | Picture size `1080p` / `1440p` / `4k` / `<w>x<h>`, and the GS scale to match (stop 47) |
@@ -507,22 +504,16 @@ say what the default is where there is one.
 | `PS2TK_KEY_LOG=1` | Stop 66 (tests): logs the key code of each key that goes down while the game window is in front (only then), to see what a keyboard really sends |
 | `PS2TK_LAST_RUN_LOG=off` | Stop 66: don't write `last-run.log` (and keep the one before as `last-run.prev.log`) next to the exe. It is only written when stderr is not already a file or pipe (the test scripts keep their own logs) |
 | `PS2TK_REPLAY=off` | Stop 68: don't keep the bug-report replay (the last 5 s of small pictures in memory; settings.ini `replay=0`, Insert > Interface "Keep a replay for bug reports"). On by default: F7 or Insert > "Save the last 5 seconds" writes them into `reports\DoC_<date>_<time>\capture` |
-| `PS2TK_REPLAY_TEST_SAVE=<field>` | Stop 68 (tests): saves the replay at that field, as F7 would |
 | `PS2TK_GPU_SYNC=off` | Stop 69: PCSX2's GS no longer waits for the graphics card after each picture (patch 0017); the boot logos can then jump a line now and then |
 | `PS2TK_GS_TEXTURE_DUMP=1` | Stop 65: save every texture drawn (PCSX2's texture dump) into `<the pack's folder, or textures\SLUS-21419 next to the exe>\dumps` (`texture_dump` in `settings.ini`; see "HD textures") |
 | `PS2TK_GS_TEXTURES=<folder>` | PCSX2 GS: load an HD texture pack in PCSX2's layout (the pack's `SLUS-21419` folder, e.g. PCSX2's `Documents\PCSX2\textures\SLUS-21419`). Tested in stop 46 with 1vierock's 4K pack: loads, 60 fields/s. The whole pack is read into memory at start (about 4.5 GB for that pack) |
 | `PS2TK_PACK_ALPHA_FIX=0` | PCSX2 GS: keep an HD pack's faint alpha in the two UI atlases (gold menu pointer, HUD icons). By default it is cleared at load (stop 60), which removes the faint box around them; the pack's files are never changed |
 | `PS2TK_HD_MOVIE_DUMP=<folder>` | Save every movie that plays (picture and sound) as `<folder>\movie_NN_original.mkv` (lossless FFV1, 640x448 shown 4:3, 29.97 pictures/s, 48 kHz PCM; about 400 MB a minute). A movie cut short by closing the game stays `.part`. Subtitles are not in the file |
-| `PS2TK_MOVIE_SUBS=off` | Subtitles over movies as before stop 50 (each half's own subtitle is not drawn again with its new picture). |
-| `PS2TK_HD_MOVIE_LOG=1/2`, `PS2TK_HD_MOVIE_HEX=<n>` | Tests: log what each movie field holds; `2` also dumps overlay packets in hex, up to `<n>` per movie (default 6; a large dump slows the game). |
+| `PS2TK_HD_MOVIE_LOG=1/2` | Tests: one line per field while a movie plays, what the movie player draws; `2` also dumps a few overlay packets in hex |
 | `PS2TK_HD_MOVIES=<folder>` | Where HD movies are looked for (default `movies_hd` next to the exe): `movie_NN.mkv/.mp4/.mov/.webm/.avi` replaces movie NN. `off` = never. Without a file nothing changes |
-| `PS2TK_MOVIE_WHOLE=off` | Original movies: weave two pictures together on every other field again, as before stop 46 (comparisons) |
-| `PS2TK_HD_MOVIE_LOG=1` | One line per field while a movie plays: what the movie player draws (tests) |
-| `PS2TK_GS_BUILTIN=1` | Keep the software GS drawing alongside PCSX2's (slow; for comparisons) |
 | `PS2TK_GS_SNAPSHOT=30,60` | Save PCSX2's picture as `gs_<s>.bmp` at those seconds after start (taken from the game's main loop, so none are taken while a movie plays) |
 | `PS2TK_GS_OPTIONS=<key=value;...>` | Extra settings for PCSX2's GS, added after the port's own (tests), e.g. its draw dumps: `dump_dir=<folder>;dump_field=<n>;dump_info=1` |
 | `PS2TK_GS_SNAPSHOT_EVERY=<folder>:<n>` | Save PCSX2's picture as `<folder>/f_<field>.bmp` every n fields, movies included (tests; use with `PS2TK_GS_SCALE=1` to keep the files small) |
-| `PS2TK_GS_LINECAP=<s>:<folder>` | Once, at that second: the bridge's line capture into the folder (30 fields of snapshots, the draw table and PCSX2's dump of the draws) |
 | `PS2TK_MOVIES=off` | Skip the movies (the game's movie call runs the title's code instead). Scripted runs use it for the old timing, title at about 28 s. Only tried at the opening movie |
 | `PS2TK_IPU=off` | Don't attach PCSX2's IPU (kzipu): no movie decoding (for comparisons) |
 | `PS2TK_LOGO_FIX=off` | Leave out the boot-logo fix in `runtime/game_fixes.cpp` (the SQUARE ENIX logo then stays black) |
@@ -531,16 +522,8 @@ say what the default is where there is one.
 | `PS2TK_SPU2_VOICE_LOG=1` | Log every SPU2 key on (registers; end flags 1 = the sample stops, 3 = it repeats) and key off, and each voice that keeps repeating since its key on (patch 0073; for a sound that loops) |
 | `PS2TK_SPU2_STREAM_LOG=1` | Once a second per SPU2 core: how much of the AutoDMA stream (music, movie sound) replays sound already played and how far back (under ~64 pulls: the ring buffer came round, the feeder fell behind; long: the same song again), and the blocks the driver queued (patch 0073) |
 | `PS2TK_AUDIO_MUTE=1`, `PS2TK_AUDIO_SPK_DUMP=<file>`, `PS2TK_AUDIO_LOG=1` | Test the speaker path silently: volume 0, write what the speakers get as raw PCM, report gaps and stretching every 5 s. The dumps cost about 5 fields/s in a heavy scene |
-| `PS2TK_IOP_CLOCK=delta` | The SPU2 follows the IOP's own time again, as before patch 0064 (comparisons; movie sound then repeats words). `PS2TK_IOP_CLOCK_LOG=1` reports every 10 s how far the IOP's time is ahead of the EE's |
-| `PS2TK_MOVIE_AUDIO_LOG=1` | Log each time the movie player hands sound to the IOP (`runtime/movie_audio_diag.cpp`); `tools/audio_repeats.cpp` finds repeated sound in a `PS2TK_AUDIO_DUMP` file |
 | `PS2TK_VU1=builtin` / `PS2TK_VU0=builtin` | Use PS2Recomp's VU interpreter instead of PCSX2's microVU (slow; for comparisons) |
-| `PS2TK_VU1_TRACE=<file>:<s>:<n>` | From that second, record the next n VU1 runs (code once, VU1 memory before each run, XGKICK packets) |
-| `PS2TK_VIF1_LOG=<file>:<s>:<n>` | From that second, write the next n VIF1 codes as text, with the registers an UNPACK reads and its first source bytes |
-| `PS2TK_IOP_IDLE_FASTPATH=0` | Turn off the IOP idle fast path (for comparisons) |
-| `PS2TK_EE_BATCH=2048` | EE cycles handed to the EE timers and the IOP at a time (default 2048; for tests) |
 | `PS2TK_IOP_THREAD=off` | Run the IOP and SPU2 on the game thread again, as before stop 38. Since stop 39 (patch 0060, the playtester's choice) they run on their own thread by default (patch 0059), which takes heavy fights to 60 fields/s. Known: on 2026-11-07 one run with the thread did not load the menu after the opening movie; it never happened again and the cause is not known. If it does, this switch is the way back. `PS2TK_IOP_THREAD_STATS=1` prints the thread's statistics |
-| `PS2TK_EE_PACING=now` | Old EE pacing (alarms, DelayThread and timer waits from "now") instead of one timeline (for comparisons) |
-| `PS2TK_VIF_FASTPATH=0` / `=verify` | VIF1 UNPACK without the fast path / with both paths compared on every UNPACK (tests) |
 | `PS2TK_GS_STATS=1` | Every 5 s: presents/s, where the game thread waited (GS worker, EE pacing, EE idle, own GS sync), VBlank lateness, readbacks |
 | `PS2TK_PAD_SCRIPT=200:down,203:cross,210:ly-:3` | Press pad buttons that many seconds after start (each held 0.15 s, or the third field's seconds); sticks: `lx-` `lx+` `ly-` `ly+` `rx-` `rx+` `ry-` `ry+` push one fully (`ly-` = left stick up) |
 | `PS2TK_PAD_LOG=1` | Once a second, list every gamepad the PC sees with its name, axes and pressed buttons (#0 is the one the game gets) |
@@ -550,40 +533,15 @@ say what the default is where there is one.
 
 **`DOD_*` switches.** These come with code carried from
 [PS2Recomp-Fixer](https://github.com/w1284603830/PS2Recomp-Fixer): the PCSX2 GS bridge in `runtime/pcsx2gs` and the
-SPU2 core in patch 0040. **"DoD" there is Fixer's own reference game, *Shin Onimusha: Dawn of Dreams*, not Dirge of
-Cerberus**; the names were kept so the code stays easy to compare with Fixer's. The field-offset fix is off by
-default since stop 37; the story-movie cadence is still on by default: see the notes under the table.
+SPU2 core in patch 0040. Stop 78 took out the ones that were only for Dawn of Dreams or had done their work. **"DoD" there is Fixer's own reference game, *Shin Onimusha: Dawn of Dreams*, not Dirge of
+Cerberus**; the names were kept so the code stays easy to compare with Fixer's.
 
 | Variable | What it does |
 |---|---|
-| `DOD_FPS=1` | Every 300 fields: fields/s, and the game's frame rate counted as display-buffer flips. The frame-rate figures in the notes come from it. In gameplay the flip count reads 0.0, because the game doesn't flip display buffers there; the "EE clock" figure always reads 0.0 here (this port doesn't feed Fixer's counter) |
-| `DOD_GS_FIELD_OFFSET=fix` | Turn **on** the field-offset fix, which is **off by default** since stop 37 (`keep`, the default, sends the stream as it is): it takes a half-line offset out of every second field's 3D in the copy of the stream PCSX2's GS gets (written for Dawn of Dreams; see the note below) |
-| `DOD_GS_FIELD_LOG=<n>` | Log the first n offsets the field-offset fix changes (only with `DOD_GS_FIELD_OFFSET=fix`) |
-| `DOD_GS_FIELD_INVERT=1` | Give PCSX2's GS the other field than the game sees (to check field order) |
-| `DOD_CG_CADENCE=keep` | Turn off Fixer's story-movie frame cadence (on by default; its trigger is never called in this port) |
-| `DOD_CG_GS_TRACE=<field>:<count>` | Trace that cadence code's uploads |
+| `DOD_FPS=1` | Every 300 fields: fields/s, and the game's frame rate counted as display-buffer flips. The frame-rate figures in the notes come from it. In gameplay the flip count reads 0.0, because the game doesn't flip display buffers there |
 | `DOD_GS_THREAD=0` | Run PCSX2's GS on the game thread instead of its own (for comparisons) |
 | `DOD_GS_CACHE_DIR=<folder>` | Use another shader cache folder (so test runs side by side don't share one) |
-| `DOD_GS_CAPTURE=<file>:<field>:<fields>` | Record everything the GS gets for those fields (path, bytes, data) |
-| `DOD_PCSX2_FIELDS=<dir>:<field>:<count>` | Save each of those fields as a BMP, with its display registers on stderr |
-| `DOD_PCSX2_REGLOG=1` | Every 120 fields: the display registers |
 | `DOD_PERF=1` | Log every GS operation that takes 10 ms or more |
-| `DOD_PARTICLE_EDGES=0` | Only labels line-capture output here; nothing in this port reads it otherwise |
-| `DOD_IPU_REPORT=1` | Does nothing in this port: it calls Fixer's IPU report, which this port stubs (movies use kzipu, with `PS2TK_IPU`) |
-| `DOD_SPU2_REVERB=0` | SPU2 without reverb (on by default; for A/B tests) |
-| `DOD_SPU2_STEMS=<file>` | Write the SPU2 output split into stems (raw 6-channel 16-bit 48 kHz); found stop 35's noise |
-| `DOD_SPU2_REVERB_STEMS=<file>`, `DOD_SPU2_REVERB_CORE=0` | Write one core's reverb input and return (raw 4-channel 16-bit 48 kHz), core 1 by default or core 0 |
-| `DOD_SPU2_TRACE=1` | Print the first AutoDMA and routing events |
-| `DOD_ADMA_WATCH=1`, `DOD_ADMA_WATCH_PC=<lo>:<hi>` | Track which code last wrote each sound-buffer halfword before AutoDMA pulled it (slow) |
-| `DOD_IO_CENSUS=<name>` | Count IOP hardware register accesses and write them to `<name>.iop.csv` |
-
-The **field-offset fix** is **off by default since stop 37** (2026-11-07, with the playtester's OK). Fixer wrote it
-for Dawn of Dreams, whose fields are rendered half a line apart. **Dirge does not draw its fields that way**: from
-boot to the end of the chapter 1 final boss it never changed a single command (`DOD_GS_FIELD_LOG=40` logged none,
-stop 36), but it still read every packet on the game thread. With it off, the Dragonfly GL fight's median went from
-54.5-54.7 to 55.4-56.5 fields/s (two scripted runs each). Fixer's code is still in the file; `DOD_GS_FIELD_OFFSET=fix`
-turns it back on. Open item: the **story-movie cadence** code still runs its stream scan on every packet, though only
-Dawn of Dreams' movie hook starts it.
 
 PS2Recomp's very verbose per-call logs are compiled out by default (they cost the
 menu ~60% of its time). Configure with `-DDOC_VERBOSE_LOGS=ON` to get them back.
@@ -644,8 +602,7 @@ which CMake applies to the submodule at configure time:
 - `0012-call-trace-timestamps.patch`: `t=<ms>` on each call-trace line.
 - `0013-gs-direct-texture-reads-parallel-sprites.patch`: the CPU GS reads
   textures straight from VRAM (as PCSX2 does) instead of through a one-page
-  cache, and draws large sprites on worker threads (`PS2TK_GS_THREADS=<n>`,
-  0 = serial). Boot stop 19: 4.8 s → 0.21 s per main-loop iteration.
+  cache, and draws large sprites on worker threads. Boot stop 19: 4.8 s → 0.21 s per main-loop iteration.
 - `0014-upstream-pr311-gs-load-image-packets.patch`: upstream
   [PR #311](https://github.com/ran-j/PS2Recomp/pull/311) by **yanm1103**,
   carried unchanged: `sceGsSetDefLoadImage` writes the real SDK packet, which
@@ -743,12 +700,11 @@ which CMake applies to the submodule at configure time:
   cycles instead of rescanning its threads (IOP idle loop ~34% to ~7% of the game thread).
 - `0042-vu0-micro-hook.patch` (ours): VU0 micro programs run on PCSX2's microVU0 through kzvu.
 - `0043-audio-speakers-opt-in.patch` (ours): speakers off unless asked; reversed by 0058.
-- `0044-ee-cycle-batching.patch` (ours): EE timers and the IOP get elapsed cycles in batches
-  (`PS2TK_EE_BATCH`), never past the next timer interrupt.
+- `0044-ee-cycle-batching.patch` (ours): EE timers and the IOP get elapsed cycles in batches,
+  never past the next timer interrupt.
 - `0045-pad-triggers-and-log.patch` (ours): analog LT/RT count as L2/R2, sticks rounded so rest reads centre,
   `PS2TK_PAD_LOG=1`.
-- `0046-vif-unpack-fastpath.patch` (ours): a verified fast path for the common VIF1 UNPACK cases
-  (`PS2TK_VIF_FASTPATH`).
+- `0046-vif-unpack-fastpath.patch` (ours): a verified fast path for the common VIF1 UNPACK cases.
 - `0047-ee-timeline-pacing.patch` (ours): every EE wait is paced on one timeline, so overruns are made up (the
   steady 60).
 - `0048-fpu-vu0-mmi-semantics.patch`: PS2Recomp-Fixer's FPU / VU0 / MMI maths fixes by **She39**, which carry
@@ -761,7 +717,7 @@ which CMake applies to the submodule at configure time:
   at MSCAL/MSCNT, so the game's collision data reaches VU0 (ladders, stop 29); adds `PS2TK_COVERAGE`,
   `PS2TK_TRACE_PEEK`, `PS2TK_TRACE_FROM`.
 - `0051-vif1-unpack-cl0-fill.patch` (ours): VIF1 UNPACK with CL=0 still writes its fill values (rainbow
-  soldiers, stop 30); adds `PS2TK_VIF1_LOG`.
+  soldiers, stop 30).
 - `0052-memory-card-trace-create-mode.patch`: `PS2TK_MC_LOG=1` (ours, idea from Fixer's card trace) and
   Fixer's fix that makes create-only card opens writable.
 - `0053-coverage-timed-dumps.patch` (ours): `PS2TK_COVERAGE_AT` takes the call-count and RAM dumps at set
@@ -794,11 +750,10 @@ which CMake applies to the submodule at configure time:
 - `0064-spu2-follows-ee-clock.patch` (ours): the SPU2 plays at the EE's clock instead of the IOP's own time, which
   gains on the EE's during movies; movie sound no longer runs dry and repeats words.
 - `0065-clock-diagnostics.patch` (ours, stop 45): diagnostics only, nothing changes by default. Per-field clock counters
-  and an EE RPC log for the F8 capture (`PS2TK_FIELD_KEY`), and the test switch `PS2TK_IOP_VBLANK_SYNC=on` (the IOP
-  catches up with the EE at each VBlank).
+  and an EE RPC log for the F8 capture (`PS2TK_FIELD_KEY`).
 - `0066-adma-madr-moves.patch` (ours, stop 45): the IOP's sound DMA address moves while the SPU2 reads a streamed-sound
   block, as on hardware, so the game feeds its sound stream evenly (it fed eight 4 KB chunks at once every ~10 frames).
-  `PS2TK_ADMA_MADR=off` = old behaviour. Also logs RPC replies in the F8 capture.
+  Also logs RPC replies in the F8 capture.
 - `0067-spu2-output-tap.patch` (ours, stop 46): a hook on the SPU2's output (`g_ps2tkPcmTap`), null by default; HD
   movies use it to save each movie's sound with its pictures.
 - `0068-pad-keyboard-off.patch` (ours, stop 52): `g_ps2PadKeyboardOff`, so the keyboard is not also the PS2
@@ -811,13 +766,16 @@ which CMake applies to the submodule at configure time:
 - `0071-ee-present-backlog.patch` (ours, stop 58): after a GS hitch the EE caught up with fields back to back, filled
   the GS queues and stayed 10-90 ms behind its timeline at the display's rate (the opening movie bounced). Per
   60-field window, fields late while waiting on full GS queues at full rate make the timeline wait the lag out once.
-  `PS2TK_EE_BACKLOG=off` turns it off, `PS2TK_EE_BACKLOG_LOG=1` logs each window.
 - `0072-pad-alt-enter.patch` (ours, stop 66): in the pad's keyboard map Enter is not a game key while Alt is held, so
   Alt+Enter (the port's fullscreen switch) does not also press Start.
 - `0073-spu2-loop-logs.patch` (ours, stop 73): `PS2TK_SPU2_VOICE_LOG` and `PS2TK_SPU2_STREAM_LOG`, SPU2 logs for
   sound that loops (key on / off per voice; replays in the AutoDMA stream). Off by default.
 - `0074-ffmpeg-local-package.patch` (ours, stop 75): `-DFFMPEG_PREBUILT_URL=<local .zip>` replaces the FFmpeg
   package download, so the release payload builds without the network. Unset, nothing changes.
+- `0075-mingw-argv-after-ctors.patch` (ours, stop 76): MinGW builds read the program's arguments after the static
+  constructors, so the disc chosen in the settings window is used.
+- `0076-remove-test-switches.patch` (ours, stop 78): takes out the test switches and one-off diagnostics of the
+  patches above that have done their work (its header lists them). Nothing changes for a game started without them.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
@@ -852,12 +810,12 @@ from [Kenney](https://www.kenney.nl)'s [Input Prompts](https://kenney.nl/assets/
 not required but given; its licence is in `assets/input-prompts/License.txt`); the six `*_flipped.png` trigger glyphs
 are our upside-down copies of Kenney's, with his letters put back upright (stop 54).
 
-The exe is built with libraries from other projects: raylib 5.5 (Ramon Santamaria and contributors, zlib licence),
-Dear ImGui (Omar Cornut and contributors, MIT) and rlImGui (zlib), linked in by PS2Recomp. The DLLs next to the exe
+The exe is built with libraries from other projects: raylib 5.5 (Ramon Santamaria and contributors, zlib licence).
+The DLLs next to the exe
 come from the FFmpeg 7.1 LGPL build that PS2Recomp downloads
 ([System233/ffmpeg-msvc-prebuilt](https://github.com/System233/ffmpeg-msvc-prebuilt)): FFmpeg (LGPL-2.1+) and the
-libraries it is built with, SDL2 (zlib), OpenEXR and Imath (BSD-3-Clause), libjxl (BSD-3-Clause), libwebp
-(BSD-3-Clause), Brotli (MIT), FreeType (FreeType licence), HarfBuzz (MIT-style) and zlib (zlib). `pcsx2gs.dll` also
+libraries its codecs use, libjxl (BSD-3-Clause), libwebp (BSD-3-Clause), Brotli (MIT) and zlib (zlib); a developer
+build also copies the rest of that package (SDL2, OpenEXR and others), which the game never loads. `pcsx2gs.dll` also
 holds the libraries PCSX2's GS uses (fmt, Dear ImGui, cpuinfo, D3D12 Memory Allocator, xbyak, fast_float, WIL,
 xxHash, DirectX-Headers; each under its own licence, listed in PS2Recomp-Fixer's `THIRD_PARTY.md`). A release has to
 ship their licence texts.

@@ -81,9 +81,7 @@ $cfg = @('-S', $src, '-B', $build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
     "-DDOC_PCSX2GS_DIR=$((Join-Path $Dir 'prebuilt\pcsx2gs') -replace '\\', '/')",
     '-DFETCHCONTENT_FULLY_DISCONNECTED=ON',
     "-DFETCHCONTENT_SOURCE_DIR_RAYLIB=$deps/raylib",
-    "-DFETCHCONTENT_SOURCE_DIR_IMGUI=$deps/imgui",
-    "-DFETCHCONTENT_SOURCE_DIR_RLIMGUI=$deps/rlimgui",
-    "-DFFMPEG_PREBUILT_URL=$deps/ffmpeg-n7.1-241205-lgpl-amd64-shared.zip")
+    "-DFFMPEG_PREBUILT_URL=$deps/ffmpeg-n7.1-241205-lgpl-amd64-doc.zip")
 cmake @cfg *> (Join-Path $logs 'configure.log'); Check "configuring (see $logs\configure.log)"
 Lap 'configure'
 

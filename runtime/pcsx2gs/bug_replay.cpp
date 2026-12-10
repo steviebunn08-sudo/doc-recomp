@@ -352,12 +352,7 @@ void ps2tkReplayField(uint64_t field, Ps2tkReplayGrabFn grab)
     static uint64_t pendingField = 0;     // the picture queued in the GS at the last grab
     static Clock::time_point pendingAt{};
     static bool texturesHeld = false;
-    // PS2TK_REPLAY_TEST_SAVE=<field> (tests): saves the replay at that field, as F7 would.
-    static const uint64_t testSaveAt = [] {
-        const char *v = std::getenv("PS2TK_REPLAY_TEST_SAVE");
-        return v ? std::strtoull(v, nullptr, 10) : 0ull;
-    }();
-    if (g_saveAsked.exchange(false) || (testSaveAt != 0u && field == testSaveAt))
+    if (g_saveAsked.exchange(false))
         startSave();
     if (!grab)
         return;

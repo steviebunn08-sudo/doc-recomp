@@ -137,20 +137,8 @@ namespace
         // Stop 59: the physical sticks' dead zones, before any swap (each setting stays with its stick).
         if (gamepad)
         {
-            uint8_t raw[4];
-            std::memcpy(raw, sticks, sizeof(raw));
             applyDeadZone(sticks[2], sticks[3], g_deadZone[0].load(std::memory_order_relaxed));
             applyDeadZone(sticks[0], sticks[1], g_deadZone[1].load(std::memory_order_relaxed));
-            // PS2TK_DEADZONE_LOG=1: once a second, the sticks before and after (tests).
-            static const bool log = std::getenv("PS2TK_DEADZONE_LOG") != nullptr;
-            static auto last = std::chrono::steady_clock::now();
-            if (log && std::chrono::steady_clock::now() - last > std::chrono::seconds(1))
-            {
-                last = std::chrono::steady_clock::now();
-                std::fprintf(stderr, "[deadzone] %d%% / %d%%: left %02x %02x -> %02x %02x, right %02x %02x -> %02x %02x\n",
-                             g_deadZone[0].load(), g_deadZone[1].load(), raw[2], raw[3], sticks[2], sticks[3], raw[0],
-                             raw[1], sticks[0], sticks[1]);
-            }
         }
         // Stop 57: the controller was used now (button_prompts.cpp shows its glyphs).
         if (gamepad)

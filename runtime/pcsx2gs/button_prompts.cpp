@@ -480,24 +480,6 @@ namespace
                         cells.insert(cells.end(), {c.x0, c.y0, c.x1, c.y1, c.x0 * kScale, c.y0 * kScale, c.x1 * kScale, c.y1 * kScale});
                 }
             }
-            // PS2TK_PROMPTS_DUMP=<folder> (tests): each overlay as prompts_<texture hash>_<mode>_<kind>.png.
-            if (const char *dir = std::getenv("PS2TK_PROMPTS_DUMP"); dir && *dir)
-            {
-                UINT count = 0, bytes = 0;
-                Gdiplus::GetImageEncodersSize(&count, &bytes);
-                std::vector<uint8_t> buffer(bytes);
-                auto *codecs = reinterpret_cast<Gdiplus::ImageCodecInfo *>(buffer.data());
-                if (bytes && Gdiplus::GetImageEncoders(count, bytes, codecs) == Gdiplus::Ok)
-                    for (UINT i = 0; i < count; ++i)
-                        if (!std::wcscmp(codecs[i].MimeType, L"image/png"))
-                        {
-                            wchar_t name[64];
-                            std::swprintf(name, 64, L"\\prompts_%016llx_%d_%d.png", static_cast<unsigned long long>(t.hash), s.mode, s.kind);
-                            const std::string d(dir);
-                            const std::wstring path = std::wstring(d.begin(), d.end()) + name;
-                            overlay.Save(path.c_str(), &codecs[i].Clsid, nullptr);
-                        }
-            }
             // PS2 colours: R in the low byte, alpha 0x80 = solid.
             std::vector<uint32_t> rgba(static_cast<size_t>(overW) * overH);
             Gdiplus::BitmapData data{};

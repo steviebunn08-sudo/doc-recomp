@@ -19,7 +19,7 @@
 #   prebuilt\pcsx2gs\  pcsx2gs.dll, resources\, shadercache_pcsx2\
 #   src\               CMakeLists.txt, cmake\, config\, runtime\, tools\ (the two recompile scripts), assets\input-prompts, assets\branding\app_icon.ico,
 #                      external\PS2Recomp (every patch in patches\ps2recomp already applied), external\kzvu, external\kzipu
-#   deps\              raylib, imgui, rlimgui sources; the FFmpeg package (.zip, as PS2Recomp downloads it)
+#   deps\              raylib sources; the part of the FFmpeg package the game uses (.zip, section 4)
 #   licenses\          the licence texts of everything above
 
 param([switch]$SkipBuild)
@@ -28,7 +28,7 @@ param([switch]$SkipBuild)
 $ErrorActionPreference = 'Continue'
 $repo = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $repo 'installer\payload'
-$ffmpegZip = 'ffmpeg-n7.1-241205-lgpl-amd64-shared.zip'
+$ffmpegZip = 'ffmpeg-n7.1-241205-lgpl-amd64-doc.zip' # the name the launcher and build_from_payload.ps1 pass to CMake
 
 function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed (exit code $LASTEXITCODE)" } }
 function Need($path) { if (-not (Test-Path $path)) { throw "missing: $path (see the header of this script)" }; return $path }
@@ -119,7 +119,9 @@ try {
         Check "applying $($p.Name)"
     }
     $ps2Commit = (git -C $wt rev-parse HEAD).Trim()
-    Copy-Tree $wt (Join-Path $src 'external\PS2Recomp')
+    # Stop 78: its analyzer, tests, editor and PS Vita parts are not in the build (the recompiler is prebuilt).
+    Copy-Tree $wt (Join-Path $src 'external\PS2Recomp') @('.github', "$wt\android", "$wt\vita", "$wt\ps2xAnalyzer",
+        "$wt\ps2xRecomp", "$wt\ps2xStudio", "$wt\ps2xTest", "$wt\ps2xRuntime\vita")
 }
 finally {
     git -C $ps2 worktree remove --force $wt 2>$null | Out-Null
@@ -133,9 +135,29 @@ $deps = Join-Path $out 'deps'
 $fc = Join-Path $repo 'out\game\_deps'
 # Only what the game build compiles; examples, project files and prebuilt tools stay out.
 Copy-Tree (Need "$fc\raylib-src") (Join-Path $deps 'raylib') @('examples', 'projects', 'parser', 'logo')
-Copy-Tree (Need "$fc\imgui-src") (Join-Path $deps 'imgui') @('examples', 'docs')
-Copy-Tree (Need "$fc\rlimgui-src") (Join-Path $deps 'rlimgui') @('examples', 'resources') @('premake5', 'premake5.exe', 'premake5.osx', '*.bat', '*.lua')
-Copy-One (Need (Join-Path $repo "out\game\ThirdParty\ffmpeg-prefix\src\$ffmpegZip")) $deps
+# Stop 78: of the FFmpeg package only what the game links and loads: the five libraries and the DLLs those import
+# (llvm-readobj --coff-imports), without its filters, devices, SDL2, OpenEXR, FreeType, HarfBuzz and programs. Stored
+# without compression in the zip, so the installer's own (better) compression gets at it.
+$ff = Need (Join-Path $repo 'out\game\ThirdParty\ffmpeg-prefix\src\ffmpeg_external')
+$ffOut = Join-Path $repo 'out\payload-ffmpeg'
+if (Test-Path $ffOut) { Remove-Item -Recurse -Force $ffOut }
+$ffTop = Join-Path $ffOut 'ffmpeg'
+foreach ($n in 'avcodec-61.dll', 'avformat-61.dll', 'avutil-59.dll', 'swresample-5.dll', 'swscale-8.dll', 'avcodec.lib',
+    'avformat.lib', 'avutil.lib', 'swresample.lib', 'swscale.lib', 'libwebp.dll', 'libwebpmux.dll', 'libsharpyuv.dll',
+    'jxl.dll', 'jxl_cms.dll', 'jxl_threads.dll', 'brotlicommon.dll', 'brotlidec.dll', 'brotlienc.dll', 'zlib1.dll') {
+    Copy-One "$ff\bin\$n" (Join-Path $ffTop 'bin')
+}
+foreach ($n in 'libavcodec', 'libavformat', 'libavutil', 'libswresample', 'libswscale') { Copy-Tree (Need "$ff\include\$n") (Join-Path $ffTop "include\$n") }
+Add-Type -AssemblyName System.IO.Compression.FileSystem, System.IO.Compression
+$zip = [IO.Compression.ZipFile]::Open((Join-Path $deps $ffmpegZip), [IO.Compression.ZipArchiveMode]::Create)
+try {
+    foreach ($i in Get-ChildItem $ffOut -Recurse -File | Sort-Object Extension, FullName) {
+        $rel = $i.FullName.Substring($ffOut.Length + 1) -replace '\\', '/'
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $i.FullName, $rel, [IO.Compression.CompressionLevel]::NoCompression)
+    }
+}
+finally { $zip.Dispose() }
+Remove-Item -Recurse -Force $ffOut
 
 # --- 5. Licences --------------------------------------------------------------------------------------------------------
 Copy-One $launcher $out
@@ -171,8 +193,6 @@ Copy-One "$td\toml11-src\LICENSE" $lic 'toml11-MIT.txt'
 Copy-One "$td\libdwarf-src\COPYING" $lic 'libdwarf-COPYING.txt'
 # The game exe's libraries, and the FFmpeg package's DLLs.
 Copy-One "$fc\raylib-src\LICENSE" $lic 'raylib-Zlib.txt'
-Copy-One "$fc\imgui-src\LICENSE.txt" $lic 'imgui-MIT.txt'
-Copy-One "$fc\rlimgui-src\LICENSE" $lic 'rlImGui-Zlib.txt'
 Copy-One (Join-Path $repo 'assets\input-prompts\License.txt') $lic 'Kenney-Input-Prompts-CC0.txt'
 
 # --- 6. Manifest, and the no-game-data check ----------------------------------------------------------------------------

@@ -2,8 +2,8 @@
 
 The default renderer since 2026-11-04. Copied from [PS2Recomp-Fixer](https://github.com/w1284603830/PS2Recomp-Fixer)
 by She39 (GPL-3.0) at commit `cc3b5e17f43254db8a06c829172b14b7014e9d52`: `ps2xRuntime/src/lib/gs/dod_pcsx2_gs.{h,cpp}`,
-`pcsx2gs_api.h`, `dod_cg_cadence.h` and `ps2xRuntime/include/ps2_gs_pacing.h`, unchanged except a two-line header
-comment marked "Ours" and one marked line (a thread name for the profiler). The bridge itself is adapted there from the Urban Reign port
+`pcsx2gs_api.h` and `ps2xRuntime/include/ps2_gs_pacing.h`, with our changes marked "Ours"; stop 78 took out what only
+Dawn of Dreams uses (its field-offset fix, its story-movie cadence) and test switches that had done their work. The bridge itself is adapted there from the Urban Reign port
 ([thiagordsfx/urban-reign-recomp](https://github.com/thiagordsfx/urban-reign-recomp), GPL-3.0). It loads `pcsx2gs.dll`
 (PCSX2's GS, built from Fixer's vendored PCSX2 subset, commit 2954ebe, GPL-3.0) from the exe's folder and falls back
 to the software GS without it. `pcsx2gs_glue.cpp` (ours) installs it and stubs what belongs to Fixer's other
@@ -22,7 +22,5 @@ raylib.
 
 **About the names.** `dod_*` files and functions, `DOD_*` switches and `[DoD]` comments are Fixer's names for *its*
 reference game, *Shin Onimusha: Dawn of Dreams*, not Dirge of Cerberus. They are kept so these files stay easy to
-compare with Fixer's. Comments that describe "DoD" behaviour describe that game. Two such pieces run by default here
-and have not been checked against Dirge: the field-offset fix (`fixFieldOffsets`, `DOD_GS_FIELD_OFFSET=keep` turns it
-off) and the story-movie cadence (`dod_cg_cadence.h`, `DOD_CG_CADENCE=keep`). The README's debug-switch table lists
+compare with Fixer's. Comments that describe "DoD" behaviour describe that game. The README's debug-switch table lists
 every `DOD_*` switch.

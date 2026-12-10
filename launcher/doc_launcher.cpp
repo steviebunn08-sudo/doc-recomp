@@ -16,6 +16,9 @@
 //   8. install    doc_recomp.exe, its DLLs and resources copied next to this launcher, where settings.ini, saves
 //                 (cache\), texture packs and HD movies live
 //
+// After the last step the work files (build\ and the recompiled code under src\) are deleted: 0.7 GB the game does not
+// use (stop 78). The tools stay, without the parts for other processors and languages, so an update needs no download.
+//
 // Each tool runs as a hidden child process (CREATE_NO_WINDOW, in a job so closing the window stops it), its output
 // goes into install.log. A finished step leaves build-logs\<step>.done and is skipped next time; a changed payload
 // (payload.txt) or disc image redoes the steps from there on. A failure says which step and keeps the finished ones.
@@ -685,6 +688,56 @@ namespace
         return true;
     }
 
+    // Parts of the tools that building this game never uses (stop 78): half of their size. Relative to tools\, the last
+    // part may hold a * at one or both ends, or one inside.
+    const wchar_t *const kUnusedToolParts[] = {
+        L"llvm-mingw\\aarch64-w64-mingw32", L"llvm-mingw\\arm64ec-w64-mingw32", L"llvm-mingw\\armv7-w64-mingw32",
+        L"llvm-mingw\\i686-w64-mingw32", L"llvm-mingw\\python", L"llvm-mingw\\busybox",
+        L"llvm-mingw\\lib\\clang\\22\\lib\\linux", L"llvm-mingw\\bin\\aarch64-*", L"llvm-mingw\\bin\\arm64ec-*",
+        L"llvm-mingw\\bin\\armv7-*", L"llvm-mingw\\bin\\i686-*", L"llvm-mingw\\bin\\*lldb*",
+        L"llvm-mingw\\bin\\libpython*", L"llvm-mingw\\bin\\clangd.exe", L"llvm-mingw\\bin\\clang-tidy.exe",
+        L"llvm-mingw\\bin\\libclang_rt.asan*", L"cmake\\doc", L"cmake\\man", L"cmake\\bin\\cmake-gui.exe",
+        L"cmake\\share\\cmake-3.31\\Help", L"python\\*.pdb", L"python\\DLLs\\*.pdb", L"python\\DLLs\\t*86t.dll",
+        L"python\\DLLs\\_tkinter.pyd", L"python\\tcl", L"python\\Lib\\idlelib", L"python\\Lib\\site-packages",
+        L"python\\Lib\\ensurepip",
+    };
+
+    void removeUnusedToolParts(const wchar_t *tool)
+    {
+        const std::wstring prefix = std::wstring(tool) + L"\\";
+        std::error_code ec;
+        for (const wchar_t *part : kUnusedToolParts)
+        {
+            const std::wstring rel = part;
+            if (rel.rfind(prefix, 0) != 0)
+                continue;
+            const fs::path p = toolsDir() / rel;
+            const std::wstring name = p.filename().wstring();
+            const size_t star = name.find(L'*');
+            if (star == std::wstring::npos)
+            {
+                fs::remove_all(p, ec);
+                continue;
+            }
+            const std::wstring first = name.substr(0, star);
+            std::wstring last = name.substr(star + 1);
+            const size_t star2 = last.find(L'*'); // "*lldb*": anywhere in the name
+            const std::wstring middle = star2 == std::wstring::npos ? std::wstring() : last.substr(0, star2);
+            if (star2 != std::wstring::npos)
+                last = last.substr(star2 + 1);
+            std::vector<fs::path> found;
+            for (const auto &e : fs::directory_iterator(p.parent_path(), ec))
+            {
+                const std::wstring n = e.path().filename().wstring();
+                if (n.size() >= first.size() + middle.size() + last.size() && n.rfind(first, 0) == 0 &&
+                    n.compare(n.size() - last.size(), last.size(), last) == 0 && n.find(middle) != std::wstring::npos)
+                    found.push_back(e.path());
+            }
+            for (const auto &d : found)
+                fs::remove_all(d, ec);
+        }
+    }
+
     bool fetchTool(const Tool &t, double base, double share, std::string &err)
     {
         const fs::path dir = toolsDir() / t.name;
@@ -693,6 +746,7 @@ namespace
         if (trim(readText(stamp)) == t.sha256 && fs::exists(dir / t.mustHave, ec))
         {
             logLine(utf8(t.name) + ": already there");
+            removeUnusedToolParts(t.name); // unpacked by an older launcher
             setFraction(base + share);
             return true;
         }
@@ -782,6 +836,7 @@ namespace
             return false;
         }
         writeText(stamp, t.sha256);
+        removeUnusedToolParts(t.name);
         fs::remove(archive, ec); // unpacked: the archive is no longer needed (stepTools retries what a scanner held)
         logLine(utf8(t.name) + ": ready");
         setFraction(base + share);
@@ -845,9 +900,7 @@ namespace
                         L"-DDOC_PCSX2GS_DIR=" + fwd(g_app / L"prebuilt" / L"pcsx2gs"),
                         L"-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
                         L"-DFETCHCONTENT_SOURCE_DIR_RAYLIB=" + fwd(deps / L"raylib"),
-                        L"-DFETCHCONTENT_SOURCE_DIR_IMGUI=" + fwd(deps / L"imgui"),
-                        L"-DFETCHCONTENT_SOURCE_DIR_RLIMGUI=" + fwd(deps / L"rlimgui"),
-                        L"-DFFMPEG_PREBUILT_URL=" + fwd(deps / L"ffmpeg-n7.1-241205-lgpl-amd64-shared.zip")},
+                        L"-DFFMPEG_PREBUILT_URL=" + fwd(deps / L"ffmpeg-n7.1-241205-lgpl-amd64-doc.zip")},
                        g_app, c, err);
     }
 
@@ -890,7 +943,8 @@ namespace
         for (const auto &e : fs::directory_iterator(b, ec))
         {
             const std::wstring ext = e.path().extension().wstring();
-            if (e.is_regular_file() && (_wcsicmp(ext.c_str(), L".dll") == 0 || e.path().filename() == L"doc_recomp.exe"))
+            if (e.is_regular_file() && (_wcsicmp(ext.c_str(), L".dll") == 0 || e.path().filename() == L"doc_recomp.exe" ||
+                                        e.path().filename() == L"doc_recomp.pdb"))
             {
                 if (!copyIfNewer(e.path(), g_app / e.path().filename(), err))
                     return false;
@@ -925,7 +979,7 @@ namespace
         bool (*run)(std::string &err);
         bool usesIso;                     // redone when the disc image changes
         bool noStamp;                     // checks itself each time (the tools)
-        const wchar_t *output;            // must still exist for the stamp to count (relative to the game's folder)
+        const wchar_t *output;            // must still exist for the steps after it (relative to the game's folder)
     };
     const Step kSteps[] = {
         {"disc", L"Checking your disc", 2, stepDisc, true, false, L"src\\game\\SLUS_214.19"},
@@ -955,21 +1009,45 @@ namespace
 
     fs::path stampPath(const Step &s) { return stampDir() / (std::string(s.id) + ".done"); }
 
+    bool stampFits(const Step &s, const std::string &payload)
+    {
+        return trim(readText(stampPath(s))) == stepKey(s, payload);
+    }
+
+    // For a build that goes on where it stopped: the step's result must still be there too.
     bool stepDone(const Step &s, const std::string &payload)
     {
         std::error_code ec;
-        if (trim(readText(stampPath(s))) != stepKey(s, payload))
-            return false;
-        return !s.output || fs::exists(g_app / s.output, ec);
+        return stampFits(s, payload) && (!s.output || fs::exists(g_app / s.output, ec));
     }
 
+    // Every step was done for this payload and disc, and the game is there. The work files are not looked for: they are
+    // deleted after a finished build (removeWorkFiles).
     bool isBuilt()
     {
         const std::string payload = payloadKey();
         for (const auto &s : kSteps)
-            if (!s.noStamp && !stepDone(s, payload))
+            if (!s.noStamp && !stampFits(s, payload))
                 return false;
-        return true;
+        std::error_code ec;
+        return fs::exists(g_app / L"doc_recomp.exe", ec);
+    }
+
+    // Stop 78: after a finished build, what only the build needed goes. It is all made again from the disc and the
+    // payload when an update rebuilds the game.
+    void removeWorkFiles()
+    {
+        setStepText(L"Tidying up");
+        for (const fs::path &p : {buildDir(), srcDir() / L"generated", srcDir() / L"generated_overlays",
+                                  srcDir() / L"out", srcDir() / L"game"})
+        {
+            std::error_code ec;
+            fs::remove_all(p, ec);
+            if (ec)
+                logLine("Could not delete " + utf8(p.wstring()) + " (" + ec.message() + "); it is not needed any more.");
+        }
+        logLine("Deleted the work files of the build.");
+        logFlush();
     }
 
     void forgetSteps()
@@ -1038,6 +1116,7 @@ namespace
             setFraction(0);
             logFlush();
         }
+        removeWorkFiles();
         return true;
     }
 
