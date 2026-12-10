@@ -96,6 +96,11 @@ Copy-Tree (Join-Path $repo 'runtime') (Join-Path $src 'runtime')
 foreach ($py in 'find_functions.py', 'recomp_overlays.py') { Copy-One (Join-Path $repo "tools\$py") (Join-Path $src 'tools') }
 Copy-Tree (Join-Path $repo 'assets\input-prompts') (Join-Path $src 'assets\input-prompts')
 Copy-One (Join-Path $repo 'assets\branding\app_icon.ico') (Join-Path $src 'assets\branding')
+# Stop 77: the Steam library art (our own, assets\branding\src\gen_steam.py), copied into Steam's grid folder by
+# DoC Recomp.exe --add-to-steam.
+foreach ($art in 'steam_cover_600x900', 'steam_capsule_920x430', 'steam_hero_1920x620', 'steam_logo_1280x400') {
+    Copy-One (Join-Path $repo "assets\branding\$art.png") (Join-Path $out 'steam')
+}
 Copy-Tree (Join-Path $repo 'external\kzvu') (Join-Path $src 'external\kzvu')
 Copy-Tree (Join-Path $repo 'external\kzipu') (Join-Path $src 'external\kzipu')
 

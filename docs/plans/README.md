@@ -12,7 +12,7 @@ section you need instead of reading them whole.
 | ~~Rogue Galaxy comparison~~ (done, stop 66) | [rogue-galaxy-comparison.md](rogue-galaxy-comparison.md) | Left: the playtester's look at the new options; the deferred items are listed in the plan |
 | ~~Field of view with widescreen~~ (done, stop 67) | - | Left: the scope seen by eye; see the roadmap's stop 67 entry |
 | ~~Bug reports~~ (done, stop 72) | [bug-reports.md](bug-reports.md) | Left: the browser over a fullscreen game, a long description cut to fit, controller-only |
-| Installer + launcher (spike done, stop 74; ~~step 1~~ payload script, stop 75; ~~step 2~~ launcher, stop 76) | [installer-and-launcher.md](installer-and-launcher.md) | Step 3: `iscc installer\doc-recomp.iss`, run `DoC Recomp.exe --check` on a page, install and upgrade tests |
+| ~~Installer + launcher~~ (spike stop 74; payload stop 75; launcher stop 76; installer stop 77) | [installer-and-launcher.md](installer-and-launcher.md) | Left: step 3b (private test bundle), step 4 (update check, with the release page) |
 | Recommended settings (asked 2026-12-10) | - | A "Recommended for this PC" button in the settings window from the launcher's hardware check; needs the cost of each setting measured |
 | **Weight trim (last, before pre-alpha)** | Below | Only once everything above is done and the game plays through |
 

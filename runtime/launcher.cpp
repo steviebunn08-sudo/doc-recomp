@@ -45,6 +45,7 @@
 #include <vector>
 
 #include "ps2tk_settings.h"
+#include "themed_box.h"
 
 namespace
 {
@@ -655,7 +656,7 @@ namespace
         const MovieCounts c = countMovies();
         if (c.saved == 0)
         {
-            MessageBoxW(owner,
+            themed::box(owner,
                         L"No movies are saved yet.\n\nTurn on \"Save movies as they play\", play, and each movie is saved "
                         L"from your disc as it plays. Then come back here to upscale them.",
                         L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
@@ -663,7 +664,7 @@ namespace
         }
         if (c.todo.empty())
         {
-            MessageBoxW(owner,
+            themed::box(owner,
                         L"Every saved movie already has an HD version in the movies_hd folder.\n\nTo upscale one again, "
                         L"delete its file there first.",
                         L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
@@ -672,7 +673,7 @@ namespace
         std::filesystem::path v2x = findUpscaler(s);
         if (v2x.empty())
         {
-            const int r = MessageBoxW(owner,
+            const int r = themed::box(owner,
                                       L"Upscaling uses Video2X, a free program (not part of this port).\n\n"
                                       L"Yes: choose video2x.exe now (unzip video2x-windows-amd64.zip first; putting the "
                                       L"\"video2x\" folder next to the game finds it by itself).\n"
@@ -727,7 +728,7 @@ namespace
         if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE | BELOW_NORMAL_PRIORITY_CLASS,
                             nullptr, exeDir().c_str(), &si, &pi))
         {
-            MessageBoxW(owner, L"Could not start the upscale.", L"DoC Recomp", MB_OK | MB_ICONERROR);
+            themed::box(owner, L"Could not start the upscale.", L"DoC Recomp", MB_OK | MB_ICONERROR);
             return false;
         }
         CloseHandle(pi.hThread);
@@ -798,7 +799,7 @@ namespace
     enum : int
     {
         kDisplay = 101, kMonitor, kResolution, kWidescreen, kOsd, kGlow, kShowAtStart, kIsoText, kIsoBrowse, kTexText,
-        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kAntiAliasBox, kSharpenBox, kFovBox, kFovCutscenes, kDofBox, kSaveTextures, kVsyncBox, kVolumeBox, kPlay = IDOK, kQuit = IDCANCEL
+        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kAntiAliasBox, kSharpenBox, kFovBox, kFovCutscenes, kDofBox, kSaveTextures, kVsyncBox, kVolumeBox, kSteam, kPlay = IDOK, kQuit = IDCANCEL
     };
 
     // Stop 66: the cutscenes box does nothing at the game's own field of view, so it is greyed with the reason then.
@@ -942,7 +943,7 @@ namespace
         fill(dc, r, kBg);
         wchar_t label[256] = L"";
         GetWindowTextW(d.hwndItem, label, static_cast<int>(std::size(label)));
-        if (id == kPlay || id == kQuit || id == kIsoBrowse || id == kTexBrowse || id == kTexClear || id == kUpscale) // stop 66: Upscale was drawn as a check box
+        if (id == kPlay || id == kQuit || id == kIsoBrowse || id == kTexBrowse || id == kTexClear || id == kUpscale || id == kSteam) // stop 66: Upscale was drawn as a check box
         {
             const bool pressed = (d.itemState & ODS_SELECTED) != 0;
             fill(dc, r, id == kPlay ? (pressed ? kPanelHi : RGB(150, 46, 36)) : (pressed ? kPanelHi : kPanel));
@@ -1022,9 +1023,26 @@ namespace
                 showFovCutscenes(h, fv >= 0 && fv < kFovCount && kFovLevels[fv] != kFovGame);
                 return 0;
             }
+            if (id == kSteam)
+            {
+                // Stop 77: the launcher next to the game does it (it closes and reopens Steam if needed, and says how
+                // it went); the shortcut points at the launcher, so a newer install still rebuilds before playing.
+                const std::filesystem::path launcherExe = exeDir() / L"DoC Recomp.exe";
+                std::wstring cmd = L"\"" + launcherExe.wstring() + L"\" --add-to-steam";
+                STARTUPINFOW si{sizeof(si)};
+                PROCESS_INFORMATION pi{};
+                if (CreateProcessW(launcherExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, exeDir().c_str(), &si, &pi))
+                {
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                }
+                else
+                    themed::box(h, L"DoC Recomp.exe (the launcher) is not in the game's folder, so this copy cannot be added to Steam.", L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
+                return 0;
+            }
             if (id == kPlay && ui.settings.iso.empty())
             {
-                MessageBoxW(h, L"Choose your disc image first (Browse, next to Game disc).", L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
+                themed::box(h, L"Choose your disc image first (Browse, next to Game disc).", L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
                 return 0;
             }
             if (id == kPlay || id == kQuit)
@@ -1285,6 +1303,12 @@ namespace
         const int bw = px(120), bh = px(36);
         make(L"BUTTON", L"Play", BS_OWNERDRAW | WS_TABSTOP, w - x0 - 2 * bw - px(12), y, bw, bh, kPlay, nullptr);
         make(L"BUTTON", L"Quit", BS_OWNERDRAW | WS_TABSTOP, w - x0 - bw, y, bw, bh, kQuit, nullptr);
+        // Stop 77: only in an installed copy (the launcher next to the game makes the Steam entry).
+        {
+            std::error_code sec;
+            if (std::filesystem::exists(exeDir() / L"DoC Recomp.exe", sec))
+                make(L"BUTTON", L"Add to Steam", BS_OWNERDRAW | WS_TABSTOP, x0, y, px(140), bh, kSteam, nullptr);
+        }
 
         ShowWindow(ui.wnd, SW_SHOW);
         SetForegroundWindow(ui.wnd);

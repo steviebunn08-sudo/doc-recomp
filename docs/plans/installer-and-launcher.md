@@ -77,7 +77,10 @@ same in Kalm and a heavy fight. Details in the roadmap's stop 74 entry. Step 1 b
    settings window stays in the game. Patch 0075 (MinGW `__argv`), the game's icon. For step 3: the installer
    runs `DoC Recomp.exe --check` (exit 0 / 1 / 2) on a page of its own; `[UninstallDelete]` should add what the
    install step copies (`doc_recomp.exe`, the DLLs, `resources`, `shadercache_pcsx2`) and `cache\SLUS_214.19`.
-3. `iscc installer\doc-recomp.iss`; install on the playtester's PC and on a clean Windows (a VM, or a second user
+3. ~~The installer.~~ **Done 2026-12-10 (stop 77):** `DoC-Recomp-Setup-0.1.0.exe` with Inno Setup 6.7.3; the hardware-check
+   page, update warning, themed wizard and launcher, Add to Steam with library art; install, upgrade and uninstall
+   tested by the playtester (see the roadmap's stop 77 entry). Not done: a clean Windows / a PC without Visual Studio.
+   The original step: `iscc installer\doc-recomp.iss`; install on the playtester's PC and on a clean Windows (a VM, or a second user
    account), with a path with spaces in it. **Upgrade test** (the playtester's question, 2026-12-10): install one
    version, play to a save, install a newer one over it (same `AppId`): the launcher sees the new `payload.txt`,
    rebuilds, and the save, `settings.ini`, textures and HD movies are still there.
@@ -95,12 +98,13 @@ same in Kalm and a heavy fight. Details in the roadmap's stop 74 entry. Step 1 b
    `payload.txt` changes and keeps saves and settings. **Still to do, once there is a release page (pre-alpha):** the
    launcher asks the GitHub releases API for a newer version at start (at most once a day, a setting to turn it
    off), says what is new, downloads the new `DoC-Recomp-Setup-*.exe`, checks its SHA-256 (published with the
-   release) and runs it over the install.
+   release) and runs it over the install. **Before it downloads, it warns that the update rebuilds the game** (a few
+   minutes) and lets the player go on or not (the playtester, 2026-12-10; the installer already asks the same). Agreed
+   in stop 77 to build and test this only once the release page exists, so the real update path is what is tested.
 
 ## Things to check in the draft script
 
-- `WizardImageFile` with two files (100 % and 250 %): Inno Setup 6 takes a comma-separated list. Check that the
-  installed Inno version does.
+- ~~`WizardImageFile` with two files~~: works in Inno Setup 6.7.3 (stop 77; PNGs with transparency now).
 - `[INI]` writes `iso=` under a `[doc]` section. `runtime/launcher.cpp` skips lines without `=` and reads `iso=`
   wherever it is, so this should work; if the launcher ever rewrites the file, the section line goes, which is fine.
 - `AppId` is new and fixed: never change it, or upgrades install side by side.

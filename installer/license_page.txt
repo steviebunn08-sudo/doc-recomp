@@ -1,0 +1,15 @@
+DoC Recomp - please read
+
+DoC Recomp is a fan-made PC port of Final Fantasy VII Dirge of Cerberus (US, SLUS-21419), made by static
+recompilation. It is not made, approved or supported by Square Enix or Sony.
+
+It contains no game code, art, music or data. To play, you need your own copy of the US disc as an uncompressed
+.iso. The game is built on this PC from your disc the first time you start it; your disc is read where it is and
+nothing from it is sent anywhere.
+
+DoC Recomp is free software under the GNU General Public License, version 3 (GPL-3.0). You may share and change it
+under that licence's terms. The full text is in LICENSE in the folder you install to, and the licences of the
+other software it uses are in THIRD_PARTY.txt and the licenses folder.
+
+It comes with NO WARRANTY, to the extent permitted by law. This is a pre-alpha: expect bugs, and keep your own
+saves backed up.

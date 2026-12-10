@@ -20,16 +20,21 @@
 // goes into install.log. A finished step leaves build-logs\<step>.done and is skipped next time; a changed payload
 // (payload.txt) or disc image redoes the steps from there on. A failure says which step and keeps the finished ones.
 //
-// Switches: --check (hardware check only; exit code 0 ok, 1 warnings, 2 cannot run: the installer's page),
+// Switches: --check (hardware check only; exit code 0 ok, 1 warnings, 2 cannot run; with --report <file> the text
+// goes into that file instead of a message box: the installer's page), --add-to-steam / --remove-from-steam (a
+// non-Steam game entry for this launcher, steam_shortcut.cpp; --quiet: no questions or messages, Steam left alone if
+// open),
 // --rebuild (forget the finished steps), --no-start (build but do not start the game, for scripted tests),
-// --first-run (from the installer; same as no switch).
+// unknown switches are ignored.
 // DOC_TOOLS_DOWNLOADS=<folder>: look there for the toolchain archives before downloading (checked by SHA-256 too),
 // and keep a copy there of each one downloaded.
 #include <windows.h>
 #include <bcrypt.h>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <dwmapi.h>
 #include <shellapi.h>
+#include <uxtheme.h>
 #include <winhttp.h>
 
 #include <algorithm>
@@ -49,6 +54,8 @@
 
 #include "doc_iso.h"
 #include "hardware_check.h"
+#include "steam_shortcut.h"
+#include "themed_box.h"
 
 namespace fs = std::filesystem;
 
@@ -251,6 +258,14 @@ namespace
     HWND g_btnRetry = nullptr, g_btnLog = nullptr, g_btnCancel = nullptr;
     std::wstring g_hwSummary; // the hardware check in one line, shown under the title
     HFONT g_font = nullptr, g_bigFont = nullptr, g_monoFont = nullptr;
+    HWND g_titleLabel = nullptr, g_hwLabel = nullptr;
+
+    // The look (stop 77, the playtester's ask): the game's settings window and the installer, dark crimson and brass,
+    // with a dark title bar and frame instead of Windows' own (runtime/launcher.cpp has the same colours).
+    constexpr COLORREF kBg = RGB(18, 8, 8), kPanel = RGB(46, 16, 15), kPanelHi = RGB(74, 24, 21),
+                       kLine = RGB(128, 42, 34), kText = RGB(234, 228, 222), kDim = RGB(160, 140, 132),
+                       kCoral = RGB(222, 108, 84), kGold = RGB(216, 178, 76), kError = RGB(232, 64, 56);
+    HBRUSH g_bgBrush = nullptr, g_panelBrush = nullptr;
     HANDLE g_job = nullptr;
     std::atomic<bool> g_cancel{false};
     std::atomic<bool> g_running{false};
@@ -1048,7 +1063,7 @@ namespace
         {
             const std::wstring m = L"Could not start the game:\n" + exe.wstring() + L"\n\nWindows error " +
                                    std::to_wstring(GetLastError()) + L".";
-            MessageBoxW(owner, m.c_str(), L"DoC Recomp", MB_ICONERROR);
+            themed::box(owner, m.c_str(), L"DoC Recomp", MB_ICONERROR);
             return false;
         }
         CloseHandle(pi.hThread);
@@ -1080,6 +1095,7 @@ namespace
         ShowWindow(g_btnRetry, SW_HIDE);
         SetWindowTextW(g_btnCancel, L"Cancel");
         SendMessageW(g_bar, PBM_SETSTATE, PBST_NORMAL, 0);
+        SendMessageW(g_bar, PBM_SETBARCOLOR, 0, LPARAM(kCoral));
         SetTimer(g_wnd, ID_TIMER, 1000, nullptr);
         HANDLE t = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr);
         if (t)
@@ -1118,7 +1134,7 @@ namespace
 
     bool confirmStop()
     {
-        return MessageBoxW(g_wnd,
+        return themed::box(g_wnd,
                            L"Stop building the game?\n\nThe steps already finished are kept: the next start "
                            L"carries on from the step that was stopped.",
                            L"DoC Recomp", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
@@ -1165,13 +1181,14 @@ namespace
                 return 0;
             }
             SendMessageW(g_bar, PBM_SETSTATE, PBST_ERROR, 0);
+            SendMessageW(g_bar, PBM_SETBARCOLOR, 0, LPARAM(kError));
             ShowWindow(g_btnRetry, SW_SHOW);
             SetWindowTextW(g_btnCancel, L"Close");
             const std::wstring m = wide(err) + L"\n\nThe full log is in\n" + (g_app / L"install.log").wstring() +
                                    (failed == "disc" ? L"\n\nRetry lets you choose the disc image again."
                                                      : L"\n\nRetry carries on from this step; the finished steps "
                                                        L"are kept.");
-            MessageBoxW(h, m.c_str(), L"DoC Recomp: the build stopped", MB_ICONERROR);
+            themed::box(h, m.c_str(), L"DoC Recomp: the build stopped", MB_ICONERROR);
             g_exitCode = 2;
             return 0;
         }
@@ -1219,12 +1236,48 @@ namespace
             DestroyWindow(h);
             return 0;
         case WM_CTLCOLORSTATIC:
-            if (HWND(lp) == g_logBox)
+        {
+            HDC dc = HDC(wp);
+            const HWND c = HWND(lp);
+            if (c == g_logBox)
             {
-                SetBkColor(HDC(wp), GetSysColor(COLOR_WINDOW));
-                return LRESULT(GetSysColorBrush(COLOR_WINDOW));
+                SetTextColor(dc, kText);
+                SetBkColor(dc, kPanel);
+                return LRESULT(g_panelBrush);
             }
-            break;
+            SetTextColor(dc, c == g_titleLabel ? kGold : c == g_hwLabel || c == g_timeLabel ? kDim : kText);
+            SetBkColor(dc, kBg);
+            return LRESULT(g_bgBrush);
+        }
+        case WM_DRAWITEM:
+        {
+            // The buttons, drawn like the settings window's.
+            const auto &d = *reinterpret_cast<const DRAWITEMSTRUCT *>(lp);
+            if (d.CtlType != ODT_BUTTON)
+                break;
+            RECT r = d.rcItem;
+            const bool pressed = (d.itemState & ODS_SELECTED) != 0, focus = (d.itemState & ODS_FOCUS) != 0,
+                       disabled = (d.itemState & ODS_DISABLED) != 0;
+            HBRUSH b = CreateSolidBrush(pressed ? kPanelHi : kPanel);
+            FillRect(d.hDC, &r, b);
+            DeleteObject(b);
+            HBRUSH f = CreateSolidBrush(focus ? kGold : kLine);
+            FrameRect(d.hDC, &r, f);
+            if (focus)
+            {
+                RECT in = r;
+                InflateRect(&in, -1, -1);
+                FrameRect(d.hDC, &in, f);
+            }
+            DeleteObject(f);
+            wchar_t label[64] = L"";
+            GetWindowTextW(d.hwndItem, label, int(std::size(label)));
+            SelectObject(d.hDC, g_font);
+            SetBkMode(d.hDC, TRANSPARENT);
+            SetTextColor(d.hDC, disabled ? kDim : kText);
+            DrawTextW(d.hDC, label, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            return TRUE;
+        }
         case WM_DESTROY:
             PostQuitMessage(0);
             return 0;
@@ -1261,7 +1314,9 @@ namespace
         wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
         wc.hIconSm = wc.hIcon;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+        g_bgBrush = CreateSolidBrush(kBg);
+        g_panelBrush = CreateSolidBrush(kPanel);
+        wc.hbrBackground = g_bgBrush;
         wc.lpszClassName = L"DocRecompLauncher";
         RegisterClassExW(&wc);
 
@@ -1274,19 +1329,30 @@ namespace
                                 hgt, nullptr, nullptr, inst, nullptr);
         if (!g_wnd)
             return false;
-        makeChild(L"STATIC", L"Building DoC Recomp from your disc (first start only)", SS_LEFT, 16, 14, 608, 26, 0,
-                  g_bigFont);
-        makeChild(L"STATIC", g_hwSummary.c_str(), SS_LEFT | SS_ENDELLIPSIS, 16, 44, 608, 20, 0, g_font);
+        // Dark title bar, its colour and the frame (Windows 11; older Windows keeps its own, the rest still applies).
+        const BOOL dark = TRUE;
+        DwmSetWindowAttribute(g_wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+        const COLORREF caption = kBg, border = RGB(60, 22, 20), captionText = kText;
+        DwmSetWindowAttribute(g_wnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof(caption));
+        DwmSetWindowAttribute(g_wnd, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof(border));
+        DwmSetWindowAttribute(g_wnd, 36 /* DWMWA_TEXT_COLOR */, &captionText, sizeof(captionText));
+        g_titleLabel = makeChild(L"STATIC", L"Building DoC Recomp from your disc", SS_LEFT, 16, 14, 608, 26, 0,
+                                 g_bigFont);
+        g_hwLabel = makeChild(L"STATIC", g_hwSummary.c_str(), SS_LEFT | SS_ENDELLIPSIS, 16, 44, 608, 20, 0, g_font);
         g_stepLabel = makeChild(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, 16, 70, 608, 20, 0, g_font);
         g_bar = makeChild(PROGRESS_CLASSW, L"", PBS_SMOOTH, 16, 94, 608, 20, 0, g_font);
+        SetWindowTheme(g_bar, L"", L""); // unthemed, so it takes the colours
+        SendMessageW(g_bar, PBM_SETBARCOLOR, 0, LPARAM(kCoral));
+        SendMessageW(g_bar, PBM_SETBKCOLOR, 0, LPARAM(kPanel));
         SendMessageW(g_bar, PBM_SETRANGE32, 0, 1000);
         g_timeLabel = makeChild(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, 16, 120, 608, 20, 0, g_font);
-        g_logBox = makeChild(L"EDIT", L"", WS_BORDER | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 16,
-                             146, 608, 230, 0, g_monoFont);
-        g_btnRetry = makeChild(L"BUTTON", L"Retry", BS_PUSHBUTTON, 304, 388, 100, 28, ID_RETRY, g_font);
+        g_logBox = makeChild(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 16, 146, 608,
+                             230, 0, g_monoFont);
+        SetWindowTheme(g_logBox, L"DarkMode_Explorer", nullptr); // a dark scroll bar
+        g_btnRetry = makeChild(L"BUTTON", L"Retry", BS_OWNERDRAW, 304, 388, 100, 28, ID_RETRY, g_font);
         ShowWindow(g_btnRetry, SW_HIDE);
-        g_btnLog = makeChild(L"BUTTON", L"Open log", BS_PUSHBUTTON, 414, 388, 100, 28, ID_LOG, g_font);
-        g_btnCancel = makeChild(L"BUTTON", L"Cancel", BS_PUSHBUTTON, 524, 388, 100, 28, ID_CANCEL, g_font);
+        g_btnLog = makeChild(L"BUTTON", L"Open log", BS_OWNERDRAW, 414, 388, 100, 28, ID_LOG, g_font);
+        g_btnCancel = makeChild(L"BUTTON", L"Cancel", BS_OWNERDRAW, 524, 388, 100, 28, ID_CANCEL, g_font);
         ShowWindow(g_wnd, SW_SHOWNORMAL);
         UpdateWindow(g_wnd);
         return true;
@@ -1305,6 +1371,19 @@ namespace
         return found;
     }
 
+    // The argument after a switch ("--report <file>"), or empty.
+    std::wstring argAfter(const wchar_t *a)
+    {
+        int n = 0;
+        LPWSTR *v = CommandLineToArgvW(GetCommandLineW(), &n);
+        std::wstring r;
+        for (int i = 1; i + 1 < n; ++i)
+            if (_wcsicmp(v[i], a) == 0)
+                r = v[i + 1];
+        LocalFree(v);
+        return r;
+    }
+
     int hardwareCheckOnly()
     {
         std::error_code ec;
@@ -1313,7 +1392,19 @@ namespace
         const std::wstring head = w == hw::Level::Ok     ? L"This PC can run DoC Recomp.\n\n"
                                   : w == hw::Level::Warn ? L"This PC should run DoC Recomp, with the warnings below.\n\n"
                                                          : L"This PC cannot run DoC Recomp:\n\n";
-        MessageBoxW(nullptr, (head + hw::report(items)).c_str(), L"DoC Recomp: hardware check",
+        // --report <file>: the text into a UTF-8 file (with a BOM) instead of a message box: the installer's page.
+        const std::wstring report = argAfter(L"--report");
+        if (!report.empty())
+        {
+            std::ofstream f(fs::path(report), std::ios::binary | std::ios::trunc);
+            std::string text = utf8(head + hw::report(items));
+            std::string crlf;
+            for (char c : text)
+                crlf += c == '\n' ? std::string("\r\n") : std::string(1, c);
+            f << "\xEF\xBB\xBF" << crlf;
+            return int(w);
+        }
+        themed::box(nullptr, (head + hw::report(items)).c_str(), L"DoC Recomp: hardware check",
                     w == hw::Level::Ok ? MB_ICONINFORMATION : w == hw::Level::Warn ? MB_ICONWARNING : MB_ICONERROR);
         return int(w);
     }
@@ -1330,6 +1421,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 
     if (hasArg(L"--check"))
         return hardwareCheckOnly();
+    if (hasArg(L"--add-to-steam") || hasArg(L"--remove-from-steam"))
+    {
+        const bool quiet = hasArg(L"--quiet");
+        std::wstring msg;
+        const int r = hasArg(L"--add-to-steam") ? steam::addShortcut(fs::path(self), L"DoC Recomp", quiet, msg)
+                                                : steam::removeShortcut(fs::path(self), quiet, msg);
+        if (!quiet && !msg.empty())
+            themed::box(nullptr, msg.c_str(), L"DoC Recomp: Steam", r == 0 ? MB_ICONINFORMATION : MB_ICONWARNING);
+        return r;
+    }
     g_noStart = hasArg(L"--no-start");
 
     // One launcher at a time per folder: a second start brings the first one's window forward.
@@ -1345,7 +1446,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     std::error_code ec;
     if (!fs::exists(g_app / L"src" / L"CMakeLists.txt", ec) && !fs::exists(g_app / L"doc_recomp.exe", ec))
     {
-        MessageBoxW(nullptr,
+        themed::box(nullptr,
                     (L"This folder has neither the game nor the files to build it:\n" + g_app.wstring() +
                      L"\n\nReinstall DoC Recomp.")
                         .c_str(),
@@ -1394,12 +1495,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     logFlush();
     if (w == hw::Level::Fail)
     {
-        MessageBoxW(nullptr, (L"This PC cannot run DoC Recomp:\n\n" + hw::report(items)).c_str(),
+        themed::box(nullptr, (L"This PC cannot run DoC Recomp:\n\n" + hw::report(items)).c_str(),
                     L"DoC Recomp: hardware check", MB_ICONERROR);
         return 2;
     }
     if (w == hw::Level::Warn &&
-        MessageBoxW(nullptr,
+        themed::box(nullptr,
                     (L"DoC Recomp should run on this PC, but note:\n\n" + hw::report(items) + L"\nBuild the game now?")
                         .c_str(),
                     L"DoC Recomp: hardware check", MB_YESNO | MB_ICONWARNING) != IDYES)
@@ -1407,7 +1508,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 
     if (g_iso.empty() || !fs::is_regular_file(g_iso, ec))
     {
-        MessageBoxW(nullptr,
+        themed::box(nullptr,
                     L"DoC Recomp is built on this PC from your own copy of the game: the US disc of Final Fantasy VII "
                     L"Dirge of Cerberus (SLUS-21419), as an uncompressed .iso.\n\nChoose the disc image next. It is "
                     L"read where it is; nothing is copied or sent anywhere.",

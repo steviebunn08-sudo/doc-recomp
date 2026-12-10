@@ -12,6 +12,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_executable(doc_launcher WIN32
     doc_launcher.cpp
     hardware_check.cpp
+    steam_shortcut.cpp
     ../runtime/iso9660.cpp
     doc_launcher.rc)
 set_target_properties(doc_launcher PROPERTIES OUTPUT_NAME "DoC Recomp")
@@ -20,4 +21,4 @@ target_compile_definitions(doc_launcher PRIVATE UNICODE _UNICODE NOMINMAX WIN32_
 target_compile_options(doc_launcher PRIVATE /utf-8 /W3)
 # The manifest is in the .rc (common controls 6, DPI aware, no admin rights).
 target_link_options(doc_launcher PRIVATE /MANIFEST:NO)
-target_link_libraries(doc_launcher PRIVATE comctl32 comdlg32 shell32 winhttp bcrypt d3d11 dxgi)
+target_link_libraries(doc_launcher PRIVATE comctl32 comdlg32 shell32 winhttp bcrypt d3d11 dxgi dwmapi uxtheme)
