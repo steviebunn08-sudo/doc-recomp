@@ -12,29 +12,20 @@ section you need instead of reading them whole.
 | ~~Rogue Galaxy comparison~~ (done, stop 66) | [rogue-galaxy-comparison.md](rogue-galaxy-comparison.md) | Left: the playtester's look at the new options; the deferred items are listed in the plan |
 | ~~Field of view with widescreen~~ (done, stop 67) | - | Left: the scope seen by eye; see the roadmap's stop 67 entry |
 | ~~Bug reports~~ (done, stop 72) | [bug-reports.md](bug-reports.md) | Left: the browser over a fullscreen game, a long description cut to fit, controller-only |
-| ~~Installer + launcher~~ (spike stop 74; payload stop 75; launcher stop 76; installer stop 77) | [installer-and-launcher.md](installer-and-launcher.md) | Left: step 3b (private test bundle), step 4 (update check, with the release page) |
+| ~~Installer + launcher~~ (spike stop 74; payload stop 75; launcher stop 76; installer stop 77) | [installer-and-launcher.md](installer-and-launcher.md) | Left: step 4 (update check, with the release page) |
 | Recommended settings (asked 2026-12-10) | - | A "Recommended for this PC" button in the settings window from the launcher's hardware check; needs the cost of each setting measured |
-| **Weight trim (last, before pre-alpha)** | Below | Only once everything above is done and the game plays through |
+| ~~Weight trim~~ (done, stop 78) | - | Left: nobody has played the trimmed build yet (sound, controls, a fight) |
+| **Pre-alpha release page + update check (next)** | [installer-and-launcher.md](installer-and-launcher.md), step 4 | The list under "Before the release" below; must show in Quiver Launcher |
 
-## Last step before the pre-alpha release: weight trim
+## Before the release (the next stop)
 
-Armored Wheels' rule (2026-11-11, again 2026-11-25): the final pass before releasing to pre-alpha, after every
-feature stop. Nothing new goes in; things only come out.
-
-- **Dead code:** take out what no longer works or is no longer used: switches that do nothing in this port (the
-  README's "Does nothing in this port" `DOD_*` rows, e.g. `DOD_IPU_REPORT`), the old software GS path if PCSX2's GS
-  fully replaced it (`PS2TK_GS=soft`, kept only for comparisons), one-off diagnostics added for a single stop
-  (`*_diag` files, dump switches no longer needed), and patches superseded by later ones.
-- **File size:** a smaller exe and download: release build settings (optimisation, link-time code generation,
-  stripped symbols with a separate `.pdb` kept for crash reports), only the DLLs the game loads, no test or debug
-  files in the release folder. Measure the exe, the DLLs and the generated code before and after.
-- **Keep:** anything a player or the playtester still uses, and the debug switches useful for bug reports (logs,
-  the stats banner). When unsure, ask before removing.
-- **Check after:** a full clean build from the installer, then the title, chapter 1 and a chapter 2 save, so the
-  trim broke nothing.
-- Then update the README (remove the rows for what was taken out) and the roadmap's "Quality control" entry.
+- Licence texts for the FFmpeg package's libraries (the to-do in `installer/THIRD_PARTY.txt`: FFmpeg's LGPL, libjxl,
+  libwebp, Brotli, zlib).
 - **Before the repo goes public** (stop 72): delete the pictures zips attached to issues (game art; fine only while
   the repo is private) and name a private channel for them in the Report tab's note ([bug-reports.md](bug-reports.md), step 5).
+- The launcher's update check warns that an update rebuilds the game before it downloads (the installer already asks).
+- The release page has to show in Quiver Launcher.
+- The private set-up zip (`scripts/make_private_bundle.ps1`) holds the game: never attach it to anything.
 
 ## Where things are
 

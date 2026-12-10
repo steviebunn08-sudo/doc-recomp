@@ -8,6 +8,9 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\make_private_bundle.ps1 [-Out <folder>] [-NoMovies]
 #
+# The textures and movies come from the installed copy (the main one since stop 78), the disc from game\, the build
+# tools from out\s76\dl.
+#
 # A clean memory card: no saves, no cache folder and no settings go in; the script checks the finished zip for them.
 
 param(
@@ -26,8 +29,8 @@ function Need($path, $what) { if (-not $path -or -not (Test-Path $path)) { throw
 if (-not $Out) { $Out = Join-Path $repo 'out\private-bundle' }
 if (-not $Setup) { $Setup = (Get-ChildItem (Join-Path $repo 'out\installer\DoC-Recomp-Setup-*.exe') | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName }
 if (-not $Iso) { $Iso = (Get-ChildItem (Join-Path $repo 'game\*.iso') | Select-Object -First 1).FullName }
-if (-not $Textures) { $Textures = Join-Path $repo 'out\game\Release\textures\SLUS-21419' }
-if (-not $Movies) { $Movies = Join-Path $repo 'out\game\Release\movies_hd' }
+if (-not $Textures) { $Textures = Join-Path $env:LOCALAPPDATA 'Programs\DoC Recomp\textures\SLUS-21419' }
+if (-not $Movies) { $Movies = Join-Path $env:LOCALAPPDATA 'Programs\DoC Recomp\movies_hd' }
 if (-not $Tools) { $Tools = Join-Path $repo 'out\s76\dl' }
 
 # Inside this repo, only out\ will do: everything else can end up in a commit.

@@ -84,7 +84,11 @@ same in Kalm and a heavy fight. Details in the roadmap's stop 74 entry. Step 1 b
    account), with a path with spaces in it. **Upgrade test** (the playtester's question, 2026-12-10): install one
    version, play to a save, install a newer one over it (same `AppId`): the launcher sees the new `payload.txt`,
    rebuilds, and the save, `settings.ini`, textures and HD movies are still there.
-3b. **Private test bundle** (asked by Armored Wheels, 2026-12-10), once the installer and launcher work to the
+3b. ~~**Private test bundle**~~ **Done 2026-12-10 (stop 78):** `scripts\make_private_bundle.ps1 -Out <folder>` writes
+   `DoC-Recomp-PRIVATE-do-not-share.zip` (9.1 GB, also the HD movies) and checks it; on the other PC `Set up DoC Recomp.cmd`
+   puts disc, textures and movies in the game's folder and starts the installer with the tools from the zip
+   (`scripts\private_bundle`). Its script was tried with stand-in files; not yet used on a second PC. The ask
+   (Armored Wheels, 2026-12-10): once the installer and launcher work to the
    playtester's liking: one zip for setting up quickly on another of the playtester's own machines, never to be
    distributed. It holds the installer, the playtester's own disc image and their HD texture pack (1vierock's, for
    their own use only), the toolchain archives the launcher would download (it takes them from `tools\downloads`),
