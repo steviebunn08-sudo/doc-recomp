@@ -108,6 +108,12 @@ target_include_directories(doc_recomp PRIVATE
 
 target_link_libraries(doc_recomp PRIVATE ps2_runtime)
 
+# Stop 76: the icon (runtime/doc_recomp.rc), for the settings window, the game window and the taskbar.
+if(WIN32)
+    enable_language(RC)
+    target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/doc_recomp.rc")
+endif()
+
 # Code the game loads at runtime (tools/recomp_overlays.py, runtime/overlay_swap.cpp). Without them the boss overlays
 # never start: Dragonfly GL stands idle (stop 33). Kept out of the unity batches so they do not shift.
 file(GLOB DOC_OVERLAY_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated_overlays/*.cpp")

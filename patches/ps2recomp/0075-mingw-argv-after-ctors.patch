@@ -1,0 +1,29 @@
+ps2-recomp-toolkit patch 0075 (Dirge of Cerberus stop 76, 2026-12-10; ours, written by Claude, an AI). GPL-3.0.
+MinGW (llvm-mingw) builds: main() reads __argc / __argv again. MinGW's start-up code takes the arguments before the
+static constructors run and passes main() that copy, so a constructor that sets the boot path (the game's settings
+window putting the chosen disc image into __argv) had no effect and the game stopped with "Unable to determine
+executable path". MSVC builds are unchanged (its C runtime reads __argv after the constructors).
+
+diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
+index 160f10e..2e7cff0 100644
+--- a/ps2xRuntime/src/main.cpp
++++ b/ps2xRuntime/src/main.cpp
+@@ -179,8 +179,18 @@ namespace
+     }
+ }
+ 
++#if defined(_WIN32) && !defined(_MSC_VER)
++#include <stdlib.h>
++#endif
++
+ int main(int argc, char *argv[])
+ {
++#if defined(_WIN32) && !defined(_MSC_VER)
++    // doc-recomp (stop 76): MinGW passes main() the arguments it read before the static constructors ran, so a
++    // boot path a constructor put into __argc / __argv (a settings window choosing the disc image) would be lost.
++    argc = __argc;
++    argv = __argv;
++#endif
+ #if defined(__ANDROID__)
+     redirectStdioToLogcat();
+ #endif

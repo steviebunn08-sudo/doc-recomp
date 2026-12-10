@@ -13,10 +13,11 @@
 # finished payload for them and fails if one is there.
 #
 # Layout (installed as is into the game's folder):
+#   DoC Recomp.exe (the launcher, launcher\: builds the game on the first start, then starts it, stop 76)
 #   LICENSE, THIRD_PARTY.txt, payload.txt (versions and SHA-256 of the prebuilt files)
 #   prebuilt\bin\      ps2_recomp.exe, kzbridge.dll + kzbridge.lib, Microsoft's C++ runtime DLLs
 #   prebuilt\pcsx2gs\  pcsx2gs.dll, resources\, shadercache_pcsx2\
-#   src\               CMakeLists.txt, cmake\, config\, runtime\, tools\ (the two recompile scripts), assets\input-prompts,
+#   src\               CMakeLists.txt, cmake\, config\, runtime\, tools\ (the two recompile scripts), assets\input-prompts, assets\branding\app_icon.ico,
 #                      external\PS2Recomp (every patch in patches\ps2recomp already applied), external\kzvu, external\kzipu
 #   deps\              raylib, imgui, rlimgui sources; the FFmpeg package (.zip, as PS2Recomp downloads it)
 #   licenses\          the licence texts of everything above
@@ -54,10 +55,14 @@ if (-not $SkipBuild) {
     cmake --build (Join-Path $repo 'out\pcsx2gs') --config Release --target pcsx2gs --parallel; Check 'building pcsx2gs'
     cmake --build (Join-Path $repo 'out\kzbridge') --config Release --parallel; Check 'building kzbridge'
     cmake --build (Join-Path $repo 'out\tools') --config Release --target ps2_recomp --parallel; Check 'building ps2_recomp'
+    $lb = Join-Path $repo 'out\launcher'
+    if (-not (Test-Path (Join-Path $lb 'CMakeCache.txt'))) { cmake -S (Join-Path $repo 'launcher') -B $lb -A x64 | Out-Null; Check 'configuring the launcher' }
+    cmake --build $lb --config Release --parallel; Check 'building the launcher'
 }
 Need (Join-Path $gsDir 'pcsx2gs.dll') | Out-Null
 Need (Join-Path $kzbDir 'kzbridge.dll') | Out-Null
 Need $recomp | Out-Null
+$launcher = Need (Join-Path $repo 'out\launcher\Release\DoC Recomp.exe')
 
 # Microsoft's C++ runtime (Visual Studio's redistributable folder; app-local copies are allowed by its licence).
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -90,6 +95,7 @@ Copy-Tree (Join-Path $repo 'config') (Join-Path $src 'config') @() @('doc.analyz
 Copy-Tree (Join-Path $repo 'runtime') (Join-Path $src 'runtime')
 foreach ($py in 'find_functions.py', 'recomp_overlays.py') { Copy-One (Join-Path $repo "tools\$py") (Join-Path $src 'tools') }
 Copy-Tree (Join-Path $repo 'assets\input-prompts') (Join-Path $src 'assets\input-prompts')
+Copy-One (Join-Path $repo 'assets\branding\app_icon.ico') (Join-Path $src 'assets\branding')
 Copy-Tree (Join-Path $repo 'external\kzvu') (Join-Path $src 'external\kzvu')
 Copy-Tree (Join-Path $repo 'external\kzipu') (Join-Path $src 'external\kzipu')
 
@@ -127,6 +133,7 @@ Copy-Tree (Need "$fc\rlimgui-src") (Join-Path $deps 'rlimgui') @('examples', 're
 Copy-One (Need (Join-Path $repo "out\game\ThirdParty\ffmpeg-prefix\src\$ffmpegZip")) $deps
 
 # --- 5. Licences --------------------------------------------------------------------------------------------------------
+Copy-One $launcher $out
 Copy-One (Join-Path $repo 'LICENSE') $out
 Copy-One (Join-Path $repo 'installer\THIRD_PARTY.txt') $out
 $lic = Join-Path $out 'licenses'

@@ -70,10 +70,32 @@ same in Kalm and a heavy fight. Details in the roadmap's stop 74 entry. Step 1 b
    74's clang build (60 presents/s, kzvu and kzipu through kzbridge). **Left:** the FFmpeg package's licence texts
    (it carries only SDL2's; listed as a to-do in `installer\THIRD_PARTY.txt`); the launcher placeholder (step 2);
    the `.iss` still to compile (step 3).
-2. The launcher's build window and its steps, moved from `setup_windows.ps1`.
+2. ~~The launcher's build window and its steps, moved from `setup_windows.ps1`.~~ **Done 2026-12-10 (stop 76):**
+   `launcher\` builds `DoC Recomp.exe` (see the roadmap's stop 76 entry): hardware check, the disc, the four
+   tools downloaded and SHA-256 checked into `tools\`, recompile, configure, build, the game copied next to the
+   launcher; resumable through `build-logs\<step>.done`, `install.log`, `--check`, `--rebuild`, `--no-start`. The
+   settings window stays in the game. Patch 0075 (MinGW `__argv`), the game's icon. For step 3: the installer
+   runs `DoC Recomp.exe --check` (exit 0 / 1 / 2) on a page of its own; `[UninstallDelete]` should add what the
+   install step copies (`doc_recomp.exe`, the DLLs, `resources`, `shadercache_pcsx2`) and `cache\SLUS_214.19`.
 3. `iscc installer\doc-recomp.iss`; install on the playtester's PC and on a clean Windows (a VM, or a second user
-   account), with a path with spaces in it.
-4. Later: the auto-update and "Add to Steam" items in the roadmap plug into the same launcher.
+   account), with a path with spaces in it. **Upgrade test** (the playtester's question, 2026-12-10): install one
+   version, play to a save, install a newer one over it (same `AppId`): the launcher sees the new `payload.txt`,
+   rebuilds, and the save, `settings.ini`, textures and HD movies are still there.
+3b. **Private test bundle** (asked by Armored Wheels, 2026-12-10), once the installer and launcher work to the
+   playtester's liking: one zip for setting up quickly on another of the playtester's own machines, never to be
+   distributed. It holds the installer, the playtester's own disc image and their HD texture pack (1vierock's, for
+   their own use only), the toolchain archives the launcher would download (it takes them from `tools\downloads`),
+   and a short "how to set up" text, so the second machine needs no internet. **A clean memory card** (the
+   playtester's ask): no saves and no `cache\mc0` / `mc1` go in, nor `settings.ini` beyond the disc path, so the
+   second machine meets everything from the start; the script checks the zip for them. Made by a script into
+   `out\` (git-ignored), never into the repo, a commit, a release or a shared log; the script refuses a target
+   inside the repo's tracked folders.
+4. Later: the auto-update and "Add to Steam" items in the roadmap plug into the same launcher. **Updates today
+   (stop 76):** a newer installer run over the old install is the update path; the launcher rebuilds when
+   `payload.txt` changes and keeps saves and settings. **Still to do, once there is a release page (pre-alpha):** the
+   launcher asks the GitHub releases API for a newer version at start (at most once a day, a setting to turn it
+   off), says what is new, downloads the new `DoC-Recomp-Setup-*.exe`, checks its SHA-256 (published with the
+   release) and runs it over the install.
 
 ## Things to check in the draft script
 

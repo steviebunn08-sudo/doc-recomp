@@ -1,0 +1,4 @@
+// The game exe's icon (stop 76): the three heads, assets/branding/app_icon.ico. Resource 1 is the settings
+// window's (runtime/launcher.cpp); GLFW_ICON is the one raylib's GLFW gives the game window, so the taskbar shows it too.
+1 ICON "../assets/branding/app_icon.ico"
+GLFW_ICON ICON "../assets/branding/app_icon.ico"
