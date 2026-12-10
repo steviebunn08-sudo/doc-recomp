@@ -75,6 +75,8 @@ Name: "steam"; Description: "Add to Steam (as a non-Steam game; Steam is closed 
 [InstallDelete]
 ; An upgrade: the old payload goes first, so no file a newer version dropped is left to be built (CMake globs the
 ; runtime folders). What the launcher made from it is rebuilt anyway, since payload.txt changed.
+; The build folder too: versions before stop 78 kept it, and the launcher copies every DLL it finds there next to the game.
+Type: filesandordirs; Name: "{app}\build"
 Type: filesandordirs; Name: "{app}\src"
 Type: filesandordirs; Name: "{app}\deps"
 Type: filesandordirs; Name: "{app}\prebuilt"
