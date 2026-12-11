@@ -119,4 +119,5 @@ never go into the repo or public places. So:
      private in practice (only the owner and people added see it), as done in play72_1. GitHub has no private
      messages: once the repo is public, every comment and attachment is public, so **before going public**, delete
      the pictures attached to issues and name a private channel (Discord, email) in the menu's note.
-   - **No automatic upload** (no server, no key in the exe, no game art held anywhere).
+   - **No automatic upload** (no server, no key in the exe, no game art held anywhere). Still true for reports; since stop 80
+     the launcher can send text logs, only if the player chooses it: [log-collector.md](log-collector.md).

@@ -502,6 +502,8 @@ say what the default is where there is one.
 | `PS2TK_RESOLUTION=1080p` | Picture size `1080p` / `1440p` / `4k` / `<w>x<h>`, and the GS scale to match (stop 47) |
 | `PS2TK_LAUNCHER=off` | No settings window before the game (scripted runs); `on` shows it even when turned off |
 | `PS2TK_MENU=off` | No in-game menu on Insert (stop 49) |
+| `DOC_LOG_URL=http://127.0.0.1:8799` | Launcher: send logs to this mailbox (`node mailbox/test/local_server.mjs 8799 <folder>`) instead of the one in `launcher/log_mailbox.h` |
+| `PS2TK_TEST_CRASH=20` | Crash on purpose after 20 s, to test the crash note and the sending |
 | `PS2TK_OSD=1` | Stats banner at start: `1` compact, `2` detailed (F1 switches while playing) |
 | `PS2TK_MONITOR=2` | The screen to play on (as the settings window lists them, or `\\.\DISPLAYn`) |
 | `PS2TK_DISPLAY=window` | `borderless` fullscreen (default since stop 48), `window` or `exclusive` (= borderless) |

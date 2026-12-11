@@ -8,7 +8,7 @@ keep copies of your saves.
 
 **[Download](https://github.com/steviebunn08-sudo/doc-recomp/releases)** |
 **[Report a problem](https://github.com/steviebunn08-sudo/doc-recomp/issues)** |
-[Credits](CREDITS.md) | [Developer notes](docs/developer-notes.md)
+[Privacy](docs/privacy.md) | [Credits](CREDITS.md) | [Developer notes](docs/developer-notes.md)
 
 There is no game in here: no code, pictures, music or other data of it. You need your own copy of the US disc. This
 project is not made, approved or supported by Square Enix or Sony.
@@ -43,10 +43,25 @@ what it thinks.
 The launcher looks on this GitHub page for a newer version, at most once a day, and asks before it does anything. **An
 update builds the game again from your disc, which takes a few minutes**, so it tells you that first and you can say
 no. Saves, settings, texture packs and HD movies are kept. "Check for updates" in the settings window looks right
-away, and the box "Look for a newer version once a day" turns the daily look off. GitHub sees an ordinary web request;
-nothing about you or your PC is sent.
+away, and the box "Look for a newer version once a day" turns the daily look off. For this, GitHub sees an ordinary web
+request with the launcher's version, and nothing else about you or your PC.
 
 Version 0.1.0 has no update check. Download the newest installer once and run it over your install.
+
+## Sending logs: your choice
+
+From version 0.1.2 on, the launcher can send logs to the developer, which helps to find bugs. **It asks first, and sends
+nothing unless you say yes.** You choose one of four:
+
+1. **Do not send anything.**
+2. **Errors only, no PC details:** the port's version and the error lines.
+3. **Only when it goes wrong** (a crash, a freeze, a failed build): the log, the port's version and settings, your Windows
+   version, processor and graphics card.
+4. **After every session:** the same, also when all went well.
+
+Change it at any time with "Logs" in the settings window, or Insert > Report in the game. Your user name and folder names
+are taken out first, and saves, pictures and game data are never sent. Logs are deleted after 30 days, or sooner if you
+press "Delete the logs I sent". All details: **[Privacy](docs/privacy.md)**.
 
 ## Report a problem
 
@@ -96,8 +111,8 @@ everyone and what each did.
 
 ## Current state
 
-*Last update: 2026-12-10 (stop 79).* The first public pre-alpha, with the launcher's update check. Chapters 1 and 2 play
-through. Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source, all settings and the
+*Last update: 2026-12-10 (stop 80).* 0.1.1 is the first public pre-alpha, with the launcher's update check. Chapters 1 and 2
+play through. 0.1.2 is being prepared: logs, only for players who choose to send them. Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source, all settings and the
 changes to PS2Recomp are in [docs/developer-notes.md](docs/developer-notes.md).
 
 ## Licence

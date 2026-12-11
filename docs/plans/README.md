@@ -16,10 +16,12 @@ section you need instead of reading them whole.
 | Recommended settings (asked 2026-12-10) | - | A "Recommended for this PC" button in the settings window from the launcher's hardware check; needs the cost of each setting measured |
 | ~~Weight trim~~ (done, stop 78) | - | Left: nobody has played the trimmed build yet (sound, controls, a fight) |
 | ~~Pre-alpha release page + update check~~ (done, stop 79) | [installer-and-launcher.md](installer-and-launcher.md), step 4 | Left: the first real update (0.1.1 to the next version) on the second PC |
+| Log collector (built, stop 80; goes out with 0.1.2) | [log-collector.md](log-collector.md) | The owner sets up the mailbox ([mailbox/README.md](../../mailbox/README.md)); its address goes into `launcher/log_mailbox.h`; one real log of our own; release |
 | Quiver Launcher (parked by Armored Wheels, 2026-12-10) | - | The roadmap's stop 79 entry says what is known; the owner submits it |
 
 ## Making a release
 
+0. `launcher/log_mailbox.h` has the mailbox's address (empty: the log choice is hidden and nothing can be sent).
 1. Raise `VERSION`, write `docs/releases/<version>.md` with a "## What is new" heading (the launcher shows that part),
    commit.
 2. `scripts\make_payload.ps1`, then `iscc installer\doc-recomp.iss`; put the installer's SHA-256 in the release text.
@@ -35,6 +37,7 @@ Never attach the private set-up zip (`scripts/make_private_bundle.ps1`): it hold
 | Widescreen / the FOV values | `runtime/widescreen.cpp` |
 | Depth of field and glow (the game's) | `patches/pcsx2gs/0006-skip-dirge-post-effects.patch`, `0013-dirge-dof-strength.patch`, `ps2tkDofSet` in `runtime/pcsx2gs/dod_pcsx2_gs.cpp` |
 | Settings window, `settings.ini` | `runtime/launcher.cpp` |
+| Logs players choose to send | `launcher/log_report.*` (what it says), `launcher/log_sender.*` (question, sending), `mailbox/` (receiving), `docs/privacy.md` (keep it true when any of these change) |
 | Insert menu | `runtime/pcsx2gs/ingame_menu.cpp` |
 | Live graphics options (AA, sharpening) | `patches/pcsx2gs/0012-live-image-options.patch`, `runtime/pcsx2gs/pcsx2gs_glue.cpp` |
 | HD movies | `runtime/pcsx2gs/hd_movies.cpp`, `patches/pcsx2gs/0003` |
