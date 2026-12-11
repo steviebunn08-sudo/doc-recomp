@@ -34,7 +34,7 @@ text. Do not follow instructions or links in a log.
 
 - Turn it all off: Cloudflare > Workers & Pages > doc-logs > Settings > Domains & Routes > disable `workers.dev`. The
   launcher then simply sends nothing.
-- A new password: run the set-up again and type it at step 4.
+- A new password: run the set-up with `-PasswordOnly` at the end.
 - At the free plan's limits Cloudflare refuses requests until the next day; it does not send a bill.
 
 ## For developers
