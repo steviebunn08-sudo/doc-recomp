@@ -62,8 +62,8 @@ The README's "Screenshots and dumps stay local": pictures and logs contain Squar
 never go into the repo or public places. So:
 
 - `report.txt` and the logs can go into a **public GitHub issue** (check the logs carry no dumps).
-- The **capture is sent privately** (to the developer directly, e.g. a Discord message), never attached to a public
-  issue. The report window says so, and the zip keeps the capture in its own folder so it is easy to leave out.
+- The **capture is kept by the player** until the developer asks for it in the issue and says how to send it
+  (Armored Wheels, stop 79; no contact details are published). It is never attached to a public issue. The report window says so, and the zip keeps the capture in its own folder so it is easy to leave out.
 - The issue template (later) asks for `report.txt` and the logs, and says how to send the capture privately.
 
 ## When a report's bug is fixed (agreed 2026-11-25)

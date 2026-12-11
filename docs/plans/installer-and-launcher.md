@@ -97,7 +97,8 @@ same in Kalm and a heavy fight. Details in the roadmap's stop 74 entry. Step 1 b
    second machine meets everything from the start; the script checks the zip for them. Made by a script into
    `out\` (git-ignored), never into the repo, a commit, a release or a shared log; the script refuses a target
    inside the repo's tracked folders.
-4. Later: the auto-update and "Add to Steam" items in the roadmap plug into the same launcher. **Updates today
+4. ~~The update check.~~ **Done 2026-12-10 (stop 79)**, see the roadmap's stop 79 entry. Left: the first real update
+   from the release page. The original text: the auto-update and "Add to Steam" items in the roadmap plug into the same launcher. **Updates today
    (stop 76):** a newer installer run over the old install is the update path; the launcher rebuilds when
    `payload.txt` changes and keeps saves and settings. **Still to do, once there is a release page (pre-alpha):** the
    launcher asks the GitHub releases API for a newer version at start (at most once a day, a setting to turn it

@@ -218,9 +218,11 @@ begin
   Result := IsoPage.Values[0];
 end;
 
+// Only a disc that settings.ini does not have yet: an upgrade would add the same line a second time.
 function IsoChosen: Boolean;
 begin
-  Result := (IsoPage.Values[0] <> '') and FileExists(IsoPage.Values[0]);
+  Result := (IsoPage.Values[0] <> '') and FileExists(IsoPage.Values[0]) and
+            (CompareText(IsoPage.Values[0], PreviousIso(ExpandConstant('{app}'))) <> 0);
 end;
 
 function CanRun: Boolean;
