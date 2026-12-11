@@ -122,7 +122,7 @@ Filename: "{app}\settings.ini"; Section: "doc"; Key: "iso"; String: "{code:GetIs
 Filename: "{app}\{#LauncherExe}"; Parameters: "--add-to-steam"; StatusMsg: "Adding DoC Recomp to Steam..."; Tasks: steam; Flags: waituntilterminated
 ; The launcher sees the game is not built yet (or was built from an older payload) and builds it in its own window,
 ; then starts it.
-Filename: "{app}\{#LauncherExe}"; Description: "Build the game from your disc now and play (a few minutes)"; Flags: postinstall nowait skipifsilent; Check: CanRun
+Filename: "{app}\{#LauncherExe}"; Parameters: "--after-setup"; Description: "Build the game from your disc now and play (a few minutes)"; Flags: postinstall nowait skipifsilent; Check: CanRun
 ; An update started by the launcher (stop 79, silent with /UPDATED=1; the player already said yes there): the new
 ; launcher starts by itself and rebuilds the game.
 Filename: "{app}\{#LauncherExe}"; Flags: nowait; Check: FromLauncher
@@ -319,7 +319,9 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if CurUninstallStep = usPostUninstall then
+  // Not on a silent uninstall (stop 81): MsgBox shows even then, and Quiver Launcher, which uninstalls silently, puts the
+  // whole folder in the Recycle Bin afterwards, so "No" would not keep anything. A silent uninstall keeps the saves.
+  if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
     if DirExists(ExpandConstant('{app}')) then
       if MsgBox('Your saves, settings, texture packs and HD movies are still in' + #13#10 +
                 ExpandConstant('{app}') + #13#10#13#10 + 'Delete them too?',

@@ -29,6 +29,7 @@
 // open),
 // --rebuild (forget the finished steps), --no-start (build but do not start the game, for scripted tests),
 // --check-updates (ask for a newer version now and say what came of it; exit code 10: the update is being installed),
+// --after-setup (the installer's last page started it: no update question this once),
 // --logs (the window about sending logs), --run-game (start the game without the checks before it: the Insert menu's
 // Restart), unknown switches are ignored.
 //
@@ -40,7 +41,7 @@
 // releases (update_check.cpp). A newer one is offered with what is new and a warning that it rebuilds the game; on Yes
 // the new setup is downloaded into updates\, checked against the SHA-256 GitHub publishes for it, and run over this
 // install, keeping saves and settings. update_check=0 in settings.ini (a box in the settings window) turns the daily
-// question off; a copy installed by Quiver Launcher leaves updates to it. Nothing about the player or the PC is sent.
+// question off; a copy installed by Quiver Launcher or RecompLauncher leaves updates to it. Nothing about the player or the PC is sent.
 // DOC_UPDATE_URL=<address>: ask there instead, for tests.
 // DOC_TOOLS_DOWNLOADS=<folder>: look there for the toolchain archives before downloading (checked by SHA-256 too),
 // and keep a copy there of each one downloaded.
@@ -1283,10 +1284,16 @@ namespace
         return true;
     }
 
-    bool installedByQuiver()
+    // The game launcher that installed this copy and updates it, or null. Quiver Launcher leaves a file in the folder;
+    // RecompLauncher sets RECOMPLAUNCHER=1 for what it starts (stop 81).
+    const wchar_t *managedBy()
     {
         std::error_code ec;
-        return fs::exists(g_app / L".quiver-version", ec) || fs::exists(g_app / L".quiver-setup", ec);
+        if (fs::exists(g_app / L".quiver-version", ec) || fs::exists(g_app / L".quiver-setup", ec))
+            return L"Quiver Launcher";
+        wchar_t v[8]{};
+        const DWORD n = GetEnvironmentVariableW(L"RECOMPLAUNCHER", v, DWORD(std::size(v)));
+        return n && n < std::size(v) && std::wstring(v) == L"1" ? L"RecompLauncher" : nullptr;
     }
 
     // Once a day: the last question's time, in seconds. A clock set back asks again.
@@ -1782,10 +1789,11 @@ namespace
     bool updateFirst(HINSTANCE inst, bool asked)
     {
         removeOldInstallers();
-        if (installedByQuiver())
+        if (const wchar_t *by = managedBy())
         {
             if (asked)
-                themed::box(nullptr, L"This copy was installed by Quiver Launcher, which also updates it.",
+                themed::box(nullptr,
+                            (L"This copy was installed by " + std::wstring(by) + L", which also updates it.").c_str(),
                             L"DoC Recomp: update", MB_ICONINFORMATION);
             return false;
         }
@@ -1930,7 +1938,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
         return updateFirst(inst, true) ? kExitUpdating : 0;
     if (hasArg(L"--rebuild"))
         forgetSteps();
-    if (!g_noStart && updateFirst(inst, false))
+    // --after-setup: started by the installer's last page. Quiver Launcher marks its copies only when the installer has
+    // closed, and it may install an older version on purpose, so no update is offered on this one start (stop 81).
+    if (!g_noStart && !hasArg(L"--after-setup") && updateFirst(inst, false))
         return kExitUpdating;
     if (!g_noStart)
         logs::askFirstTime(); // before the build, so a failed build counts too

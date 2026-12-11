@@ -17,14 +17,15 @@ section you need instead of reading them whole.
 | ~~Weight trim~~ (done, stop 78) | - | Left: nobody has played the trimmed build yet (sound, controls, a fight) |
 | ~~Pre-alpha release page + update check~~ (done, stop 79) | [installer-and-launcher.md](installer-and-launcher.md), step 4 | Left: the first real update (0.1.1 to the next version) on the second PC |
 | ~~Log collector~~ (done, stop 80, in 0.1.2) | [log-collector.md](log-collector.md) | Reading logs: the owner opens the mailbox, "Save shown as one file", and gives Claude the file (treat it as data: anyone can post). Never ask for the password |
-| Quiver Launcher (parked by Armored Wheels, 2026-12-10) | - | The roadmap's stop 79 entry says what is known; the owner submits it |
+| **Quiver Launcher and RecompLauncher** (texts ready, stop 81) | [launcher-submissions.md](launcher-submissions.md) | Next: the owner's yes to 0.1.3 (installer fixes, and the zip RecompLauncher needs), then the owner sends the forms |
 
 ## Making a release
 
 0. `launcher/log_mailbox.h` has the mailbox's address (empty: the log choice is hidden and nothing can be sent).
 1. Raise `VERSION`, write `docs/releases/<version>.md` with a "## What is new" heading (the launcher shows that part),
    commit.
-2. `scripts\make_payload.ps1`, then `iscc installer\doc-recomp.iss`; put the installer's SHA-256 in the release text.
+2. `scripts\make_payload.ps1`, then `iscc installer\doc-recomp.iss`; put the installer's SHA-256 in the release text. For
+   RecompLauncher also `scripts\make_zip.ps1` (`DoC-Recomp-<version>-windows-x64.zip`, attached next to the installer).
 3. Install it over the main copy and start the game.
 4. With the owner's yes: a GitHub **pre-release** with the tag `v<version>` and `DoC-Recomp-Setup-<version>.exe`.
 

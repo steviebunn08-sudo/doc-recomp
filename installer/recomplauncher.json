@@ -1,0 +1,10 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "DoC Recomp",
+  "repo": "steviebunn08-sudo/doc-recomp",
+  "start": {
+    "program": ["DoC Recomp.exe"]
+  },
+  "saves": ["{install}/cache/mc0", "{install}/cache/mc1"]
+}
