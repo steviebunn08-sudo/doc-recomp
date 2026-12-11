@@ -250,6 +250,7 @@ namespace
         int volume = 100;                   // stop 66: the game's sound, 0..100 %
         bool mute = false;                  // stop 66
         bool replay = true;                 // stop 68: the bug-report replay (the last 5 s kept in memory)
+        std::string sendLogs;               // stop 80: off / errors / problems / always; empty = not asked yet
         std::string upscaler;               // stop 50: video2x.exe, empty = found by itself
         std::string upscaleModel = "fast"; // stop 50: fast (realesr-animevideov3, the default: playtester saw no difference) / detail (realesrgan-plus, ~18x slower)
         std::string iso;                    // the disc image (UTF-8 path); one on the command line is shown first
@@ -312,6 +313,7 @@ namespace
             else if (k == "volume") s.volume = std::clamp(std::atoi(v.c_str()), 0, 100);
             else if (k == "mute") s.mute = on;
             else if (k == "replay") s.replay = on;
+            else if (k == "send_logs") s.sendLogs = v;
             else if (k == "upscaler") s.upscaler = v;
             else if (k == "upscale_model") s.upscaleModel = v == "detail" ? "detail" : "fast";
             else if (k == "iso") s.iso = v;
@@ -354,6 +356,7 @@ namespace
             << "volume=" << std::clamp(s.volume, 0, 100) << "\n"
             << "mute=" << (s.mute ? 1 : 0) << "\n"
             << "replay=" << (s.replay ? 1 : 0) << "\n"
+            << "send_logs=" << s.sendLogs << "\n"
             << "upscaler=" << s.upscaler << "\n"
             << "upscale_model=" << s.upscaleModel << "\n"
             << "iso=" << s.iso << "\n"
@@ -363,6 +366,23 @@ namespace
     }
 
     std::string texturesInUse(const Settings &s); // below
+
+    // Stop 80: which logs the launcher sends (launcher/log_sender.cpp does it; here only the choice). Shown only when a
+    // launcher that can send them started the game.
+    const char *const kSendLogs[] = {"off", "errors", "problems", "always"};
+    int sendLogsIndex(const Settings &s)
+    {
+        for (int i = 0; i < static_cast<int>(std::size(kSendLogs)); ++i)
+            if (s.sendLogs == kSendLogs[i])
+                return i;
+        return 0;
+    }
+    bool canSendLogs()
+    {
+        const char *v = std::getenv("DOC_LOGS");
+        return v && std::strcmp(v, "1") == 0;
+    }
+    const wchar_t *const kSendLogsButton[] = {L"Logs: not sent", L"Logs: errors only", L"Logs: when it goes wrong", L"Logs: every session"};
 
     // Stop 74: the settings must be in the environment before any other file's globals read them (dod_pcsx2_gs.cpp's
     // glow and depth of field do, at start). MSVC runs this file's globals early only because of the link order, and
@@ -803,7 +823,7 @@ namespace
     enum : int
     {
         kDisplay = 101, kMonitor, kResolution, kWidescreen, kOsd, kGlow, kShowAtStart, kIsoText, kIsoBrowse, kTexText,
-        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kAntiAliasBox, kSharpenBox, kFovBox, kFovCutscenes, kDofBox, kSaveTextures, kVsyncBox, kVolumeBox, kSteam, kUpdateCheck, kUpdates, kPlay = IDOK, kQuit = IDCANCEL
+        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kAntiAliasBox, kSharpenBox, kFovBox, kFovCutscenes, kDofBox, kSaveTextures, kVsyncBox, kVolumeBox, kSteam, kUpdateCheck, kUpdates, kLogs, kPlay = IDOK, kQuit = IDCANCEL
     };
 
     // Stop 66: the cutscenes box does nothing at the game's own field of view, so it is greyed with the reason then.
@@ -949,7 +969,7 @@ namespace
         fill(dc, r, kBg);
         wchar_t label[256] = L"";
         GetWindowTextW(d.hwndItem, label, static_cast<int>(std::size(label)));
-        if (id == kPlay || id == kQuit || id == kIsoBrowse || id == kTexBrowse || id == kTexClear || id == kUpscale || id == kSteam || id == kUpdates) // stop 66: Upscale was drawn as a check box
+        if (id == kPlay || id == kQuit || id == kIsoBrowse || id == kTexBrowse || id == kTexClear || id == kUpscale || id == kSteam || id == kUpdates || id == kLogs) // stop 66: Upscale was drawn as a check box
         {
             const bool pressed = (d.itemState & ODS_SELECTED) != 0;
             fill(dc, r, id == kPlay ? (pressed ? kPanelHi : RGB(150, 46, 36)) : (pressed ? kPanelHi : kPanel));
@@ -1046,12 +1066,13 @@ namespace
                     themed::box(h, L"DoC Recomp.exe (the launcher) is not in the game's folder, so this copy cannot be added to Steam.", L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
                 return 0;
             }
-            if (id == kUpdates)
+            if (id == kUpdates || id == kLogs)
             {
                 // Stop 79: the launcher asks GitHub and says what came of it. Exit code 10: the player took the update and
                 // the new setup is starting, so this window closes to let it replace the files.
+                // Stop 80: or it shows the window about sending logs and writes the choice into settings.ini.
                 const std::filesystem::path launcherExe = exeDir() / L"DoC Recomp.exe";
-                std::wstring cmd = L"\"" + launcherExe.wstring() + L"\" --check-updates";
+                std::wstring cmd = L"\"" + launcherExe.wstring() + (id == kLogs ? L"\" --logs" : L"\" --check-updates");
                 STARTUPINFOW si{sizeof(si)};
                 PROCESS_INFORMATION pi{};
                 if (!CreateProcessW(launcherExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, exeDir().c_str(), &si, &pi))
@@ -1072,6 +1093,13 @@ namespace
                 CloseHandle(pi.hProcess);
                 EnableWindow(h, TRUE);
                 SetForegroundWindow(h);
+                if (id == kLogs)
+                {
+                    ui.settings.sendLogs = load().sendLogs;
+                    SetDlgItemTextW(h, kLogs, kSendLogsButton[sendLogsIndex(ui.settings)]);
+                    InvalidateRect(GetDlgItem(h, kLogs), nullptr, TRUE);
+                    return 0;
+                }
                 if (code == 10)
                 {
                     ui.done = true;
@@ -1341,7 +1369,18 @@ namespace
         check(kGlow, L"Glow (the game's soft light around bright things)", s.glow, true);
         check(kShowAtStart, L"Show this window at every start (hold Shift to see it again)", s.showAtStart, true);
         if (installed)
-            check(kUpdateCheck, L"Look for a newer version once a day (asks GitHub; nothing about you is sent)", s.updateCheck, true);
+        {
+            // Stop 80: the row is shared with the button about sending logs (the window is as tall as a screen allows).
+            const bool logs = canSendLogs();
+            check(kUpdateCheck, logs ? L"Look for a newer version once a day"
+                                     : L"Look for a newer version once a day (asks GitHub; nothing about you is sent)", s.updateCheck, true);
+            if (logs)
+            {
+                const int lw = px(190);
+                SetWindowPos(GetDlgItem(ui.wnd, kUpdateCheck), nullptr, 0, 0, w - 2 * x0 - lw - px(10), px(26), SWP_NOMOVE | SWP_NOZORDER);
+                make(L"BUTTON", kSendLogsButton[sendLogsIndex(s)], BS_OWNERDRAW | WS_TABSTOP, w - x0 - lw, y - px(31), lw, px(28), kLogs, nullptr);
+            }
+        }
 
         y += px(6);
         ui.buttonsTop = y;
@@ -1397,8 +1436,9 @@ namespace
         SetStdHandle(STD_ERROR_HANDLE, reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stderr))));
         SYSTEMTIME t{};
         GetLocalTime(&t);
-        std::fprintf(stderr, "[log] DoC Recomp, started %04u-%02u-%02u %02u:%02u:%02u\n", t.wYear, t.wMonth, t.wDay, t.wHour,
-                     t.wMinute, t.wSecond);
+        const char *run = std::getenv("DOC_RUN_ID"); // stop 80: the launcher finds this run's log by it
+        std::fprintf(stderr, "[log] DoC Recomp, started %04u-%02u-%02u %02u:%02u:%02u%s%s%s\n", t.wYear, t.wMonth, t.wDay, t.wHour,
+                     t.wMinute, t.wSecond, run && *run ? " (run " : "", run && *run ? run : "", run && *run ? ")" : "");
     }
 
     struct Launcher
@@ -1529,6 +1569,8 @@ Ps2tkMenuSettings ps2tkMenuSettingsLoad()
     m.volume = std::clamp(s.volume, 0, 100);
     m.mute = s.mute;
     m.replay = s.replay;
+    m.canSendLogs = canSendLogs();
+    m.sendLogs = sendLogsIndex(s);
     const std::vector<Monitor> list = monitors();
     for (size_t i = 0; i < list.size(); ++i)
     {
@@ -1577,6 +1619,8 @@ void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &m)
     s.volume = std::clamp(m.volume, 0, 100);
     s.mute = m.mute;
     s.replay = m.replay;
+    if (m.canSendLogs && m.sendLogs != sendLogsIndex(s))
+        s.sendLogs = kSendLogs[std::clamp(m.sendLogs, 0, 3)];
     const std::vector<Monitor> list = monitors();
     s.monitor = (m.screen > 0 && static_cast<size_t>(m.screen) < list.size()) ? utf8(list[static_cast<size_t>(m.screen)].device) : "";
     s.resolution = utf8(kResolutions[(m.resolution >= 0 && m.resolution < kResolutionCount) ? m.resolution : 0][0]);

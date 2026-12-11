@@ -143,10 +143,21 @@ namespace
         std::wstring dir(exe, n);
         dir = dir.substr(0, dir.find_last_of(L"\\/"));
         std::wstring cmd = GetCommandLineW();
+        // Stop 80: started by a launcher that waits for the game's end (to send its log, if the player chose that): the
+        // next run gets a launcher too.
+        const std::wstring launcher = dir + L"\\DoC Recomp.exe";
+        wchar_t logs[4] = L"";
+        std::wstring exeToRun(exe, n);
+        if (GetEnvironmentVariableW(L"DOC_LOGS", logs, 4) == 1 && logs[0] == L'1' &&
+            GetFileAttributesW(launcher.c_str()) != INVALID_FILE_ATTRIBUTES)
+        {
+            exeToRun = launcher;
+            cmd = L"\"" + launcher + L"\" --run-game";
+        }
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
-        if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi))
+        if (CreateProcessW(exeToRun.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi))
         {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
@@ -655,6 +666,27 @@ namespace
         return true;
     }
 
+    // Stop 80: which logs the launcher sends by itself after the game (launcher/log_sender.cpp); settings.ini send_logs=.
+    const char *const kHelpSendLogs =
+        "What the launcher may send to the developer, by itself over the internet, after the game has closed.\n\n"
+        "Nothing: no log leaves this PC.\n\nErrors only: the port's version and the error lines, when there are any.\n\n"
+        "Only when it goes wrong: after a crash, a freeze or a failed build, the log, the port's version and settings, "
+        "and your Windows version, processor and graphics card.\n\nAfter every session: the same, also when all went "
+        "well.\n\nNever your user name, folder names, saves, pictures or anything of the game. Deleted after 30 days. "
+        "The settings window before the game (Logs) shows what is sent and can delete it.";
+
+    void drawSendLogs(const Pcsx2GsUi *ui, Ps2tkMenuSettings &v)
+    {
+        if (!v.canSendLogs)
+            return;
+        ui->spacing();
+        ui->separator_text("Logs sent by themselves");
+        static const char *const choices[] = {"Do not send anything", "Errors only, no PC details", "Only when it goes wrong",
+                                              "After every session"};
+        v.sendLogs = std::clamp(v.sendLogs, 0, 3);
+        choose(ui, "Send logs", v.sendLogs, choices, 4, kHelpSendLogs);
+    }
+
     void drawReport(const Pcsx2GsUi *ui)
     {
         if (ui->version >= 7u)
@@ -925,7 +957,7 @@ namespace
                 case kTabGraphics: drawGraphics(ui, v); break;
                 case kTabSound: drawSound(ui, v); break;
                 case kTabInterface: drawInterface(ui, v); break;
-                case kTabReport: drawReport(ui); break;
+                case kTabReport: drawReport(ui); drawSendLogs(ui, v); break;
                 default: drawControls(ui, v); break;
                 }
                 if (columns)

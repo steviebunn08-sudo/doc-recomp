@@ -24,6 +24,8 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_executable(doc_launcher WIN32
     doc_launcher.cpp
     hardware_check.cpp
+    log_report.cpp
+    log_sender.cpp
     steam_shortcut.cpp
     update_check.cpp
     ../runtime/iso9660.cpp
@@ -35,3 +37,8 @@ target_compile_options(doc_launcher PRIVATE /utf-8 /W3)
 # The manifest is in the .rc (common controls 6, DPI aware, no admin rights).
 target_link_options(doc_launcher PRIVATE /MANIFEST:NO)
 target_link_libraries(doc_launcher PRIVATE comctl32 comdlg32 shell32 winhttp bcrypt d3d11 dxgi dwmapi uxtheme)
+
+# Checks of what goes into a log that is sent (stop 80): out/launcher/Release/log_report_test.exe
+add_executable(log_report_test log_report_test.cpp log_report.cpp)
+target_compile_definitions(log_report_test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(log_report_test PRIVATE /utf-8 /W3)

@@ -29,7 +29,12 @@
 // open),
 // --rebuild (forget the finished steps), --no-start (build but do not start the game, for scripted tests),
 // --check-updates (ask for a newer version now and say what came of it; exit code 10: the update is being installed),
-// unknown switches are ignored.
+// --logs (the window about sending logs), --run-game (start the game without the checks before it: the Insert menu's
+// Restart), unknown switches are ignored.
+//
+// Logs (stop 80): when the player chose to send them (asked once, log_sender.cpp), this launcher stays in the background
+// while the game runs, without a window, sees how it ended and sends the log. Without a mailbox address
+// (log_mailbox.h) it closes as soon as the game has started, as before.
 //
 // Updates (stop 79): at most once a day, before building or starting the game, the launcher asks GitHub for the port's
 // releases (update_check.cpp). A newer one is offered with what is new and a warning that it rebuilds the game; on Yes
@@ -68,6 +73,7 @@
 #include "doc_iso.h"
 #include "doc_version_numbers.h"
 #include "hardware_check.h"
+#include "log_sender.h"
 #include "steam_shortcut.h"
 #include "themed_box.h"
 #include "update_check.h"
@@ -1161,8 +1167,16 @@ namespace
 
     // ---- Starting the game -----------------------------------------------------------------------------------------
 
+    HANDLE g_game = nullptr;  // the running game, for waitForGame
+    std::string g_runId;
+
     bool startGame(HWND owner)
     {
+        // DOC_RUN_ID: the game repeats it in its log's first line. DOC_LOGS: the game shows the choice about logs, and its
+        // Restart goes through this launcher.
+        g_runId = std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64());
+        SetEnvironmentVariableW(L"DOC_RUN_ID", wide(g_runId).c_str());
+        SetEnvironmentVariableW(L"DOC_LOGS", logs::available() ? L"1" : nullptr);
         const fs::path exe = g_app / L"doc_recomp.exe";
         std::wstring cmd = quoteArg(exe.wstring());
         std::vector<wchar_t> line(cmd.begin(), cmd.end());
@@ -1178,8 +1192,55 @@ namespace
             return false;
         }
         CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
+        g_game = pi.hProcess;
         return true;
+    }
+
+    // An installer that updates this copy asks programs in the way to close (Restart Manager), through their windows. While
+    // it waits in the background the launcher has one for that only, never shown; it then goes at once, without sending.
+    LRESULT CALLBACK backgroundProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+    {
+        if (msg == WM_CLOSE || (msg == WM_ENDSESSION && wp))
+            ExitProcess(0);
+        return DefWindowProcW(h, msg, wp, lp);
+    }
+
+    // Waits for `what` and keeps that window answering.
+    void waitInBackground(HANDLE what)
+    {
+        while (MsgWaitForMultipleObjects(1, &what, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+        {
+            MSG m;
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE))
+                DispatchMessageW(&m);
+        }
+    }
+
+    // Stop 80: until the game ends, then its log, if the player chose that. Nothing is shown.
+    void waitForGame(HANDLE mtx)
+    {
+        if (!g_game || !logs::available())
+            return;
+        if (mtx)
+        {
+            ReleaseMutex(mtx); // another start is the player's business, as before
+            CloseHandle(mtx);
+        }
+        SetProcessWorkingSetSize(GetCurrentProcess(), SIZE_T(-1), SIZE_T(-1)); // give the memory to the game
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = backgroundProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"DocRecompBackground";
+        RegisterClassW(&wc);
+        CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"DoC Recomp", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+        waitInBackground(g_game);
+        std::thread sending([] {
+            DWORD code = 0;
+            GetExitCodeProcess(g_game, &code);
+            logs::gameEnded(code, g_runId);
+        });
+        waitInBackground(sending.native_handle());
+        sending.join();
     }
 
     void openLog()
@@ -1503,6 +1564,8 @@ namespace
                 DestroyWindow(h);
                 return 0;
             }
+            logFlush();
+            logs::buildFailed(failed, err); // stop 80: only if the player chose that
             SendMessageW(g_bar, PBM_SETSTATE, PBST_ERROR, 0);
             SendMessageW(g_bar, PBM_SETBARCOLOR, 0, LPARAM(kError));
             ShowWindow(g_btnRetry, SW_SHOW);
@@ -1816,6 +1879,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&icc);
 
+    logs::setUp(g_app, kVersion);
     if (hasArg(L"--check"))
         return hardwareCheckOnly();
     if (hasArg(L"--add-to-steam") || hasArg(L"--remove-from-steam"))
@@ -1827,6 +1891,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
         if (!quiet && !msg.empty())
             themed::box(nullptr, msg.c_str(), L"DoC Recomp: Steam", r == 0 ? MB_ICONINFORMATION : MB_ICONWARNING);
         return r;
+    }
+    if (hasArg(L"--logs"))
+    {
+        logs::showChoice();
+        return 0;
+    }
+    if (hasArg(L"--run-game"))
+    {
+        if (!startGame(nullptr))
+            return 3;
+        waitForGame(nullptr);
+        return 0;
     }
     g_noStart = hasArg(L"--no-start");
 
@@ -1856,12 +1932,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
         forgetSteps();
     if (!g_noStart && updateFirst(inst, false))
         return kExitUpdating;
+    if (!g_noStart)
+        logs::askFirstTime(); // before the build, so a failed build counts too
 
     g_iso = readIsoSetting();
     if (isBuilt())
     {
         if (!g_noStart && !startGame(nullptr))
             return 3;
+        waitForGame(mtx);
         return 0;
     }
 
@@ -1925,7 +2004,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
         g_log.close();
     }
     CloseHandle(g_job);
-    if (mtx)
+    logs::waitForSending();
+    if (g_game && logs::available())
+        waitForGame(mtx);
+    else if (mtx)
         CloseHandle(mtx);
     return g_exitCode;
 }

@@ -191,6 +191,9 @@ target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/widescree
 # Stop 48: the settings window before the game (a static object, like the profiler) and the screen choice.
 target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/launcher.cpp")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/launcher.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
+# Stop 80: what crashed, into last-run.log.
+target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/crash_note.cpp")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/crash_note.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
 if(WIN32)
     target_link_libraries(doc_recomp PRIVATE comctl32)
 endif()

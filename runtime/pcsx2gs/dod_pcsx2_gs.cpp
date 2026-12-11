@@ -48,6 +48,8 @@ extern std::atomic<int> g_ps2tkRpcLogFields;
 extern std::atomic<uint64_t> g_ps2tkGsBackpressureNs; // PS2Recomp patch 0071 (EeScheduler.cpp): full-queue waits
 #endif
 
+extern std::atomic<uint64_t> g_ps2tkDrawing; // stop 80: stall_watchdog.cpp
+
 namespace dodpcsx2
 {
     namespace
@@ -505,6 +507,7 @@ namespace dodpcsx2
         }
         g_gifPath(static_cast<uint32_t>(path), data, sizeBytes / 16u);
         g_gifBytes[std::clamp(path, 0, 3)] += sizeBytes & ~15u;
+        g_ps2tkDrawing.fetch_add(1u, std::memory_order_relaxed); // stop 80 (stall_watchdog.cpp)
     }
 
     void vsyncDirect(Pcsx2GsPrivRegs priv)

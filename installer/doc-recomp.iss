@@ -143,6 +143,9 @@ Type: filesandordirs; Name: "{app}\deps"
 Type: filesandordirs; Name: "{app}\prebuilt"
 Type: files; Name: "{app}\install.log"
 Type: filesandordirs; Name: "{app}\updates"
+; Copies of the logs the player chose to send, and the run before the last one.
+Type: filesandordirs; Name: "{app}\sent-logs"
+Type: files; Name: "{app}\last-run.prev.log"
 ; The launcher's install step: the game and what it needs next to it.
 Type: files; Name: "{app}\doc_recomp.exe"
 Type: files; Name: "{app}\doc_recomp.pdb"

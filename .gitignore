@@ -38,3 +38,8 @@ installer/payload/
 .DS_Store
 Thumbs.db
 config/doc.analyzed.toml
+
+# The log mailbox: the developer's own account numbers (mailbox/setup.ps1)
+mailbox/wrangler.local.toml
+mailbox/.wrangler/
+mailbox/.dev.vars

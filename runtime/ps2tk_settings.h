@@ -25,6 +25,8 @@ struct Ps2tkMenuSettings
     int volume = 100;                   // stop 66: the game's sound, 0..100 %
     bool mute = false;                  // stop 66
     bool replay = true;                 // stop 68: keep the last 5 s for bug reports (F7 / the menu save them)
+    bool canSendLogs = false;           // stop 80: a launcher that can send logs started the game
+    int sendLogs = 0;                   // stop 80: 0 nothing, 1 errors only, 2 when it goes wrong, 3 every session
     // At the next start.
     int screen = 0;                     // index into screens (0 = the main screen)
     int resolution = 0;                 // index into resolutions

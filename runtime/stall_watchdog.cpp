@@ -13,6 +13,8 @@
 
 // Stop 49: true while the in-game menu holds the game (defined here so the watchdog links without the GS bridge).
 std::atomic<bool> g_ps2tkMenuOpen{false};
+// Stop 80: counts what the game sends to be drawn (dod_pcsx2_gs.cpp), see watchDrawing.
+std::atomic<uint64_t> g_ps2tkDrawing{0};
 
 namespace
 {
@@ -107,16 +109,46 @@ namespace
     }
 }
 
+namespace
+{
+    // Stop 80: the watchdog below sees a game whose threads all wait. A game that loops or hangs elsewhere has runnable
+    // threads but draws nothing, so this says that too, for the log's end. (Display flips would not do: the title screen has
+    // none.) Its own thread: the scheduler's snapshot can hang along with the game. Counts looks, not time, so a PC that
+    // slept does not look like a freeze.
+    void watchDrawing()
+    {
+        constexpr int kLooks = 40; // of 500 ms
+        uint64_t last = 0;
+        int still = 0;
+        for (;;)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            const uint64_t drawn = g_ps2tkDrawing.load(std::memory_order_relaxed);
+            if (drawn == 0 || drawn != last || g_ps2tkMenuOpen.load(std::memory_order_relaxed))
+            {
+                if (still >= kLooks)
+                    std::fprintf(stderr, "[stall] over after %d s without drawing\n", still / 2), std::fflush(stderr);
+                last = drawn;
+                still = 0;
+            }
+            else if (++still == kLooks)
+                std::fprintf(stderr, "[stall] frozen: nothing drawn for %d s\n", still / 2), std::fflush(stderr);
+        }
+    }
+}
+
 namespace doc_diag
 {
     void startStallWatchdog(PS2Runtime &runtime, int stallSeconds, int repeatSeconds)
     {
+        std::thread(watchDrawing).detach();
         std::thread([&runtime, stallSeconds, repeatSeconds]()
                     {
                         using clock = std::chrono::steady_clock;
                         clock::time_point stalledSince{};
                         clock::time_point lastDump{};
                         bool stalled = false;
+                        bool frozen = false; // stop 80: said once that it lasts, so a log's end tells a freeze from a load
                         // Stop 39: PS2TK_THREAD_DUMP=<seconds> also prints the snapshot every that many seconds,
                         // stalled or not: a game that waits in a polling loop always has a runnable thread.
                         const char *everyText = std::getenv("PS2TK_THREAD_DUMP");
@@ -161,7 +193,13 @@ namespace doc_diag
                             // Stop 49: the Insert menu holds the game on purpose (ingame_menu.cpp).
                             if (s.threads.empty() || anyRunnable(s) || g_ps2tkMenuOpen.load(std::memory_order_relaxed))
                             {
-                                stalled = false;
+                                if (stalled && lastDump != clock::time_point{})
+                                {
+                                    std::fprintf(stderr, "[stall] over after %.1f s\n",
+                                                 std::chrono::duration<double>(clock::now() - stalledSince).count());
+                                    std::fflush(stderr);
+                                }
+                                stalled = frozen = false;
                                 continue;
                             }
                             const auto now = clock::now();
@@ -180,6 +218,12 @@ namespace doc_diag
                                 dump(s, secs);
                                 dumpHardware(runtime);
                                 lastDump = now;
+                            }
+                            if (!frozen && secs >= 20.0)
+                            {
+                                frozen = true;
+                                std::fprintf(stderr, "[stall] frozen for %.0f s\n", secs);
+                                std::fflush(stderr);
                             }
                         }
                     })
