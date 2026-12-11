@@ -347,7 +347,9 @@ Each stage is "done" when it has a checkable result, not just code.
   throwing the folder away; no update is offered on the start from the setup's last page; the update check is off
   under RecompLauncher too (`RECOMPLAUNCHER=1`).
   **Checked:** old and new uninstaller side by side, the launcher's starts against a local server, and a whole game build from
-  the zip. **Not checked:** an install through either launcher.
+  the zip. 0.1.3 built (installer and zip, checksums in `docs/releases/0.1.3.md`); a silent update from 0.1.2 on a test copy
+  rebuilt and started the game, settings kept, nothing sent. **Not checked:** an install through either launcher, and the
+  update on the main copy (its log question is still the owner's to answer).
 - **Done 2026-12-11 (stop 80): logs from players who choose to send them (0.1.2).** The mailbox is online on the owner's
   Cloudflare account ([mailbox/README.md](../mailbox/README.md)); one real log was sent, read and deleted. Plan: [plans/log-collector.md](plans/log-collector.md); for players: [privacy.md](privacy.md).
   **What it does:** the launcher asks once (nothing / errors only / when it goes wrong / every session) and stays in the
