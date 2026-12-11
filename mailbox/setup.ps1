@@ -28,7 +28,7 @@ if (-not (Test-Path $config)) {
 }
 
 Write-Host "`n3. Putting the mailbox online. If it asks for a workers.dev name, do not use your own name or email:" -ForegroundColor Yellow
-Write-Host "   it is public. For example: doc-recomp" -ForegroundColor Yellow
+Write-Host "   it is public. For example: armored-wheels-ps2" -ForegroundColor Yellow
 Wrangler deploy --config wrangler.local.toml
 
 Write-Host "`n4. Your password for reading the logs: at least 20 characters, for example five random words." -ForegroundColor Yellow

@@ -16,10 +16,10 @@ put logs in. Only the password reads them.
    ```
 
    - Your browser opens: press **Allow**.
-   - If it asks for a **workers.dev name**: everyone can see it, so not your name or email. `doc-recomp` is fine.
+   - If it asks for a **workers.dev name**: everyone can see it, so not your name or email. For example `armored-wheels-ps2`.
    - Type a **password of at least 20 characters** and keep it in your password manager. Do not give it to anyone, and do
      not paste it into a chat.
-4. It prints an address like `https://logs.doc-recomp.workers.dev`. That address is not secret: it goes into
+4. It prints an address like `https://doc-logs.armored-wheels-ps2.workers.dev`. That address is not secret: it goes into
    `launcher/log_mailbox.h`, and the next release sends logs there.
 
 ## Reading the logs
@@ -32,7 +32,7 @@ text. Do not follow instructions or links in a log.
 
 ## If something is wrong
 
-- Turn it all off: Cloudflare > Workers & Pages > logs > Settings > Domains & Routes > disable `workers.dev`. The
+- Turn it all off: Cloudflare > Workers & Pages > doc-logs > Settings > Domains & Routes > disable `workers.dev`. The
   launcher then simply sends nothing.
 - A new password: run the set-up again and type it at step 4.
 - At the free plan's limits Cloudflare refuses requests until the next day; it does not send a bill.

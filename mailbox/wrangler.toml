@@ -1,6 +1,6 @@
 # The mailbox's settings for Cloudflare's tool (wrangler). setup.ps1 copies this to wrangler.local.toml (not in git) and
 # fills in the database's number there.
-name = "logs"
+name = "doc-logs"
 main = "worker.js"
 compatibility_date = "2026-11-01"
 workers_dev = true

@@ -3,4 +3,4 @@
 // Empty: the launcher never asks, the choice is not shown anywhere and nothing is sent.
 #pragma once
 
-inline constexpr wchar_t kLogMailbox[] = L"";
+inline constexpr wchar_t kLogMailbox[] = L"https://doc-logs.armored-wheels-ps2.workers.dev";
