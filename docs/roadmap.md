@@ -338,9 +338,8 @@ Each stage is "done" when it has a checkable result, not just code.
   `installer/doc-recomp.iss`. **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
   installer; the revolver as Inno Setup's `WizardImageFile` (`installer_banner_*`) and the heads as its
   `WizardSmallImageFile` (`installer_small_*`), at 100 % and 250 %. All original art, made for the project.
-- **Built 2026-12-10 (stop 80): logs from players who choose to send them, for 0.1.2. Not live yet:** the mailbox needs
-  the owner's Cloudflare account ([mailbox/README.md](../mailbox/README.md)), and `launcher/log_mailbox.h` is empty until
-  then, which hides the feature. Plan: [plans/log-collector.md](plans/log-collector.md); for players: [privacy.md](privacy.md).
+- **Done 2026-12-11 (stop 80): logs from players who choose to send them (0.1.2).** The mailbox is online on the owner's
+  Cloudflare account ([mailbox/README.md](../mailbox/README.md)); one real log was sent, read and deleted. Plan: [plans/log-collector.md](plans/log-collector.md); for players: [privacy.md](privacy.md).
   **What it does:** the launcher asks once (nothing / errors only / when it goes wrong / every session) and stays in the
   background while the game runs. When the game ends it looks at how (`runtime/crash_note.cpp` writes crashes into the log,
   the stall watchdog writes freezes: every thread waiting, or nothing drawn, for 20 s), takes names and folders out, and sends plain text. The choice is also in the settings
@@ -350,7 +349,7 @@ Each stage is "done" when it has a checkable result, not just code.
   **Checked against a local mailbox:** all four choices with a normal end, a crash, a freeze (the game's
   thread stopped on purpose), a forced close and a failed build;
   changing the choice while playing; no internet, a server error, a server that hangs; the exact bytes; deleting; Restart.
-  The players' kind of build too (llvm-mingw, 2:29). **Not checked:** the real Cloudflare, a player with only a controller at the question.
+  The players' kind of build too (llvm-mingw, 2:29). **Not checked:** a player with only a controller at the question.
 - **Done 2026-12-10 (stop 79): the update check, and the port made ready for its public page (0.1.1).**
   **Update check** (`launcher/update_check.*`, `doc_launcher.cpp`): before it starts the game, at most once a day and
   waiting 4 s at most, the launcher asks the GitHub releases API of doc-recomp for a newer version. It shows the

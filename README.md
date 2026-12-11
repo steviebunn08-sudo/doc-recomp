@@ -111,8 +111,8 @@ everyone and what each did.
 
 ## Current state
 
-*Last update: 2026-12-10 (stop 80).* 0.1.1 is the first public pre-alpha, with the launcher's update check. Chapters 1 and 2
-play through. 0.1.2 is being prepared: logs, only for players who choose to send them. Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source, all settings and the
+*Last update: 2026-12-11 (stop 80).* 0.1.2: players can choose to send logs to the developer. Chapters 1 and 2 play
+through. Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source, all settings and the
 changes to PS2Recomp are in [docs/developer-notes.md](docs/developer-notes.md).
 
 ## Licence
