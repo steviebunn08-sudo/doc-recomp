@@ -24,6 +24,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "../doc_version.h"
 #include <windows.h>
 #include <dxgi.h>
 #include <shellapi.h>
@@ -276,6 +277,12 @@ namespace
                            const std::string &picturesZip)
     {
         std::string r = "DoC Recomp bug report\r\n=====================\r\n\r\n";
+        {
+            wchar_t exe[MAX_PATH * 4];
+            const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+            const std::string version = docVersion(fs::path(std::wstring(exe, n)).parent_path());
+            r += "Version:    " + (version.empty() ? std::string("developer build") : version) + "\r\n";
+        }
         r += "Saved:      " + stamp(t, "%04u-%02u-%02u %02u:%02u:%02u") + "\r\n";
         {
             wchar_t exe[MAX_PATH * 4];
@@ -317,7 +324,7 @@ namespace
             r += line;
         }
         r += "Where:      not known to the port yet (the game's chapter and area are not read): see description.txt\r\n\r\n";
-        r += "Pictures (in " + picturesZip + ", send it privately, never in a public issue):\r\n";
+        r += "Pictures (in " + picturesZip + ", the game's art: not for a public issue, keep it until the developer asks for it):\r\n";
         size_t listed = 0;
         for (const Attachment &a : atts)
             if (a.on)
@@ -650,7 +657,7 @@ namespace
         if (anyPictures)
             g_message += "\n" + picturesZip + " (" + std::to_string(replays) + " replay" + (replays == 1 ? "" : "s") + ", " +
                          std::to_string(shots) + " screenshot" + (shots == 1 ? "" : "s") +
-                         "): the game's art, send it privately";
+                         "): the game's art, so not for GitHub; keep it in case the developer asks for it";
         else
             g_message += "\nNo pictures were attached.";
     }
@@ -773,8 +780,8 @@ namespace
             b += "\n(Cut here to fit the link: the whole report.txt is in the zip.)";
         b += "\n```\n</details>\n\n### Files\n\nDrag **" + reportZip +
              "** into this box (the game opened its folder with it selected): it has the settings and the logs.\n\n"
-             "The pictures zip (`_pictures_private.zip`) is the game's own art: **never attach it here**, send it "
-             "privately to the developer.\n";
+             "The pictures zip (`_pictures_private.zip`) is the game's own art: **never attach it here**. Keep it: if it is "
+             "needed, the developer asks for it here and says how to send it privately.\n";
         return b;
     }
     std::string issueUrl(std::string description, std::string report, const std::string &reportZip)

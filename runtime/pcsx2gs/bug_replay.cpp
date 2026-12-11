@@ -168,7 +168,7 @@ namespace
             std::fprintf(f, "DoC Recomp bug-report replay\r\n"
                             "Saved with %s at %04u-%02u-%02u %02u:%02u:%02u, field %llu.\r\n"
                             "%zu pictures (%d before the key), every %llu fields (%.0f a second), JPEG quality %d.\r\n"
-                            "These pictures are the game's art: send them privately, never in a public issue.\r\n\r\n"
+                            "These pictures are the game's art: never put them in a public issue. Keep them until the developer asks.\r\n\r\n"
                             "picture   field     seconds from the key\r\n",
                          how.c_str(), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
                          static_cast<unsigned long long>(keyField), pictures.size(), before,

@@ -253,7 +253,7 @@ namespace
         "Keeps the last 5 seconds of pictures in memory (small ones, about 10 MB), so when something goes wrong you "
         "can save what led up to it: press F7 while you play, or \"Save the last 5 seconds\" below. It also records "
         "2 seconds more, then writes the pictures into the \"reports\" folder next to the game.\n\nThe pictures "
-        "are the game's own art: send them to the developer privately, never in a public post. Changes at once.";
+        "are the game's own art: never put them in a public post. The developer asks for them if they are needed. Changes at once.";
     const char *const kHelpVolume =
         "How loud the whole game is: music, voices, effects and movies. 100% is the game's own level.\n\nThe sound "
         "pauses while this menu is open, so you hear the change when you go back to the game.";
@@ -630,16 +630,16 @@ namespace
         "port's build, Windows, your CPU, memory and graphics card) and the settings and logs: it can go into a public "
         "GitHub issue. The \"pictures_private\" zip has the replays saved with F7 or \"Save the last 5 seconds\" and "
         "the F10 screenshots of this run (if there is no replay yet, the 5 seconds before this menu opened): they are "
-        "the game's own art, so send that one privately to the developer. Then the buttons under \"Send the report\" help send "
-        "both.";
+        "the game's own art, so that one never goes on GitHub. Keep it: if it is needed, the developer asks for it in your "
+        "GitHub issue and says how to send it privately. Then the button under \"Send the report\" opens the issue.";
     const char *const kHelpGitHub =
         "Opens a new bug report on the port's GitHub page in your browser, already filled in with your words and "
         "report.txt, and opens the report's folder with the report zip selected.\n\nCheck the text, drag the report "
         "zip into the box, then Submit. You need a GitHub account (free). The pictures zip never goes there.";
     const char *const kHelpCopyPictures =
-        "Puts the pictures zip on the clipboard: paste it into a private message to the developer to attach it, or "
-        "paste it as text to get where it is.\n\nIt has the replays and screenshots, which are the game's own art: "
-        "send it privately, never in the public GitHub issue.";
+        "Puts the pictures zip on the clipboard, to send it once the developer has asked for it in your GitHub issue and "
+        "said where: paste it to attach it, or paste it as text to get where it is.\n\nIt has the replays and "
+        "screenshots, which are the game's own art: never put it in the public GitHub issue.";
     const char *const kDescriptionHint =
         "What happened? (what you saw or heard)\n"
         "What were you doing just before? (where, what you pressed)\n"
@@ -680,7 +680,7 @@ namespace
         else
             ui->note("This pcsx2gs.dll has no text box: save the report and type in description.txt in its folder.");
         ui->spacing();
-        ui->separator_text("Pictures attached (sent privately)");
+        ui->separator_text("Pictures attached (kept apart, not for GitHub)");
         const std::vector<std::pair<std::string, bool>> atts = ps2tkReportAttachments();
         static const char *const ticks[2] = {"Left out", "Attached"};
         const size_t first = atts.size() > 6u ? atts.size() - 6u : 0u; // the newest six; older ones keep their tick
@@ -698,7 +698,7 @@ namespace
             if (ui->selector(atts[i].first.c_str(), &on, ticks, 2))
                 ps2tkReportAttachSet(static_cast<int>(i), on != 0);
             inHand(ui, atts[i].first.c_str(),
-                   "Attached: in the pictures zip, which you send privately. Left out: not in this report (the files "
+                   "Attached: in the pictures zip, which stays with you until the developer asks for it. Left out: not in this report (the files "
                    "stay in their folders).");
             ui->pop_id();
         }
@@ -754,8 +754,8 @@ namespace
             if (ui->wide_button("Open the reports folder###openreports", 0.0f))
                 ps2tkReportOpenFolder();
             inHand(ui, "Open the reports folder",
-                   "Opens the report's folder in Explorer (the game stays open behind it). Send the report zip, and "
-                   "the pictures zip privately.");
+                   "Opens the report's folder in Explorer (the game stays open behind it). The report zip goes into the "
+                   "GitHub issue; keep the pictures zip until the developer asks for it.");
             // Stop 72: sending it (agreed 2026-11-30): a GitHub issue for the words and the report zip, the
             // pictures privately. Nothing is uploaded by the game.
             ui->spacing();
@@ -782,10 +782,10 @@ namespace
                 if (ui->wide_button("Copy the pictures zip###copypictures", 0.0f))
                     ps2tkReportCopyPictures();
                 inHand(ui, "Copy the pictures zip", kHelpCopyPictures);
-                ui->note((sent & 2) ? "Copied: paste it into a private message to the developer (it attaches the "
-                                      "zip), or paste its path as text."
-                                    : "The pictures zip is the game's own art: send it privately to the developer, "
-                                      "never in the GitHub issue.");
+                ui->note((sent & 2) ? "Copied: paste it where the developer asked for it (it attaches the zip), or paste "
+                                      "its path as text. Never in the GitHub issue."
+                                    : "The pictures zip is the game's own art, so it never goes in the GitHub issue. Keep it: "
+                                      "the developer asks for it in the issue if it is needed, and says how to send it.");
             }
         }
     }
@@ -956,7 +956,7 @@ namespace
         if (v.replay && button(ui, "Save the last 5 seconds (bug replay)", "replay", "Save the last 5 seconds",
                                "Closes this menu and saves the last 5 seconds before it opened, and the 2 seconds after "
                                "you go back to the game, into the \"reports\" folder next to the game. F7 does the "
-                               "same while you play.\n\nThe pictures are the game's own art: send them privately."))
+                               "same while you play.\n\nThe pictures are the game's own art: never put them in a public post."))
         {
             ps2tkReplaySave(1); // stop 68
             g_closeRequest = true;

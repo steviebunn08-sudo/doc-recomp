@@ -32,4 +32,4 @@ labels: bug
      or paste report.txt from that folder. -->
 
 **Pictures:** the `_pictures_private.zip` (replays and screenshots) is the game's own art. Never attach it, or any
-screenshot or video of the game, to an issue: send it privately to the developer.
+screenshot or video of the game, to an issue. Keep it: if it is needed, you are asked for it here.

@@ -44,6 +44,7 @@
 #include <string>
 #include <vector>
 
+#include "doc_version.h"
 #include "ps2tk_settings.h"
 #include "themed_box.h"
 
@@ -227,6 +228,7 @@ namespace
     struct Settings
     {
         bool showAtStart = true;
+        bool updateCheck = true;            // stop 79: DoC Recomp.exe looks for a newer version, once a day
         bool widescreen = true;
         std::string display = "borderless"; // borderless / window
         std::string monitor;                // device name, empty = main screen
@@ -287,6 +289,7 @@ namespace
             const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
             const bool on = v == "1" || v == "on" || v == "true" || v == "yes";
             if (k == "show_at_start") s.showAtStart = on;
+            else if (k == "update_check") s.updateCheck = on;
             else if (k == "widescreen") s.widescreen = on;
             else if (k == "display") s.display = v;
             else if (k == "monitor") s.monitor = v;
@@ -329,6 +332,7 @@ namespace
         out << "# DoC Recomp settings (the window before the game writes this file).\n"
                "# A PS2TK_* environment variable overrides the matching line.\n"
             << "show_at_start=" << (s.showAtStart ? 1 : 0) << "\n"
+            << "update_check=" << (s.updateCheck ? 1 : 0) << "\n"
             << "display=" << s.display << "\n"
             << "monitor=" << s.monitor << "\n"
             << "resolution=" << s.resolution << "\n"
@@ -799,7 +803,7 @@ namespace
     enum : int
     {
         kDisplay = 101, kMonitor, kResolution, kWidescreen, kOsd, kGlow, kShowAtStart, kIsoText, kIsoBrowse, kTexText,
-        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kAntiAliasBox, kSharpenBox, kFovBox, kFovCutscenes, kDofBox, kSaveTextures, kVsyncBox, kVolumeBox, kSteam, kPlay = IDOK, kQuit = IDCANCEL
+        kTexBrowse, kTexClear, kMovieText, kUpscale, kUpscaleModel, kSaveMovies, kAntiAliasBox, kSharpenBox, kFovBox, kFovCutscenes, kDofBox, kSaveTextures, kVsyncBox, kVolumeBox, kSteam, kUpdateCheck, kUpdates, kPlay = IDOK, kQuit = IDCANCEL
     };
 
     // Stop 66: the cutscenes box does nothing at the game's own field of view, so it is greyed with the reason then.
@@ -884,6 +888,8 @@ namespace
         s.saveTextures = ui.checked[kSaveTextures];
         s.upscaleModel = SendDlgItemMessageW(ui.wnd, kUpscaleModel, CB_GETCURSEL, 0, 0) == 1 ? "fast" : "detail";
         s.showAtStart = ui.checked[kShowAtStart];
+        if (ui.checked.count(kUpdateCheck))
+            s.updateCheck = ui.checked[kUpdateCheck];
     }
 
     void fill(HDC dc, RECT r, COLORREF c)
@@ -943,7 +949,7 @@ namespace
         fill(dc, r, kBg);
         wchar_t label[256] = L"";
         GetWindowTextW(d.hwndItem, label, static_cast<int>(std::size(label)));
-        if (id == kPlay || id == kQuit || id == kIsoBrowse || id == kTexBrowse || id == kTexClear || id == kUpscale || id == kSteam) // stop 66: Upscale was drawn as a check box
+        if (id == kPlay || id == kQuit || id == kIsoBrowse || id == kTexBrowse || id == kTexClear || id == kUpscale || id == kSteam || id == kUpdates) // stop 66: Upscale was drawn as a check box
         {
             const bool pressed = (d.itemState & ODS_SELECTED) != 0;
             fill(dc, r, id == kPlay ? (pressed ? kPanelHi : RGB(150, 46, 36)) : (pressed ? kPanelHi : kPanel));
@@ -1040,6 +1046,39 @@ namespace
                     themed::box(h, L"DoC Recomp.exe (the launcher) is not in the game's folder, so this copy cannot be added to Steam.", L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
                 return 0;
             }
+            if (id == kUpdates)
+            {
+                // Stop 79: the launcher asks GitHub and says what came of it. Exit code 10: the player took the update and
+                // the new setup is starting, so this window closes to let it replace the files.
+                const std::filesystem::path launcherExe = exeDir() / L"DoC Recomp.exe";
+                std::wstring cmd = L"\"" + launcherExe.wstring() + L"\" --check-updates";
+                STARTUPINFOW si{sizeof(si)};
+                PROCESS_INFORMATION pi{};
+                if (!CreateProcessW(launcherExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, exeDir().c_str(), &si, &pi))
+                    return 0;
+                CloseHandle(pi.hThread);
+                EnableWindow(h, FALSE);
+                while (MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+                {
+                    MSG m; // keeps this window drawn meanwhile
+                    while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE))
+                    {
+                        TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                }
+                DWORD code = 0;
+                GetExitCodeProcess(pi.hProcess, &code);
+                CloseHandle(pi.hProcess);
+                EnableWindow(h, TRUE);
+                SetForegroundWindow(h);
+                if (code == 10)
+                {
+                    ui.done = true;
+                    DestroyWindow(h);
+                }
+                return 0;
+            }
             if (id == kPlay && ui.settings.iso.empty())
             {
                 themed::box(h, L"Choose your disc image first (Browse, next to Game disc).", L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
@@ -1133,13 +1172,18 @@ namespace
         ui.font = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         ui.bold = CreateFontW(-px(24), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         const int w = px(600), labelW = px(110), field = px(450), x0 = px(20), x1 = x0 + labelW, rowH = px(36);
-        RECT frameRect{0, 0, w, px(800)}; // stop 63: two rows more (568 + 2 x 36); stop 64: two rows and a check box (Remove blur's box is Glow now); stop 65: a check box; stop 66: a row (Sound), 8 less padding
+        // Stop 79: the update check only in an installed copy (the launcher next to the game does it), with a row for its box.
+        std::error_code installedEc;
+        const bool installed = std::filesystem::exists(exeDir() / L"DoC Recomp.exe", installedEc);
+        RECT frameRect{0, 0, w, px(installed ? 830 : 800)}; // stop 63: two rows more (568 + 2 x 36); stop 64: two rows and a check box (Remove blur's box is Glow now); stop 65: a check box; stop 66: a row (Sound), 8 less padding
         const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         AdjustWindowRectExForDpi(&frameRect, style, FALSE, 0, static_cast<UINT>(ui.dpi));
         RECT work{};
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+        const std::string version = docVersion(exeDir());
+        const std::wstring title = L"DoC Recomp" + (version.empty() ? std::wstring() : L" " + wide(version) + L" (pre-alpha)") + L" - settings";
         const int ww = frameRect.right - frameRect.left, wh = frameRect.bottom - frameRect.top;
-        ui.wnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"DoC Recomp - settings", style,
+        ui.wnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, title.c_str(), style,
                                  work.left + (work.right - work.left - ww) / 2, std::max<LONG>(work.top, work.top + (work.bottom - work.top - wh) / 2), // stop 66: the title bar stays on a short screen
                                  ww, wh, nullptr, nullptr, inst, nullptr);
         if (!ui.wnd)
@@ -1296,6 +1340,8 @@ namespace
         check(kSaveTextures, L"Save textures as they are drawn (to make HD textures; into the textures folder's \"dumps\")", s.saveTextures, true);
         check(kGlow, L"Glow (the game's soft light around bright things)", s.glow, true);
         check(kShowAtStart, L"Show this window at every start (hold Shift to see it again)", s.showAtStart, true);
+        if (installed)
+            check(kUpdateCheck, L"Look for a newer version once a day (asks GitHub; nothing about you is sent)", s.updateCheck, true);
 
         y += px(6);
         ui.buttonsTop = y;
@@ -1304,10 +1350,10 @@ namespace
         make(L"BUTTON", L"Play", BS_OWNERDRAW | WS_TABSTOP, w - x0 - 2 * bw - px(12), y, bw, bh, kPlay, nullptr);
         make(L"BUTTON", L"Quit", BS_OWNERDRAW | WS_TABSTOP, w - x0 - bw, y, bw, bh, kQuit, nullptr);
         // Stop 77: only in an installed copy (the launcher next to the game makes the Steam entry).
+        if (installed)
         {
-            std::error_code sec;
-            if (std::filesystem::exists(exeDir() / L"DoC Recomp.exe", sec))
-                make(L"BUTTON", L"Add to Steam", BS_OWNERDRAW | WS_TABSTOP, x0, y, px(140), bh, kSteam, nullptr);
+            make(L"BUTTON", L"Add to Steam", BS_OWNERDRAW | WS_TABSTOP, x0, y, px(130), bh, kSteam, nullptr);
+            make(L"BUTTON", L"Check for updates", BS_OWNERDRAW | WS_TABSTOP, x0 + px(142), y, px(150), bh, kUpdates, nullptr);
         }
 
         ShowWindow(ui.wnd, SW_SHOW);

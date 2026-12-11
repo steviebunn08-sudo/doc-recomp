@@ -194,11 +194,14 @@ Copy-One "$td\libdwarf-src\COPYING" $lic 'libdwarf-COPYING.txt'
 # The game exe's libraries, and the FFmpeg package's DLLs.
 Copy-One "$fc\raylib-src\LICENSE" $lic 'raylib-Zlib.txt'
 Copy-One (Join-Path $repo 'assets\input-prompts\License.txt') $lic 'Kenney-Input-Prompts-CC0.txt'
+Copy-Tree (Join-Path $repo 'installer\licenses') $lic
 
 # --- 6. Manifest, and the no-game-data check ----------------------------------------------------------------------------
 $commit = (git -C $repo rev-parse --short HEAD).Trim()
 $dirty = if (git -C $repo status --porcelain) { ' (with uncommitted changes)' } else { '' }
+$version = [IO.File]::ReadAllText((Join-Path $repo 'VERSION')).Trim()
 $lines = @(
+    "version $version", # read by the game (runtime\doc_version.h): the settings window's title, bug reports
     "DoC Recomp release payload, made $(Get-Date -Format 'yyyy-MM-dd HH:mm') by scripts\make_payload.ps1",
     "doc-recomp $commit$dirty",
     "PS2Recomp $ps2Commit + $($patches.Count) patches (last: $($patches[-1].Name))",

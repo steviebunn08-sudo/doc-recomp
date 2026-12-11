@@ -28,7 +28,15 @@
 // non-Steam game entry for this launcher, steam_shortcut.cpp; --quiet: no questions or messages, Steam left alone if
 // open),
 // --rebuild (forget the finished steps), --no-start (build but do not start the game, for scripted tests),
+// --check-updates (ask for a newer version now and say what came of it; exit code 10: the update is being installed),
 // unknown switches are ignored.
+//
+// Updates (stop 79): at most once a day, before building or starting the game, the launcher asks GitHub for the port's
+// releases (update_check.cpp). A newer one is offered with what is new and a warning that it rebuilds the game; on Yes
+// the new setup is downloaded into updates\, checked against the SHA-256 GitHub publishes for it, and run over this
+// install, keeping saves and settings. update_check=0 in settings.ini (a box in the settings window) turns the daily
+// question off; a copy installed by Quiver Launcher leaves updates to it. Nothing about the player or the PC is sent.
+// DOC_UPDATE_URL=<address>: ask there instead, for tests.
 // DOC_TOOLS_DOWNLOADS=<folder>: look there for the toolchain archives before downloading (checked by SHA-256 too),
 // and keep a copy there of each one downloaded.
 #include <windows.h>
@@ -50,15 +58,19 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "doc_iso.h"
+#include "doc_version_numbers.h"
 #include "hardware_check.h"
 #include "steam_shortcut.h"
 #include "themed_box.h"
+#include "update_check.h"
 
 namespace fs = std::filesystem;
 
@@ -274,6 +286,8 @@ namespace
     std::atomic<bool> g_running{false};
     std::atomic<bool> g_uiPosted{false};
     bool g_noStart = false;
+    bool g_updating = false;    // the window downloads an update instead of building the game
+    update::Release g_update;   // the release on offer
     int g_exitCode = 0;
     std::chrono::steady_clock::time_point g_started;
 
@@ -492,8 +506,10 @@ namespace
 
     // ---- Downloads (WinHTTP) ---------------------------------------------------------------------------------------
 
+    const wchar_t *const kUserAgent = L"DoC-Recomp-Launcher/" DOC_VERSION_W;
+
     bool download(const std::wstring &url, const fs::path &to, const std::function<void(double)> &progress,
-                  std::string &err)
+                  std::string &err, int timeoutMs = 0)
     {
         URL_COMPONENTS u{sizeof(u)};
         wchar_t host[256]{}, path[2048]{};
@@ -506,11 +522,13 @@ namespace
             err = "bad download address";
             return false;
         }
-        HINTERNET s = WinHttpOpen(L"DoC-Recomp-Launcher/0.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        HINTERNET s = WinHttpOpen(kUserAgent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (!s) // Windows before 8.1 has no automatic proxy
-            s = WinHttpOpen(L"DoC-Recomp-Launcher/0.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+            s = WinHttpOpen(kUserAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                             WINHTTP_NO_PROXY_BYPASS, 0);
+        if (s && timeoutMs)
+            WinHttpSetTimeouts(s, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
         HINTERNET c = s ? WinHttpConnect(s, host, u.nPort, 0) : nullptr;
         HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                              u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
@@ -1120,9 +1138,23 @@ namespace
         return true;
     }
 
+    bool downloadUpdate(std::string &err); // below
+    bool runUpdate()
+    {
+        g_baseWeight = 0;
+        g_stepWeight = g_totalWeight = 1;
+        std::string err;
+        if (downloadUpdate(err) && !g_cancel)
+            return true;
+        logLine("The update stopped: " + err);
+        std::lock_guard<std::mutex> l(g_ui.m);
+        g_ui.error = err;
+        return false;
+    }
+
     DWORD WINAPI worker(void *)
     {
-        const bool ok = runSteps();
+        const bool ok = g_updating ? runUpdate() : runSteps();
         PostMessageW(g_wnd, WM_DONE, ok ? 1 : 0, 0);
         return 0;
     }
@@ -1154,6 +1186,192 @@ namespace
     {
         logFlush();
         ShellExecuteW(g_wnd, L"open", (g_app / L"install.log").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    // ---- Updates (stop 79) -----------------------------------------------------------------------------------------
+
+    constexpr char kVersion[] = DOC_VERSION;
+    const wchar_t *const kReleasesUrl =
+        L"https://api.github.com/repos/steviebunn08-sudo/doc-recomp/releases?per_page=20";
+    constexpr char kDownloadPrefix[] = "https://github.com/steviebunn08-sudo/doc-recomp/releases/download/";
+    constexpr int kExitUpdating = 10;
+
+    fs::path updatesDir() { return g_app / L"updates"; }
+    fs::path lastCheckPath() { return updatesDir() / L"last-check.txt"; }
+
+    std::wstring testReleasesUrl()
+    {
+        wchar_t v[1024]{};
+        const DWORD n = GetEnvironmentVariableW(L"DOC_UPDATE_URL", v, DWORD(std::size(v)));
+        return n && n < std::size(v) ? std::wstring(v) : std::wstring();
+    }
+
+    bool updateCheckOn()
+    {
+        std::istringstream in(readText(settingsPath()));
+        std::string line;
+        while (std::getline(in, line))
+        {
+            line = trim(line);
+            if (line.rfind("update_check=", 0) == 0)
+            {
+                const std::string v = trim(line.substr(13));
+                return !(v == "0" || v == "off" || v == "false" || v == "no");
+            }
+        }
+        return true;
+    }
+
+    bool installedByQuiver()
+    {
+        std::error_code ec;
+        return fs::exists(g_app / L".quiver-version", ec) || fs::exists(g_app / L".quiver-setup", ec);
+    }
+
+    // Once a day: the last question's time, in seconds. A clock set back asks again.
+    bool checkedToday()
+    {
+        const long long last = std::strtoll(readText(lastCheckPath()).c_str(), nullptr, 10);
+        const long long now = std::chrono::duration_cast<std::chrono::seconds>(
+                                  std::chrono::system_clock::now().time_since_epoch())
+                                  .count();
+        return last > 0 && now >= last && now - last < 24 * 3600;
+    }
+
+    void rememberCheck()
+    {
+        std::error_code ec;
+        fs::create_directories(updatesDir(), ec);
+        writeText(lastCheckPath(), std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
+                                                      std::chrono::system_clock::now().time_since_epoch())
+                                                      .count()) +
+                                       "\r\n");
+    }
+
+    // Installers of updates already done; one may still be closing, then it goes next time.
+    void removeOldInstallers()
+    {
+        std::error_code ec;
+        std::vector<fs::path> old;
+        for (const auto &e : fs::directory_iterator(updatesDir(), ec))
+            if (e.path().filename() != lastCheckPath().filename())
+                old.push_back(e.path());
+        for (const auto &p : old)
+            fs::remove(p, ec);
+    }
+
+    struct Asked
+    {
+        std::atomic<bool> done{false};
+        bool ok = false;
+        std::string error;
+        update::Release release;
+    };
+
+    // Asks GitHub, waiting at most waitMs: a slow or missing connection must not hold the game back.
+    bool askForRelease(update::Release &out, int waitMs, std::string &err)
+    {
+        rememberCheck();
+        const auto asked = std::make_shared<Asked>();
+        const std::wstring test = testReleasesUrl(), url = test.empty() ? kReleasesUrl : test;
+        const fs::path file = updatesDir() / (L"releases-" + std::to_wstring(GetCurrentProcessId()) + L".json");
+        std::thread([asked, url, file, waitMs] {
+            std::error_code ec;
+            if (download(url, file, [](double) {}, asked->error, waitMs))
+            {
+                asked->ok = update::newestRelease(readText(file), asked->release);
+                if (!asked->ok)
+                    asked->error = "no release with an installer was found";
+            }
+            fs::remove(file, ec);
+            asked->done = true;
+        }).detach();
+        for (int t = 0; t < waitMs && !asked->done; t += 20)
+            Sleep(20);
+        if (!asked->done)
+        {
+            err = "GitHub did not answer in time";
+            return false;
+        }
+        if (!asked->ok)
+        {
+            err = asked->error;
+            return false;
+        }
+        out = asked->release;
+        // Only from the port's own release page.
+        if (test.empty() && out.url.rfind(kDownloadPrefix, 0) != 0)
+        {
+            err = "the release points to another site: " + out.url;
+            return false;
+        }
+        return true;
+    }
+
+    bool offerUpdate(HWND owner, const update::Release &r)
+    {
+        const std::string notes = update::whatIsNew(r.notes, 900);
+        std::wstring t = L"DoC Recomp " + wide(r.version) + L" is out. You have " + wide(kVersion) + L".\n\n";
+        if (!notes.empty())
+            t += L"What is new:\n" + wide(notes) + L"\n\n";
+        t += L"Updating downloads ";
+        t += r.size ? L"about " + std::to_wstring((r.size + (1 << 20) - 1) >> 20) + L" MB" : std::wstring(L"the new version");
+        t += L" and then REBUILDS THE GAME from your disc image. That takes a few minutes and shows its progress. "
+             L"Your saves, settings, texture packs and HD movies are kept.\n\nUpdate now?";
+        return themed::box(owner, t, L"DoC Recomp: update", MB_YESNO | MB_ICONQUESTION) == IDYES;
+    }
+
+    fs::path updateInstaller() { return updatesDir() / wide(g_update.file); }
+
+    // Downloads g_update's installer and checks it. Runs on the window's worker.
+    bool downloadUpdate(std::string &err)
+    {
+        std::error_code ec;
+        fs::create_directories(updatesDir(), ec);
+        setStepText(L"Downloading DoC Recomp " + wide(g_update.version));
+        logLine("Downloading " + g_update.url);
+        const fs::path part = updateInstaller().wstring() + L".part";
+        if (!download(wide(g_update.url), part, [](double f) { setFraction(f); }, err))
+        {
+            fs::remove(part, ec);
+            return false;
+        }
+        setStepText(L"Checking the download");
+        const std::string got = sha256File(part);
+        if (got != g_update.sha256)
+        {
+            fs::remove(part, ec);
+            err = "the download is not the published file (SHA-256 " + got + ", expected " + g_update.sha256 + ")";
+            return false;
+        }
+        logLine("SHA-256 matches: " + got);
+        fs::rename(part, updateInstaller(), ec);
+        if (ec)
+        {
+            err = "could not store the download: " + ec.message();
+            return false;
+        }
+        return true;
+    }
+
+    // The new setup over this folder, showing only its progress; it starts the new launcher at the end, which rebuilds
+    // the game. The Steam step is left out: the shortcut points at the launcher, so it stays right.
+    bool startInstaller(std::string &err)
+    {
+        const fs::path exe = updateInstaller();
+        std::wstring cmd = quoteArg(exe.wstring()) + L" /SILENT /SUPPRESSMSGBOXES /NORESTART /UPDATED=1 "
+                                                     L"/MERGETASKS=\"!steam\" /DIR=\"" +
+                           g_app.wstring() + L"\" /LOG=\"" + (updatesDir() / L"last-update.log").wstring() + L"\"";
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, updatesDir().c_str(), &si, &pi))
+        {
+            err = "could not start the new installer (Windows error " + std::to_string(GetLastError()) + ")";
+            return false;
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return true;
     }
 
     // ---- The build window ------------------------------------------------------------------------------------------
@@ -1205,6 +1423,11 @@ namespace
 
     void updateTime()
     {
+        if (g_updating)
+        {
+            SetWindowTextW(g_timeLabel, L"The game is rebuilt after this, a few minutes. Saves and settings are kept.");
+            return;
+        }
         const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_started).count();
         const std::wstring s = L"Time so far " + clock(t) +
                                L".  The first build takes 5 to 30 minutes, depending on the PC and the downloads.";
@@ -1213,6 +1436,9 @@ namespace
 
     bool confirmStop()
     {
+        if (g_updating)
+            return themed::box(g_wnd, L"Stop the update?\n\nThe game stays as it is.", L"DoC Recomp",
+                               MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
         return themed::box(g_wnd,
                            L"Stop building the game?\n\nThe steps already finished are kept: the next start "
                            L"carries on from the step that was stopped.",
@@ -1235,6 +1461,24 @@ namespace
             KillTimer(h, ID_TIMER);
             refreshUi();
             updateTime();
+            if (g_updating)
+            {
+                std::string err;
+                {
+                    std::lock_guard<std::mutex> l(g_ui.m);
+                    err = g_ui.error;
+                }
+                if (wp == 1 && startInstaller(err))
+                    g_exitCode = kExitUpdating;
+                else if (!g_cancel)
+                    themed::box(h,
+                                L"The update did not work: " + wide(err) +
+                                    L".\n\nNothing was changed; the game stays as it is. The same file is on the "
+                                    L"release page:\ngithub.com/steviebunn08-sudo/doc-recomp/releases",
+                                L"DoC Recomp: update", MB_ICONWARNING);
+                DestroyWindow(h);
+                return 0;
+            }
             if (wp == 1)
             {
                 const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_started).count();
@@ -1403,7 +1647,7 @@ namespace
         RECT r{0, 0, S(640), S(430)};
         AdjustWindowRect(&r, style, FALSE);
         const int w = r.right - r.left, hgt = r.bottom - r.top;
-        g_wnd = CreateWindowExW(0, wc.lpszClassName, L"DoC Recomp: building the game", style,
+        g_wnd = CreateWindowExW(0, wc.lpszClassName, g_updating ? L"DoC Recomp: update" : L"DoC Recomp: building the game", style,
                                 (GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - hgt) / 2, w,
                                 hgt, nullptr, nullptr, inst, nullptr);
         if (!g_wnd)
@@ -1415,7 +1659,7 @@ namespace
         DwmSetWindowAttribute(g_wnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof(caption));
         DwmSetWindowAttribute(g_wnd, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof(border));
         DwmSetWindowAttribute(g_wnd, 36 /* DWMWA_TEXT_COLOR */, &captionText, sizeof(captionText));
-        g_titleLabel = makeChild(L"STATIC", L"Building DoC Recomp from your disc", SS_LEFT, 16, 14, 608, 26, 0,
+        g_titleLabel = makeChild(L"STATIC", g_updating ? L"Updating DoC Recomp" : L"Building DoC Recomp from your disc", SS_LEFT, 16, 14, 608, 26, 0,
                                  g_bigFont);
         g_hwLabel = makeChild(L"STATIC", g_hwSummary.c_str(), SS_LEFT | SS_ENDELLIPSIS, 16, 44, 608, 20, 0, g_font);
         g_stepLabel = makeChild(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS, 16, 70, 608, 20, 0, g_font);
@@ -1435,6 +1679,80 @@ namespace
         ShowWindow(g_wnd, SW_SHOWNORMAL);
         UpdateWindow(g_wnd);
         return true;
+    }
+
+    void openInstallLog()
+    {
+        std::lock_guard<std::mutex> l(g_logMx);
+        if (g_log.is_open())
+            return;
+        g_log.open(g_app / L"install.log", std::ios::app | std::ios::binary);
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        char b[128];
+        snprintf(b, sizeof(b), "\n##### DoC Recomp launcher %s, %04d-%02d-%02d %02d:%02d:%02d", kVersion, st.wYear,
+                 st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+        g_log << b << "\nFolder: " << utf8(g_app.wstring()) << "\n";
+    }
+
+    // Shows the window and runs its work until it closes; false when there is no window.
+    bool runWindow(HINSTANCE inst)
+    {
+        if (!createWindow(inst))
+            return false;
+        startWorker();
+        MSG m;
+        while (GetMessageW(&m, nullptr, 0, 0) > 0)
+        {
+            if (!IsDialogMessageW(g_wnd, &m))
+            {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+        }
+        g_wnd = nullptr;
+        return true;
+    }
+
+    // True when an update is being installed: this launcher has to close then. asked: the player pressed "Check for
+    // updates", so every answer is said; else only a newer version is, and only once a day.
+    bool updateFirst(HINSTANCE inst, bool asked)
+    {
+        removeOldInstallers();
+        if (installedByQuiver())
+        {
+            if (asked)
+                themed::box(nullptr, L"This copy was installed by Quiver Launcher, which also updates it.",
+                            L"DoC Recomp: update", MB_ICONINFORMATION);
+            return false;
+        }
+        if (!asked && (!updateCheckOn() || checkedToday()))
+            return false;
+        std::string err;
+        update::Release r;
+        const bool ok = askForRelease(r, asked ? 15000 : 4000, err);
+        if (!ok || update::compareVersions(r.version, kVersion) <= 0)
+        {
+            if (asked)
+                themed::box(nullptr,
+                            ok ? L"You have the newest version, " + wide(kVersion) + L"."
+                               : L"Could not look for updates: " + wide(err) + L".",
+                            L"DoC Recomp: update", ok ? MB_ICONINFORMATION : MB_ICONWARNING);
+            return false;
+        }
+        if (!offerUpdate(nullptr, r))
+            return false;
+        g_update = r;
+        openInstallLog();
+        g_updating = true;
+        const bool shown = runWindow(inst);
+        g_updating = false;
+        logFlush();
+        if (shown && g_exitCode == kExitUpdating)
+            return true;
+        g_exitCode = 0;
+        g_cancel = false;
+        return false;
     }
 
     // ---- Start-up --------------------------------------------------------------------------------------------------
@@ -1532,8 +1850,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
                     L"DoC Recomp", MB_ICONERROR);
         return 2;
     }
+    if (hasArg(L"--check-updates"))
+        return updateFirst(inst, true) ? kExitUpdating : 0;
     if (hasArg(L"--rebuild"))
         forgetSteps();
+    if (!g_noStart && updateFirst(inst, false))
+        return kExitUpdating;
 
     g_iso = readIsoSetting();
     if (isBuilt())
@@ -1544,16 +1866,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     }
 
     // The first build (or the rest of one).
-    {
-        std::lock_guard<std::mutex> l(g_logMx);
-        g_log.open(g_app / L"install.log", std::ios::app | std::ios::binary);
-        SYSTEMTIME st{};
-        GetLocalTime(&st);
-        char b[96];
-        snprintf(b, sizeof(b), "\n##### DoC Recomp launcher, %04d-%02d-%02d %02d:%02d:%02d", st.wYear, st.wMonth,
-                 st.wDay, st.wHour, st.wMinute, st.wSecond);
-        g_log << b << "\nFolder: " << utf8(g_app.wstring()) << "\n";
-    }
+    openInstallLog();
 
     const auto items = hw::check(g_app, !fs::exists(g_app / L"build", ec));
     const hw::Level w = hw::worst(items);
@@ -1605,18 +1918,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &lim, sizeof(lim));
     makeToolEnvironment();
 
-    if (!createWindow(inst))
+    if (!runWindow(inst))
         return 2;
-    startWorker();
-    MSG m;
-    while (GetMessageW(&m, nullptr, 0, 0) > 0)
-    {
-        if (!IsDialogMessageW(g_wnd, &m))
-        {
-            TranslateMessage(&m);
-            DispatchMessageW(&m);
-        }
-    }
     {
         std::lock_guard<std::mutex> l(g_logMx);
         g_log.close();

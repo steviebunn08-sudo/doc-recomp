@@ -1,5 +1,5 @@
 // Hardware check for DoC Recomp.exe (stop 76). Hard limits come from how the port is built: a 64-bit Windows 10 or
-// later, a processor with SSE4.1 and AVX (the game is compiled with -msse4.1 -mavx), a Direct3D 11 graphics card
+// later, a processor with AVX2 (the game is compiled with -msse4.1 -mavx, kzbridge.dll with /arch:AVX2), a Direct3D 11 graphics card
 // (PCSX2's GS renders with D3D11), and room for the build. Below that only warnings: the port has been played on one
 // PC (24 threads, 32 GB, an NVIDIA card), so smaller machines are untried rather than known to fail.
 #include "hardware_check.h"
@@ -78,17 +78,28 @@ namespace
             avx = (_xgetbv(0) & 6) == 6; // Windows saves the AVX registers
         else
             avx = false;
+        // Stop 79: kzvu and kzipu (kzbridge.dll) are compiled for AVX2, which MSVC pairs with FMA.
+        bool avx2 = false;
+        const bool fma = (r[2] >> 12) & 1;
+        __cpuid(r, 0);
+        if (avx && fma && r[0] >= 7)
+        {
+            __cpuidex(r, 7, 0);
+            avx2 = (r[1] >> 5) & 1;
+        }
         const DWORD threads = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
 
         it.found = std::wstring(name.begin(), name.end()) + L", " + std::to_wstring(threads) + L" threads";
         if (sse41)
             it.found += L", SSE4.1";
-        if (avx)
+        if (avx2)
+            it.found += L", AVX2";
+        else if (avx)
             it.found += L", AVX";
-        if (!sse41 || !avx)
+        if (!sse41 || !avx2)
         {
             it.level = Level::Fail;
-            it.note = L"the port needs a processor with SSE4.1 and AVX (most made since 2011)";
+            it.note = L"the port needs a processor with AVX2 (most made since 2013)";
         }
         else if (threads < 4)
         {

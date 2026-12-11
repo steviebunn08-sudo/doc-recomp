@@ -28,15 +28,23 @@ prebuilt\bin\kzbridge.dll: kzvu and kzipu (above) behind a C interface (DoC Reco
 prebuilt\bin\ps2_recomp.exe: PS2Recomp's recompiler (GPL-3.0) with
   ELFIO, fmt, rabbitizer, toml11 ............................. MIT              ELFIO-MIT.txt, fmt-in-recompiler-MIT.txt,
                                                                                 rabbitizer-MIT.txt, toml11-MIT.txt
-  libdwarf ................................................... LGPL-2.1         libdwarf-COPYING.txt
+  libdwarf ................................................... LGPL-2.1         libdwarf-COPYING.txt, libdwarf-LGPL-2.1.txt
 
 prebuilt\bin\msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll: Microsoft Visual C++ runtime, redistributed as
   Visual Studio's licence allows (its redistributable files).
 
 deps\ffmpeg-n7.1-241205-lgpl-amd64-doc.zip: the part the game uses of FFmpeg 7.1, LGPL build by System233
-  (ffmpeg-msvc-prebuilt), files unchanged, whose DLLs go next to doc_recomp.exe: FFmpeg (LGPL-2.1-or-later), libjxl
-  (BSD-3-Clause), libwebp (BSD-3-Clause), Brotli (MIT), zlib (Zlib).
-  Source: https://github.com/System233/ffmpeg-msvc-prebuilt (release n7.1-241205).
-  TO DO before a release: these libraries' licence texts (the package carries only SDL2's).
+  (ffmpeg-msvc-prebuilt), files unchanged, whose DLLs go next to doc_recomp.exe and can be replaced there by your own
+  build of the same version:
+  FFmpeg (the FFmpeg developers) ............................. LGPL-2.1-or-later FFmpeg-LGPL-2.1.txt, FFmpeg-LICENSE.md
+  libvpx (inside avcodec-61.dll) ............................. BSD-3-Clause     libvpx-BSD-3-Clause.txt, libvpx-PATENTS.txt
+  libjxl ..................................................... BSD-3-Clause     libjxl-BSD-3-Clause.txt, libjxl-PATENTS.txt
+  Highway, skcms (inside libjxl) ............................. BSD-3-Clause     Highway-BSD-3-Clause.txt, skcms-BSD-3-Clause.txt
+  Little CMS (libjxl's other colour library) ................. MIT              LittleCMS-MIT.txt
+  libwebp, libsharpyuv ....................................... BSD-3-Clause     libwebp-BSD-3-Clause.txt, libwebp-PATENTS.txt
+  Brotli ..................................................... MIT              Brotli-MIT.txt
+  zlib ....................................................... Zlib             zlib-Zlib.txt
+  Source: FFmpeg 7.1 at https://github.com/FFmpeg/FFmpeg (tag n7.1); the build scripts, its patches and the library
+  versions at https://github.com/System233/ffmpeg-msvc-prebuilt (release n7.1-241205).
 
 Source code: https://github.com/steviebunn08-sudo/doc-recomp (and the projects above).

@@ -11,8 +11,11 @@
 ; the new payload.txt and rebuilds. Saves (cache\mc0, mc1), settings.ini, textures and HD movies stay.
 
 #define AppName "DoC Recomp"
+; The version comes from the VERSION file, which the launcher and the payload use too (stop 79).
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define VersionFile FileOpen(AddBackslash(SourcePath) + "..\VERSION")
+  #define AppVersion Trim(FileRead(VersionFile))
+  #expr FileClose(VersionFile)
 #endif
 #define AppPublisher "Armored Wheels"
 #define AppURL "https://github.com/steviebunn08-sudo/doc-recomp"
@@ -120,6 +123,9 @@ Filename: "{app}\{#LauncherExe}"; Parameters: "--add-to-steam"; StatusMsg: "Addi
 ; The launcher sees the game is not built yet (or was built from an older payload) and builds it in its own window,
 ; then starts it.
 Filename: "{app}\{#LauncherExe}"; Description: "Build the game from your disc now and play (a few minutes)"; Flags: postinstall nowait skipifsilent; Check: CanRun
+; An update started by the launcher (stop 79, silent with /UPDATED=1; the player already said yes there): the new
+; launcher starts by itself and rebuilds the game.
+Filename: "{app}\{#LauncherExe}"; Flags: nowait; Check: FromLauncher
 
 [UninstallRun]
 ; Takes DoC Recomp out of Steam if it was added (by the installer or the settings window's button); does nothing
@@ -136,6 +142,7 @@ Type: filesandordirs; Name: "{app}\src"
 Type: filesandordirs; Name: "{app}\deps"
 Type: filesandordirs; Name: "{app}\prebuilt"
 Type: files; Name: "{app}\install.log"
+Type: filesandordirs; Name: "{app}\updates"
 ; The launcher's install step: the game and what it needs next to it.
 Type: files; Name: "{app}\doc_recomp.exe"
 Type: files; Name: "{app}\doc_recomp.pdb"
@@ -221,6 +228,12 @@ begin
   Result := CheckResult <> 2;
 end;
 
+// Started by the launcher's update (launcher\doc_launcher.cpp, startInstaller).
+function FromLauncher: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATED|0}') = '1';
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
@@ -232,7 +245,8 @@ begin
   end;
   // An update over a built game (the playtester's ask, stop 77): the game is rebuilt from the disc at the next start,
   // so say so and let the player back out. Saves and settings are kept either way.
-  if (CurPageID = wpReady) and FileExists(AddBackslash(WizardDirValue) + 'doc_recomp.exe') then
+  // The launcher's own update asked this before it downloaded.
+  if (CurPageID = wpReady) and not FromLauncher and FileExists(AddBackslash(WizardDirValue) + 'doc_recomp.exe') then
     Result := MsgBox('DoC Recomp is already installed in this folder. Installing this version means the game has to ' +
                      'be rebuilt from your disc the next time you start it (a few minutes; the launcher shows the ' +
                      'progress). Your saves, settings, texture packs and HD movies are kept.' + #13#10#13#10 +

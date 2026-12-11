@@ -4,6 +4,18 @@
 #   cmake -S launcher -B out/launcher -A x64 && cmake --build out/launcher --config Release
 cmake_minimum_required(VERSION 3.21)
 project(doc_launcher CXX RC)
+# The port's version, one place for the launcher, the installer and the payload (stop 79).
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
+file(STRINGS ../VERSION DOC_VERSION LIMIT_COUNT 1)
+string(STRIP "${DOC_VERSION}" DOC_VERSION)
+if(NOT DOC_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
+    message(FATAL_ERROR "VERSION must be three numbers, like 0.1.1")
+endif()
+file(CONFIGURE OUTPUT doc_version_numbers.h CONTENT [[
+#define DOC_VERSION "@DOC_VERSION@"
+#define DOC_VERSION_W L"@DOC_VERSION@"
+#define DOC_VERSION_NUMBERS @CMAKE_MATCH_1@,@CMAKE_MATCH_2@,@CMAKE_MATCH_3@,0
+]] @ONLY)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Static C++ runtime: the launcher must start on a PC that has nothing installed yet.
@@ -13,10 +25,11 @@ add_executable(doc_launcher WIN32
     doc_launcher.cpp
     hardware_check.cpp
     steam_shortcut.cpp
+    update_check.cpp
     ../runtime/iso9660.cpp
     doc_launcher.rc)
 set_target_properties(doc_launcher PROPERTIES OUTPUT_NAME "DoC Recomp")
-target_include_directories(doc_launcher PRIVATE ../runtime)
+target_include_directories(doc_launcher PRIVATE ../runtime "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(doc_launcher PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(doc_launcher PRIVATE /utf-8 /W3)
 # The manifest is in the .rc (common controls 6, DPI aware, no admin rights).

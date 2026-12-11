@@ -1,12 +1,13 @@
 // DoC Recomp.exe resources: the icon (assets/branding/app_icon.ico) and the manifest.
 #include <windows.h>
+#include "doc_version_numbers.h"
 
 1 ICON "../assets/branding/app_icon.ico"
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "doc_launcher.manifest"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION DOC_VERSION_NUMBERS
+PRODUCTVERSION DOC_VERSION_NUMBERS
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -16,8 +17,8 @@ BEGIN
         BEGIN
             VALUE "FileDescription", "DoC Recomp launcher"
             VALUE "ProductName", "DoC Recomp"
-            VALUE "FileVersion", "0.1.0"
-            VALUE "ProductVersion", "0.1.0"
+            VALUE "FileVersion", DOC_VERSION
+            VALUE "ProductVersion", DOC_VERSION
             VALUE "OriginalFilename", "DoC Recomp.exe"
         END
     END
