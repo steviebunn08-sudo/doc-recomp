@@ -343,11 +343,11 @@ Each stage is "done" when it has a checkable result, not just code.
   Armored Wheels sends the forms. Quiver runs our installer as it is, pre-release or not. RecompLauncher never runs
   installers, so it needs the new `scripts/make_zip.ps1` (the installer's files plus `installer/recomplauncher.json`).
   Both skip folders called `cache` when they look for saves, so `cache/mc0` has to be named to them.
-  **Fixed, for 0.1.3 (not released):** the uninstaller asked about the saves even in a silent uninstall, while Quiver was
+  **Fixed in 0.1.3:** the uninstaller asked about the saves even in a silent uninstall, while Quiver was
   throwing the folder away; no update is offered on the start from the setup's last page; the update check is off
   under RecompLauncher too (`RECOMPLAUNCHER=1`).
   **Checked:** old and new uninstaller side by side, the launcher's starts against a local server, and a whole game build from
-  the zip. 0.1.3 built (installer and zip, checksums in `docs/releases/0.1.3.md`); a silent update from 0.1.2 on a test copy
+  the zip. 0.1.3 published 2026-12-11 (installer and zip, checksums in `docs/releases/0.1.3.md`); a silent update from 0.1.2 on a test copy
   rebuilt and started the game, settings kept, nothing sent. **Not checked:** an install through either launcher, and the
   update on the main copy (its log question is still the owner's to answer).
 - **Done 2026-12-11 (stop 80): logs from players who choose to send them (0.1.2).** The mailbox is online on the owner's

@@ -112,7 +112,7 @@ everyone and what each did.
 ## Current state
 
 *Last update: 2026-12-11 (stop 81).* 0.1.2: players can choose to send logs to the developer. Chapters 1 and 2 play
-through. 0.1.3, with small fixes for game launchers (Quiver Launcher, RecompLauncher), is built and waits for the owner's yes to publish. Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source, all settings and the
+through. 0.1.3, with small fixes for game launchers (Quiver Launcher, RecompLauncher), is out (pre-release, with a zip for RecompLauncher). Next: the launcher submissions. Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source, all settings and the
 changes to PS2Recomp are in [docs/developer-notes.md](docs/developer-notes.md).
 
 ## Licence
