@@ -15,7 +15,8 @@ project is not made, approved or supported by Square Enix or Sony.
 
 ## What you need
 
-- **Your own US disc** of the game (SLUS-21419) as an uncompressed `.iso` file. Other regions do not work.
+- **Your own US disc** of the game (SLUS-21419) as an uncompressed `.iso` file. Other regions do not work yet:
+  **support for other regions is coming soon**, starting with the European (PAL) disc, then the Japanese ones.
 - **Windows 10 (version 1803 or later) or 11**, 64-bit.
 - **A processor with AVX2** (most made since 2013), better with 4 threads or more.
 - **A DirectX 11 graphics card**, better with 2 GB of its own memory or more.
@@ -113,15 +114,14 @@ everyone and what each did.
 
 ## Current state
 
-*Last update: 2026-12-14 (stop 83).* 0.1.2: players can choose to send logs to the developer. Chapters 1 and 2 play
-through. 0.1.3, with small fixes for game launchers (Quiver Launcher, RecompLauncher), is out (pre-release, with a zip for RecompLauncher). Stop 82 (not released yet): the logs players send now say how the port was installed, the
-screen's refresh rate and how many fields a second the PC showed, and "errors only" logs of a crash, freeze or forced close
-carry the PC lines and the last lines of the log. The 5-6 s "stall" those logs showed at the SQUARE ENIX logo was the game's own logo hold, wrongly reported by the
-port's watchdog; it no longer is (not released yet). Also not released yet: the first build no longer needs Windows' tar.exe (a trimmed Windows 10 had none) and waits out a
-virus scanner holding the newly unpacked tools. Stop 83 (not released yet): the Controls tab can show a laptop keyboard
-and a trackpad (picked by itself on a PC with a battery and a touchpad), and Ctrl+M opens the menu on keyboards without
-Insert (Ctrl+1, 7 and 0 stand for F1, F7 and F10). Next: the launcher submissions. Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source, all settings and the
-changes to PS2Recomp are in [docs/developer-notes.md](docs/developer-notes.md).
+*Last update: 2026-12-14 (stop 83, 0.1.4).* Chapters 1 and 2 play through. **0.1.4** (pre-release) brings the fixes made
+since 0.1.3: the logs players choose to send say more (how the port was installed, the screen's refresh rate, fields a
+second, and the last log lines after a crash or freeze); the 5-6 s "stall" logged at the SQUARE ENIX logo is gone (it
+was the game's own logo hold); the first build no longer needs Windows' tar.exe and waits out a virus scanner; and the
+Controls tab can show a laptop keyboard and trackpad, with Ctrl+M opening the menu on keyboards without Insert (Ctrl+1,
+7 and 0 stand for F1, F7 and F10). **Next: other regions** ([plan](docs/plans/other-regions.md)), the European disc
+first: it already recompiles. Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source,
+all settings and the changes to PS2Recomp are in [docs/developer-notes.md](docs/developer-notes.md).
 
 ## Licence
 
