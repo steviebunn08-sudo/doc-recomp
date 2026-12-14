@@ -77,6 +77,7 @@
 #include "log_sender.h"
 #include "steam_shortcut.h"
 #include "themed_box.h"
+#include "unpack.h"
 #include "update_check.h"
 
 namespace fs = std::filesystem;
@@ -763,6 +764,31 @@ namespace
         }
     }
 
+    // Windows' own tar.exe, else a bsdtar on PATH (GNU tar, as in Git's usr\bin, reads C:\... as a remote host), else
+    // empty. DOC_TEST_NO_TAR=1 pretends there is none, to test the launcher's own unpacker.
+    fs::path findTar()
+    {
+        wchar_t flag[8]{};
+        if (GetEnvironmentVariableW(L"DOC_TEST_NO_TAR", flag, DWORD(std::size(flag))) && flag[0] == L'1')
+            return {};
+        std::error_code ec;
+        wchar_t sys[MAX_PATH]{};
+        GetSystemDirectoryW(sys, MAX_PATH);
+        const fs::path own = fs::path(sys) / L"tar.exe";
+        if (fs::exists(own, ec))
+            return own;
+        wchar_t found[MAX_PATH * 2]{};
+        if (!SearchPathW(nullptr, L"tar.exe", nullptr, DWORD(std::size(found)), found, nullptr))
+            return {};
+        bool bsd = false;
+        std::string ignored;
+        runTool(found, {L"--version"}, fs::path(found).parent_path(),
+                [&](const std::string &l) { bsd = bsd || l.find("bsdtar") != std::string::npos; }, ignored, false);
+        if (!bsd)
+            logLine("The tar.exe on PATH is not bsdtar; not used");
+        return bsd ? fs::path(found) : fs::path();
+    }
+
     bool fetchTool(const Tool &t, double base, double share, std::string &err)
     {
         const fs::path dir = toolsDir() / t.name;
@@ -828,16 +854,29 @@ namespace
         fs::remove_all(dir, ec);
         fs::remove_all(unpack, ec);
         fs::create_directories(unpack, ec);
-        wchar_t sys[MAX_PATH]{};
-        GetSystemDirectoryW(sys, MAX_PATH);
-        const fs::path tar = fs::path(sys) / L"tar.exe"; // Windows 10 1803 and later
-        if (!fs::exists(tar, ec))
+        // Windows' tar.exe (Windows 10 1803 and later) is the fastest; a trimmed Windows may lack it (a 0.1.3 player
+        // log), so then a tar on PATH, then the launcher's own unpacker.
+        const fs::path tar = findTar();
+        bool unpacked = false;
+        if (!tar.empty())
         {
-            err = "This Windows has no tar.exe (Windows 10 version 1803 or later has it), needed to unpack the tools.";
-            return false;
+            unpacked = runTool(tar, {L"-xf", archive.wstring(), L"-C", unpack.wstring()}, unpack,
+                               [&](const std::string &) { setFraction(base + share * 0.85); }, err, false);
+            if (!unpacked && err == "stopped")
+                return false;
+            if (!unpacked)
+            {
+                logLine("tar.exe failed (" + err + "); unpacking with the launcher's own unpacker");
+                fs::remove_all(unpack, ec);
+                fs::create_directories(unpack, ec);
+            }
         }
-        if (!runTool(tar, {L"-xf", archive.wstring(), L"-C", unpack.wstring()}, unpack,
-                     [&](const std::string &) { setFraction(base + share * 0.85); }, err, false))
+        else
+            logLine("No tar.exe on this PC; unpacking with the launcher's own unpacker");
+        if (!unpacked &&
+            !unpack::archive(
+                archive, unpack, [&](double f) { setFraction(base + share * (0.85 + 0.1 * f)); },
+                [] { return g_cancel.load(); }, err))
         {
             if (err != "stopped")
                 err = "Unpacking " + utf8(t.label) + " failed: " + err;
@@ -848,13 +887,12 @@ namespace
         for (const auto &e : fs::directory_iterator(unpack, ec))
             entries.push_back(e.path());
         const fs::path top = entries.size() == 1 && fs::is_directory(entries[0], ec) ? entries[0] : unpack;
-        fs::rename(top, dir, ec);
-        if (ec)
+        if (!unpack::moveFolder(top, dir, [](const std::string &l) { logLine(l); }, err))
         {
-            err = "Could not move " + utf8(t.name) + " into place: " + ec.message();
+            err = "Could not move " + utf8(t.name) + " into place: " + err;
             return false;
         }
-        fs::remove_all(unpack, ec);
+        unpack::removeTree(unpack); // what a scanner still holds goes at the end of stepTools or on a later start
         if (!fs::exists(dir / t.mustHave, ec))
         {
             err = utf8(t.label) + " unpacked without " + utf8(t.mustHave);
@@ -879,6 +917,9 @@ namespace
         fs::remove_all(toolsDir() / L"downloads", ec);
         if (ec)
             logLine("Could not delete tools/downloads yet (" + ec.message() + "); it is deleted on a later start.");
+        for (const auto &e : fs::directory_iterator(toolsDir(), ec)) // left by a copy instead of a move
+            if (e.path().extension() == L".unpack" && !unpack::removeTree(e.path()))
+                logLine("Could not delete " + utf8(e.path().filename().wstring()) + " yet; it is deleted on a later start.");
         return true;
     }
 

@@ -12,6 +12,10 @@ Built on this PC into doc_recomp.exe
                                                     Apache-2.0 with LLVM exception; mingw-w64: ZPL / public domain
   Kenney's Input Prompts 1.5A (src\assets\input-prompts) ..... CC0              Kenney-Input-Prompts-CC0.txt
 
+DoC Recomp.exe: the launcher (DoC Recomp, GPL-3.0) with
+  miniz 3.0.2 (Rich Geldreich, RAD Game Tools, Valve Software), its unpacker for PCs without tar.exe:
+                                                              MIT              miniz-MIT.txt
+
 prebuilt\pcsx2gs\pcsx2gs.dll: PCSX2's hardware GS
   PS2Recomp-Fixer (She39) .................................... GPL-3.0          PS2Recomp-Fixer-GPL-3.0.txt, PS2Recomp-Fixer-THIRD_PARTY.md
   PCSX2 (the PCSX2 team) ..................................... GPL-3.0-or-later PCSX2-GPL-3.0.txt

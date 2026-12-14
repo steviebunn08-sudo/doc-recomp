@@ -421,6 +421,12 @@ namespace logs
         for (const std::wstring &g : game)
             for (const std::string &e : encodings(g))
                 replacePath(out, e, "<game folder>");
+        // Windows' own folder says nothing about the player, and taken as <folder> it swallowed what followed it on a
+        // command line ("> C:\Windows\system32\tar.exe -xf ..." lost its -xf).
+        wchar_t windows[MAX_PATH]{};
+        if (GetWindowsDirectoryW(windows, MAX_PATH))
+            for (const std::string &e : encodings(windows))
+                replacePath(out, e, "<windows>");
         out = withoutPaths(out);
         std::vector<std::wstring> names = p.names; // "Anna-PC" before "Anna"
         std::sort(names.begin(), names.end(), [](const std::wstring &a, const std::wstring &b) { return a.size() > b.size(); });

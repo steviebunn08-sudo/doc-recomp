@@ -338,6 +338,22 @@ Each stage is "done" when it has a checkable result, not just code.
   `installer/doc-recomp.iss`. **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
   installer; the revolver as Inno Setup's `WizardImageFile` (`installer_banner_*`) and the heads as its
   `WizardSmallImageFile` (`installer_small_*`), at 100 % and 250 %. All original art, made for the project.
+- **Done 2026-12-14: the build-tools step without tar.exe and past a virus scanner (from 0.1.3 player logs; not released
+  yet).** Two first builds stopped at "Getting the build tools": a Steam Deck on a trimmed Windows 10 (build 19045) had no
+  `System32\tar.exe`, and a laptop got "Could not move llvm-mingw into place: Access is denied" (a scanner or the search
+  indexer holding the newly unpacked files; a later Try again worked). Now `launcher/unpack.cpp`: the launcher tries
+  Windows' tar, then a bsdtar on PATH (GNU tar, as in Git's `usr\bin`, is skipped: it reads `C:\...` as a remote host),
+  then unpacks in-process with miniz 3.0.2 (MIT, `launcher/third_party/miniz`, in `installer/THIRD_PARTY.txt`) and a small
+  tar reader for the Python `.tar.gz`; long paths go through `\\?\`. The move retries for about 12 s, then copies and
+  deletes what it can (left-over `*.unpack` folders go at the end of the step or a later start), and if a file cannot even
+  be read it says a scanner or Windows Search holds the files and to try again or add the folder to the exclusions. The
+  build log's tar line kept its `-xf` (the Windows folder is `<windows>` now instead of a `<folder>` that ran on to the next
+  quote). `DOC_TEST_NO_TAR=1` skips tar, for tests; `unpack_test.exe` unpacks one archive or moves a folder while it holds
+  a file. **Checked:** all four archives unpacked in-process match Windows' tar file for file (8032, 9483, 1 and 3378
+  files; 14, 16, 0 and 6 s against 2-4 s for tar); a fresh folder built the game with `DOC_TEST_NO_TAR=1` (tools 29 s,
+  built in 2:50); a move with a file held 3 s waited and renamed, held throughout copied (one held file left, deleted
+  later), locked against reading failed with the message; `log_report_test` all right. **Not checked:** a real Windows
+  without tar, a real scanner.
 - **Done 2026-12-11 (stop 81): ready for Quiver Launcher and RecompLauncher; nothing is sent yet.** The rules of both, what
   fits, and the finished text for every field are in [plans/launcher-submissions.md](plans/launcher-submissions.md);
   Armored Wheels sends the forms. Quiver runs our installer as it is, pre-release or not. RecompLauncher never runs

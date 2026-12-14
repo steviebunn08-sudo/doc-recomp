@@ -1,5 +1,7 @@
 // Checks of log_report.cpp: built with the launcher (target log_report_test), run by hand. Prints what is wrong;
 // exit code 0: all right. With two arguments it cleans a real log instead: log_report_test <last-run.log> <install folder>
+#include <windows.h>
+
 #include "log_report.h"
 
 #include <cstdio>
@@ -55,6 +57,15 @@ int main(int argc, char **argv)
     CHECK(cleaned("\\Users\\somebody\\x|") == "<folder>|");
     CHECK(cleaned("file:///C:/secret/x") == "file:///<folder>" || !has(cleaned("file:///C:/secret/x"), "secret"));
     CHECK(cleaned("\\\\?\\C:\\secret\\x") == "\\\\?\\<folder>");
+    { // a tool's command line keeps its switches (0.1.3 logs showed "> <folder><game folder>\\tools...")
+        wchar_t win[MAX_PATH]{};
+        GetWindowsDirectoryW(win, MAX_PATH);
+        std::string w;
+        for (const wchar_t *c = win; *c; ++c)
+            w += char(*c);
+        CHECK(cleaned("> " + w + "\\system32\\tar.exe -xf \"C:\\Users\\Anna M\xC3\xBCller\\AppData\\Local\\Programs\\DoC Recomp\\tools\\a.zip\" -C x") ==
+              "> <windows>\\system32\\tar.exe -xf \"<game folder>\\tools\\a.zip\" -C x");
+    }
     CHECK(cleaned("hi anna, on ANNA-PC: Annalena stays") == "hi <name>, on <name>: Annalena stays");
     CHECK(cleaned("cdrom0:\\SLUS_214.19;1 and https://github.com/a/b \\\\.\\DISPLAY2") == "cdrom0:\\SLUS_214.19;1 and https://github.com/a/b \\\\.\\DISPLAY2");
     {

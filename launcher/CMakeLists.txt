@@ -3,7 +3,7 @@
 # Built here with MSVC and shipped prebuilt in the payload (scripts\make_payload.ps1):
 #   cmake -S launcher -B out/launcher -A x64 && cmake --build out/launcher --config Release
 cmake_minimum_required(VERSION 3.21)
-project(doc_launcher CXX RC)
+project(doc_launcher C CXX RC)
 # The port's version, one place for the launcher, the installer and the payload (stop 79).
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
 file(STRINGS ../VERSION DOC_VERSION LIMIT_COUNT 1)
@@ -27,7 +27,9 @@ add_executable(doc_launcher WIN32
     log_report.cpp
     log_sender.cpp
     steam_shortcut.cpp
+    unpack.cpp
     update_check.cpp
+    third_party/miniz/miniz.c
     ../runtime/iso9660.cpp
     doc_launcher.rc)
 set_target_properties(doc_launcher PROPERTIES OUTPUT_NAME "DoC Recomp")
@@ -42,3 +44,10 @@ target_link_libraries(doc_launcher PRIVATE comctl32 comdlg32 shell32 winhttp bcr
 add_executable(log_report_test log_report_test.cpp log_report.cpp)
 target_compile_definitions(log_report_test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(log_report_test PRIVATE /utf-8 /W3)
+
+# The launcher's own unpacker and folder move (0.1.4): out/launcher/Release/unpack_test.exe
+#   unpack_test unpack <archive> <folder>   |   unpack_test move <from> <to> [hold|lock] [seconds]
+add_executable(unpack_test unpack_test.cpp unpack.cpp third_party/miniz/miniz.c)
+target_compile_definitions(unpack_test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(unpack_test PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8 /W3>)
+set_source_files_properties(third_party/miniz/miniz.c PROPERTIES COMPILE_OPTIONS /wd4005) # WIN32_LEAN_AND_MEAN twice
