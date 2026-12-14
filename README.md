@@ -54,9 +54,11 @@ From version 0.1.2 on, the launcher can send logs to the developer, which helps 
 nothing unless you say yes.** You choose one of four:
 
 1. **Do not send anything.**
-2. **Errors only, no PC details:** the port's version and the error lines.
+2. **Errors only:** the port's version and the error lines. After a crash, a freeze or a forced close also your Windows
+   version, processor, graphics card, screen rate and the game's speed, and the log's last 40 lines (from 0.1.4; if you chose this before,
+   nothing more is sent until you pick it again).
 3. **Only when it goes wrong** (a crash, a freeze, a failed build): the log, the port's version and settings, your Windows
-   version, processor and graphics card.
+   version, processor, graphics card and screen rate, and how the port was installed.
 4. **After every session:** the same, also when all went well.
 
 Change it at any time with "Logs" in the settings window, or Insert > Report in the game. Your user name and folder names
@@ -111,9 +113,12 @@ everyone and what each did.
 
 ## Current state
 
-*Last update: 2026-12-14.* 0.1.2: players can choose to send logs to the developer. Chapters 1 and 2 play
-through. 0.1.3, with small fixes for game launchers (Quiver Launcher, RecompLauncher), is out (pre-release, with a zip for RecompLauncher). Not released yet: the first build no longer needs Windows'
-tar.exe (a trimmed Windows 10 had none) and waits out a virus scanner holding the newly unpacked tools. Next: the launcher submissions. Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source, all settings and the
+*Last update: 2026-12-14 (stop 82).* 0.1.2: players can choose to send logs to the developer. Chapters 1 and 2 play
+through. 0.1.3, with small fixes for game launchers (Quiver Launcher, RecompLauncher), is out (pre-release, with a zip for RecompLauncher). Stop 82 (not released yet): the logs players send now say how the port was installed, the
+screen's refresh rate and how many fields a second the PC showed, and "errors only" logs of a crash, freeze or forced close
+carry the PC lines and the last lines of the log. The 5-6 s "stall" those logs showed at the SQUARE ENIX logo was the game's own logo hold, wrongly reported by the
+port's watchdog; it no longer is (not released yet). Also not released yet: the first build no longer needs Windows' tar.exe (a trimmed Windows 10 had none) and waits out a
+virus scanner holding the newly unpacked tools. Next: the launcher submissions. Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source, all settings and the
 changes to PS2Recomp are in [docs/developer-notes.md](docs/developer-notes.md).
 
 ## Licence

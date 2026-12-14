@@ -251,6 +251,7 @@ namespace
         bool mute = false;                  // stop 66
         bool replay = true;                 // stop 68: the bug-report replay (the last 5 s kept in memory)
         std::string sendLogs;               // stop 80: off / errors / problems / always; empty = not asked yet
+        std::string sendLogsWording;        // stop 82: "2" once chosen with the words of launcher/log_sender.cpp's stop 82
         std::string upscaler;               // stop 50: video2x.exe, empty = found by itself
         std::string upscaleModel = "fast"; // stop 50: fast (realesr-animevideov3, the default: playtester saw no difference) / detail (realesrgan-plus, ~18x slower)
         std::string iso;                    // the disc image (UTF-8 path); one on the command line is shown first
@@ -314,6 +315,7 @@ namespace
             else if (k == "mute") s.mute = on;
             else if (k == "replay") s.replay = on;
             else if (k == "send_logs") s.sendLogs = v;
+            else if (k == "send_logs_wording") s.sendLogsWording = v;
             else if (k == "upscaler") s.upscaler = v;
             else if (k == "upscale_model") s.upscaleModel = v == "detail" ? "detail" : "fast";
             else if (k == "iso") s.iso = v;
@@ -357,6 +359,7 @@ namespace
             << "mute=" << (s.mute ? 1 : 0) << "\n"
             << "replay=" << (s.replay ? 1 : 0) << "\n"
             << "send_logs=" << s.sendLogs << "\n"
+            << (s.sendLogsWording.empty() ? std::string() : "send_logs_wording=" + s.sendLogsWording + "\n")
             << "upscaler=" << s.upscaler << "\n"
             << "upscale_model=" << s.upscaleModel << "\n"
             << "iso=" << s.iso << "\n"
@@ -1620,7 +1623,7 @@ void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &m)
     s.mute = m.mute;
     s.replay = m.replay;
     if (m.canSendLogs && m.sendLogs != sendLogsIndex(s))
-        s.sendLogs = kSendLogs[std::clamp(m.sendLogs, 0, 3)];
+        s.sendLogs = kSendLogs[std::clamp(m.sendLogs, 0, 3)], s.sendLogsWording = "2";
     const std::vector<Monitor> list = monitors();
     s.monitor = (m.screen > 0 && static_cast<size_t>(m.screen) < list.size()) ? utf8(list[static_cast<size_t>(m.screen)].device) : "";
     s.resolution = utf8(kResolutions[(m.resolution >= 0 && m.resolution < kResolutionCount) ? m.resolution : 0][0]);

@@ -26,7 +26,7 @@ namespace
     constexpr auto kKeep = std::chrono::hours(24 * 30); // as long as the mailbox keeps them
 
     fs::path g_game;
-    std::string g_version;
+    std::string g_version, g_install;
     std::thread g_sending;
 
     std::wstring wide(const std::string &s)
@@ -83,16 +83,31 @@ namespace
         return logs::Choice::NotAsked;
     }
 
+    // Stop 82: send_logs_wording=2: the choice was made with the words that say "errors" sends the PC lines after a
+    // crash, a freeze or a forced close. Without it a player who chose "errors" was promised no PC details.
+    constexpr const char *kWording = "send_logs_wording=2";
+    bool toldOfStop82()
+    {
+        std::istringstream in(readLog(settingsPath()));
+        std::string line;
+        while (std::getline(in, line))
+            if (line.rfind(kWording, 0) == 0)
+                return true;
+        return false;
+    }
+
     void writeChoice(logs::Choice c)
     {
         std::istringstream in(readLog(settingsPath()));
-        const std::string mine = std::string("send_logs=") + logs::nameOf(c);
+        const std::string mine = std::string("send_logs=") + logs::nameOf(c) + "\r\n" + kWording;
         std::string out, line;
         bool done = false;
         while (std::getline(in, line))
         {
             if (!line.empty() && line.back() == '\r')
                 line.pop_back();
+            if (line.rfind("send_logs_wording=", 0) == 0)
+                continue;
             if (line.rfind("send_logs=", 0) == 0)
             {
                 if (done)
@@ -189,6 +204,25 @@ namespace
             else if (i.what == L"Graphics")
                 pc.graphics = utf8(i.found);
         }
+        pc.install = g_install;
+        // The screen the game opens on: settings.ini monitor= (\\.\DISPLAY2), or the main one. The rate only: no names.
+        std::string monitor;
+        std::istringstream in(readLog(settingsPath()));
+        for (std::string line; std::getline(in, line);)
+            if (line.rfind("monitor=", 0) == 0)
+            {
+                monitor = line.substr(8);
+                while (!monitor.empty() && (monitor.back() == '\r' || monitor.back() == ' '))
+                    monitor.pop_back();
+            }
+        DEVMODEW mode{};
+        mode.dmSize = sizeof(mode);
+        const std::wstring device = wide(monitor);
+        bool chosen = !device.empty() && EnumDisplaySettingsW(device.c_str(), ENUM_CURRENT_SETTINGS, &mode);
+        if (!chosen && !EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode))
+            mode.dmDisplayFrequency = 0;
+        if (mode.dmDisplayFrequency > 1)
+            pc.display = std::to_string(mode.dmDisplayFrequency) + " Hz (" + (chosen ? "chosen screen" : "main screen") + ")";
         return pc;
     }
 
@@ -321,10 +355,12 @@ namespace
     };
     const Row kRows[] = {
         {logs::Choice::Off, L"Do not send anything", L"Nothing leaves this PC."},
-        {logs::Choice::Errors, L"Errors only, no PC details", L"The port's version and the error lines, when there are any."},
+        {logs::Choice::Errors, L"Errors only", L"The port's version and the error lines, when there are any. After a crash, "
+         L"a freeze or a forced close also your Windows version, processor, graphics card, screen rate and the game's "
+         L"speed, and the log's last 40 lines."},
         {logs::Choice::Problems, L"Only when it goes wrong",
-         L"After a crash, a freeze or a failed build: the log, the port's version and settings, and your Windows version, "
-         L"processor and graphics card."},
+         L"After a crash, a freeze or a failed build: the log, the port's version and settings, your Windows version, "
+         L"processor, graphics card and screen rate, and how the port was installed."},
         {logs::Choice::Always, L"After every session", L"The same, also when all went well."},
     };
 
@@ -633,10 +669,11 @@ namespace
 
 namespace logs
 {
-    void setUp(const fs::path &gameFolder, const char *version)
+    void setUp(const fs::path &gameFolder, const char *version, const std::string &install)
     {
         g_game = gameFolder;
         g_version = version;
+        g_install = install;
     }
 
     bool available() { return !mailbox().empty(); }
@@ -654,7 +691,7 @@ namespace logs
         if (!available())
             return;
         const Choice now = readChoice(), c = ::runWindow(now == Choice::NotAsked ? Choice::Off : now, false);
-        if (c != Choice::NotAsked && c != now)
+        if (c != Choice::NotAsked && (c != now || !toldOfStop82())) // OK on the new words counts as a choice
             writeChoice(c);
     }
 
@@ -681,6 +718,7 @@ namespace logs
             return;
         s.settings = readLog(settingsPath());
         s.pc = thisPc();
+        s.errorsAsBefore = !toldOfStop82();
         send(sessionLog(c, s, privateOf(s.settings, s.pc)));
     }
 

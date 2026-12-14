@@ -544,6 +544,31 @@ namespace dodpcsx2
                 windowStart = now;
             }
         }
+        {
+            // Stop 82: fields shown per second, once a minute, for the logs players send (launcher/log_report.cpp sums
+            // them up): a slow graphics card shows as fewer than 60.
+            using clock = std::chrono::steady_clock;
+            static clock::time_point second = clock::now(), minute = second;
+            static uint32_t inSecond = 0, inMinute = 0, minutes = 0;
+            static double slowest = 1e9;
+            ++inSecond;
+            ++inMinute;
+            const clock::time_point now = clock::now();
+            if (const double s = std::chrono::duration<double>(now - second).count(); s >= 1.0)
+            {
+                slowest = std::min(slowest, inSecond / s);
+                inSecond = 0;
+                second = now;
+            }
+            if (const double m = std::chrono::duration<double>(now - minute).count(); m >= 60.0)
+            {
+                std::fprintf(stderr, "[fields] minute %u: %.1f fields/s, slowest second %.0f\n", ++minutes, inMinute / m,
+                             slowest > 1e8 ? inMinute / m : slowest);
+                inMinute = 0;
+                slowest = 1e9;
+                minute = now;
+            }
+        }
         if (fields == 60u || fields % 3600u == 0u)
             std::fprintf(stderr, "[pcsx2-gs] %llu fields, GIF MB path1 %.1f path2 %.1f path3 %.1f\n",
                          static_cast<unsigned long long>(fields), g_gifBytes[1] / 1048576.0, g_gifBytes[2] / 1048576.0,

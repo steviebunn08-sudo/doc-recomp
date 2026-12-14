@@ -669,9 +669,12 @@ namespace
     // Stop 80: which logs the launcher sends by itself after the game (launcher/log_sender.cpp); settings.ini send_logs=.
     const char *const kHelpSendLogs =
         "What the launcher may send to the developer, by itself over the internet, after the game has closed.\n\n"
-        "Nothing: no log leaves this PC.\n\nErrors only: the port's version and the error lines, when there are any.\n\n"
+        "Nothing: no log leaves this PC.\n\nErrors only: the port's version and the error lines, when there are any. "
+        "After a crash, a freeze or a forced close also your Windows version, processor, graphics card, screen rate and "
+        "the game's speed, and the log's last 40 lines.\n\n"
         "Only when it goes wrong: after a crash, a freeze or a failed build, the log, the port's version and settings, "
-        "and your Windows version, processor and graphics card.\n\nAfter every session: the same, also when all went "
+        "your Windows version, processor, graphics card and screen rate, and how the port was installed.\n\n"
+        "After every session: the same, also when all went "
         "well.\n\nNever your user name, folder names, saves, pictures or anything of the game. Deleted after 30 days. "
         "The settings window before the game (Logs) shows what is sent and can delete it.";
 
@@ -681,7 +684,7 @@ namespace
             return;
         ui->spacing();
         ui->separator_text("Logs sent by themselves");
-        static const char *const choices[] = {"Do not send anything", "Errors only, no PC details", "Only when it goes wrong",
+        static const char *const choices[] = {"Do not send anything", "Errors only", "Only when it goes wrong",
                                               "After every session"};
         v.sendLogs = std::clamp(v.sendLogs, 0, 3);
         choose(ui, "Send logs", v.sendLogs, choices, 4, kHelpSendLogs);

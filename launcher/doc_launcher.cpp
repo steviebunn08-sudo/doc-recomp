@@ -1337,6 +1337,15 @@ namespace
         return n && n < std::size(v) && std::wstring(v) == L"1" ? L"RecompLauncher" : nullptr;
     }
 
+    // For the logs a player sends (stop 82): how this copy came. The installer leaves its uninstaller in the folder.
+    std::string installKind()
+    {
+        std::error_code ec;
+        if (const wchar_t *by = managedBy())
+            return by[0] == L'Q' ? "Quiver Launcher" : "RecompLauncher";
+        return fs::exists(g_app / L"unins000.exe", ec) ? "installer" : "zip";
+    }
+
     // Once a day: the last question's time, in seconds. A clock set back asks again.
     bool checkedToday()
     {
@@ -1928,7 +1937,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&icc);
 
-    logs::setUp(g_app, kVersion);
+    logs::setUp(g_app, kVersion, installKind());
     if (hasArg(L"--check"))
         return hardwareCheckOnly();
     if (hasArg(L"--add-to-steam") || hasArg(L"--remove-from-steam"))

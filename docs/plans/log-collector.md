@@ -75,6 +75,18 @@ name and the PC's name go wherever they stand as a word. Not sent at all: the li
 the compiler quotes, the disc, texture, upscaler and screen lines of `settings.ini`, and the game's own controls table.
 "Errors only" also loses the names of the processor, the graphics card and other programs' files.
 
+**Stop 82 (2026-12-14), after the first ten player logs:** two "closed by force, ended with 1067" logs under "errors" had
+nothing to go on, and a Vega 8 log could not say whether vsync or the card was the cost. Now:
+- every log with PC lines also has `display:` (the refresh rate of the screen the game opens on, settings `monitor=` or
+  the main one), `install:` (installer / RecompLauncher / Quiver Launcher / zip) and `fields per second:` (average, worst
+  minute, slowest second, from the runtime's `[fields] minute N` line, `runtime/pcsx2gs/dod_pcsx2_gs.cpp`);
+- "errors" after a crash, a freeze or a forced close also has the PC lines and the log's last 40 lines (other programs'
+  files still go). A good session with error lines stays as before.
+- "errors" chosen before this, when it said "no PC details", stays as before: the window writes `send_logs_wording=2`
+  with each choice (the settings window and the Insert menu keep it), and without it nothing more is sent. Pressing OK in
+  the window on the new words counts as choosing again.
+- `log_report_test --samples` prints one log of each kind to read by eye.
+
 ## Steps
 
 1. Plan (this page).

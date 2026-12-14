@@ -10,9 +10,12 @@ no. You choose one of four:
 | Your choice | What is sent | When |
 |---|---|---|
 | **Do not send anything** | nothing | never |
-| **Errors only, no PC details** | the port's version, how the game ended, and the error lines of the log | after the game closes, only if there were errors; after a failed build |
-| **Only when it goes wrong** | the log, the port's version and settings, your Windows version, processor and graphics card | after a crash, a freeze, a game closed by force, or a failed build |
+| **Errors only** | the port's version, how the game ended, and the error lines of the log; after a crash, a freeze or a game closed by force also your Windows version, processor, graphics card, screen refresh rate, how many pictures a second the game showed, and the log's last 40 lines | after the game closes, only if there were errors; after a failed build |
+| **Only when it goes wrong** | the log, the port's version and settings, your Windows version, processor, graphics card and screen refresh rate, how many pictures a second the game showed, and how the port was installed (installer, zip, or a game launcher) | after a crash, a freeze, a game closed by force, or a failed build |
 | **After every session** | the same | every time the game closes; after a failed build |
+
+If you chose "Errors only" before 0.1.4, when it promised no PC details, your logs stay as they were until you pick a
+choice again in that window.
 
 **Change it at any time:** the "Logs" button in the settings window, or **Insert > Report > Send logs** in the game. It counts
 at once.

@@ -13,7 +13,8 @@
 
 namespace logs
 {
-    void setUp(const std::filesystem::path &gameFolder, const char *version);
+    // install: how this copy came, for the logs (stop 82): "installer", "RecompLauncher", "Quiver Launcher" or "zip".
+    void setUp(const std::filesystem::path &gameFolder, const char *version, const std::string &install);
     bool available(); // there is a mailbox to send to
 
     // The window with the four choices. first: the question at the first start; closing it then means "do not send".

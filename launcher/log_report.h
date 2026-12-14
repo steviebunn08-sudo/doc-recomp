@@ -12,7 +12,8 @@ namespace logs
     {
         NotAsked = -1,
         Off,
-        Errors,   // only the version and the error lines, when there are any
+        Errors,   // the version and the error lines, when there are any; after a crash, a freeze or a forced close also
+                  // the PC lines and the log's last lines (stop 82)
         Problems, // a crash, a freeze, a failed build: the log, the version, this PC's Windows, processor, graphics card
         Always    // the same after every session
     };
@@ -32,6 +33,8 @@ namespace logs
     struct Pc
     {
         std::string windows, processor, graphics;
+        std::string install; // stop 82: "installer", "RecompLauncher", "Quiver Launcher" or "zip"
+        std::string display; // the game's screen's refresh rate: "60 Hz (main screen)"
     };
 
     struct Session
@@ -40,6 +43,8 @@ namespace logs
         unsigned long exitCode = 0;
         std::string version, settings; // settings.ini's text
         Pc pc;
+        // "errors" chosen before stop 82, when it promised no PC details: those logs stay as they were.
+        bool errorsAsBefore = false;
     };
 
     // "crash", "freeze", "closed by force", "error", "session", or "" when the player only looked at the settings

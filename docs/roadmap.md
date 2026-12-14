@@ -354,6 +354,34 @@ Each stage is "done" when it has a checkable result, not just code.
   built in 2:50); a move with a file held 3 s waited and renamed, held throughout copied (one held file left, deleted
   later), locked against reading failed with the message; `log_report_test` all right. **Not checked:** a real Windows
   without tar, a real scanner.
+- **Done 2026-12-14 (stop 82, boot "stall"): no false stall report at the SQUARE ENIX logo (not released yet).** Three of
+  four sessions of one player's 0.1.3 logs had `[stall] no runnable EE thread for 5.0s` at boot (threads 1 and 3 in
+  `wait=external(rpc/dma)`), right after `[kbm] keyboard and mouse found (a click)`, so a click before the game's USB
+  set-up looked to blame. It is not: the playtester's own logs from 2026-12-10 and a run here with no click at all have it
+  too, and the game never stops. The logo loop (thread 3, 0x2439B8) draws a pass, sleeps `DelayThread(14400)` and waits
+  for VSync, for 480 passes (about 8 s with the fades; state word 0x46A53C goes 1 -> 4, never 3, so it always runs to
+  the end); the main thread polls that word with `DelayThread(12800)` (0x2454E8). Pictures every 30 fields show the logo
+  fading in, holding and fading out on time, VBlanks and GIF packets go on at 60 a second, and both threads call
+  DelayThread dozens of times a second throughout. The watchdog looks every 500 ms and each look found both asleep in a
+  delay, so it called the hold a stall; the `[kbm] answering` line simply comes next, when the game sets up its input
+  after the logo. **Fix:** `runtime/delay_thread.cpp` counts DelayThread calls and `runtime/stall_watchdog.cpp` takes a
+  call since its last look as progress; the label `external(rpc/dma)` is now `external(delay/movie)` (DelayThread and
+  MPEG waits are its only users). **Checked:** a boot with no input and one with keyboard and mouse plugged in from the
+  start (`PS2TK_KBM=on`, the state a click during the logos makes) log no `[stall]` and reach the opening movie. **Not
+  checked:** a real click during the logos (a background click does not reach the port's foreground check), and the
+  logo's length in PCSX2 (no recording starts at boot; the loop's 480 passes are the game's own).
+- **Done 2026-12-14 (stop 82): the logs players send say more (not released yet).** The first ten player logs (read
+  2026-12-14, kept off the repo) left two "closed by force, ended with 1067" logs under "errors" with nothing to go on
+  (1067 is not from our code), and a low-end integrated GPU that logged a GS backlog every second with vsync on but not
+  with vsync fast/off, with no refresh rate to judge it by. Now every log with PC lines has `display:` (the refresh rate of
+  the game's screen), `install:` (installer / RecompLauncher / Quiver Launcher / zip) and `fields per second:` (average,
+  worst minute, slowest second, from a new once-a-minute `[fields]` line in `runtime/pcsx2gs/dod_pcsx2_gs.cpp`). "Errors
+  only" after a crash, a freeze or a forced close also sends the PC lines and the log's last 40 lines, still cleaned; its
+  label lost "no PC details", so a player who chose it before keeps the old log until they choose again
+  (`send_logs_wording=2`, kept by the settings window and the Insert menu). Plan note: [plans/log-collector.md](plans/log-collector.md).
+  **Checked:** `log_report_test` (new cases for each kind, the old "errors", the tail, the summary), one sample of each kind
+  read by eye (`log_report_test --samples`), launcher and the three runtime files compile. **Not checked:** a real game
+  session writing `[fields]` lines, the choice window's longer text on screen, and a log through the mailbox.
 - **Done 2026-12-11 (stop 81): ready for Quiver Launcher and RecompLauncher; nothing is sent yet.** The rules of both, what
   fits, and the finished text for every field are in [plans/launcher-submissions.md](plans/launcher-submissions.md);
   Armored Wheels sends the forms. Quiver runs our installer as it is, pre-release or not. RecompLauncher never runs

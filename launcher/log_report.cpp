@@ -13,6 +13,7 @@ namespace
 {
     constexpr size_t kMaxText = 200 * 1024; // the mailbox takes 256 KB
     constexpr size_t kMaxLine = 400;
+    constexpr size_t kTail = 40; // the log's last lines an "errors" log keeps after a crash, a freeze or a forced close
 
     std::string encode(const std::wstring &w, UINT codePage)
     {
@@ -373,7 +374,38 @@ namespace
 
     std::string pcLines(const logs::Pc &pc)
     {
-        return "windows: " + pc.windows + "\nprocessor: " + pc.processor + "\ngraphics: " + pc.graphics + "\n";
+        std::string out = "windows: " + pc.windows + "\nprocessor: " + pc.processor + "\ngraphics: " + pc.graphics + "\n";
+        if (!pc.display.empty())
+            out += "display: " + pc.display + "\n";
+        if (!pc.install.empty())
+            out += "install: " + pc.install + "\n";
+        return out;
+    }
+
+    // Stop 82: the runtime's "[fields] minute 3: 59.9 fields/s, slowest second 41" lines in one: how many of the 60
+    // fields a second this PC showed.
+    std::string fieldsLine(const std::vector<std::string> &lines)
+    {
+        int minutes = 0;
+        double sum = 0, worstMinute = 1e9, slowest = 1e9;
+        for (const std::string &l : lines)
+        {
+            unsigned n = 0;
+            double rate = 0, second = 0;
+            if (!starts(l, "[fields] minute ") ||
+                std::sscanf(l.c_str(), "[fields] minute %u: %lf fields/s, slowest second %lf", &n, &rate, &second) != 3)
+                continue;
+            ++minutes;
+            sum += rate;
+            worstMinute = std::min(worstMinute, rate);
+            slowest = std::min(slowest, second);
+        }
+        if (!minutes)
+            return "fields per second: (no full minute logged)\n";
+        char out[160];
+        std::snprintf(out, sizeof(out), "fields per second: %.1f on average over %d minute%s, worst minute %.1f, slowest second %.0f\n",
+                      sum / minutes, minutes, minutes == 1 ? "" : "s", worstMinute, slowest);
+        return out;
     }
 
     std::string withoutParts(std::string text, const logs::Private &p)
@@ -485,11 +517,22 @@ namespace logs
                     errors.push_back(withoutOtherFiles(lines[i]));
             if (!wrong && errors.empty() && !example)
                 return {};
-            return finish(first, withoutParts("\n== Error lines ==\n" + (errors.empty() ? std::string("(none)\n") : join(fewer(errors))), p), p);
+            std::string text = "\n== Error lines ==\n" + (errors.empty() ? std::string("(none)\n") : join(fewer(errors)));
+            // Stop 82: a crash, a freeze or a forced close with "errors" chosen also says on what PC and how it ended:
+            // two "closed by force" logs said nothing else. Other programs' files still go.
+            if ((wrong || example) && !s.errorsAsBefore)
+            {
+                std::vector<std::string> tail;
+                for (size_t i = lines.size() > kTail ? lines.size() - kTail : 0; i < lines.size(); ++i)
+                    tail.push_back(withoutOtherFiles(lines[i]));
+                return finish(first, pcLines(s.pc) + fieldsLine(lines) + text + "\n== Last lines of the log ==\n" +
+                                         (tail.empty() ? std::string("(no log)\n") : join(tail)), p);
+            }
+            return finish(first, withoutParts(text, p), p);
         }
         if (c == Choice::Problems && !wrong && !example)
             return {};
-        const std::string text = pcLines(s.pc) + "\n== Settings ==\n" + settingsOf(s.settings) + "\n== Log ==\n" +
+        const std::string text = pcLines(s.pc) + fieldsLine(lines) + "\n== Settings ==\n" + settingsOf(s.settings) + "\n== Log ==\n" +
                 (lines.empty() ? std::string("(no log)\n") : join(fewer(lines)));
         return finish(first, text, p);
     }
