@@ -15,6 +15,9 @@
 std::atomic<bool> g_ps2tkMenuOpen{false};
 // Stop 80: counts what the game sends to be drawn (dod_pcsx2_gs.cpp), see watchDrawing.
 std::atomic<uint64_t> g_ps2tkDrawing{0};
+// Stop 82: counts DelayThread calls (delay_thread.cpp). A thread that polls with short DelayThreads (the boot logo
+// loop, the main thread waiting for it) is waiting at every look, but it is running: see the stall check below.
+extern std::atomic<uint64_t> g_ps2tkDelayCalls;
 
 namespace
 {
@@ -41,7 +44,7 @@ namespace
         case EeWaitReason::Semaphore: return "sema";
         case EeWaitReason::EventFlag: return "eventflag";
         case EeWaitReason::VSync: return "vsync";
-        case EeWaitReason::External: return "external(rpc/dma)";
+        case EeWaitReason::External: return "external(delay/movie)"; // DelayThread or an MPEG wait
         case EeWaitReason::Mpeg: return "mpeg";
         }
         return "?";
@@ -154,6 +157,7 @@ namespace doc_diag
                         const char *everyText = std::getenv("PS2TK_THREAD_DUMP");
                         const int every = everyText ? std::atoi(everyText) : 0;
                         clock::time_point lastTimed = clock::now();
+                        uint64_t lastDelays = 0;
                         for (;;)
                         {
                             std::this_thread::sleep_for(std::chrono::milliseconds(500));
@@ -190,8 +194,16 @@ namespace doc_diag
                                     std::fflush(stderr);
                                 }
                             }
+                            // Stop 82: a DelayThread since the last look is progress. The boot logo holds for 480
+                            // passes (about 8 s) with its thread and the main thread each in a short DelayThread
+                            // nearly all the time, so every look found no runnable thread and a 5-6 s "stall" was
+                            // reported at each boot, though the game ran on.
+                            const uint64_t delays = g_ps2tkDelayCalls.load(std::memory_order_relaxed);
+                            const bool delayed = delays != lastDelays;
+                            lastDelays = delays;
                             // Stop 49: the Insert menu holds the game on purpose (ingame_menu.cpp).
-                            if (s.threads.empty() || anyRunnable(s) || g_ps2tkMenuOpen.load(std::memory_order_relaxed))
+                            if (s.threads.empty() || anyRunnable(s) || delayed ||
+                                g_ps2tkMenuOpen.load(std::memory_order_relaxed))
                             {
                                 if (stalled && lastDump != clock::time_point{})
                                 {
