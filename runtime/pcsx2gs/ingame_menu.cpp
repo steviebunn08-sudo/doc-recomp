@@ -76,7 +76,10 @@ bool ps2tkTextureDumping();
 std::string ps2tkTextureDumpFolder();
 int ps2tkTextureDumpCount();
 struct Pcsx2GsUi;
-void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int padKind, const char *padName); // stop 53
+void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int padKind, const char *padName,
+                              bool laptop); // stop 53 (laptop: stop 83)
+bool ps2tkLooksLikeLaptop();               // controls_diagram.cpp (stop 83): a battery and a touchpad
+bool ps2tkPortKeyHeld(int vk);             // usb_hid_host.cpp (stop 83): a port key, or its Ctrl one
 int ps2tkMenuPadKind(char *name, int size); // ingame_menu_pad.cpp (stop 53)
 bool ps2tkControlsPopupOpen();             // controls_diagram.cpp (stop 56)
 bool ps2tkControlsTakeChanged();
@@ -336,6 +339,10 @@ namespace
     const char *const kHelpOpacity =
         "How solid this menu's backgrounds are: lower lets more of the game show through, 100% is solid. The text "
         "stays solid.\n\nLeft / Right or drag. Changes at once.";
+    const char *const kHelpPicture =
+        "Which keyboard the pictures below show: a desktop one, or a laptop one (no number pad, the Fn key, a "
+        "trackpad). Auto picks the laptop when this PC has a battery and a touchpad.\n\nOn a laptop, Ctrl+M opens this "
+        "menu (for keyboards without Insert) and Ctrl with 1, 7, 8 or 0 stands for F1, F7, F8 and F10.";
     const char *const kHelpControls =
         "The keyboard works as a PS2 controller; any Xbox, PlayStation or other controller works as the PS2 pad.\n\n"
         "With Keyboard and mouse on Auto, the game's own keys and mouse buttons are set in its Options > Config. "
@@ -844,8 +851,15 @@ namespace
                                  "A controller always works."
                                : "Off: the keyboard works as a PS2 controller (when no controller is plugged in); the "
                                  "game sees no keyboard or mouse.");
+            // Stop 83: the keyboard picture, a desktop one or a laptop one (no number pad, Fn, a trackpad).
+            static const char *const kPictures[2][3] = {{"Auto (desktop)", "Desktop", "Laptop"},
+                                                        {"Auto (laptop)", "Desktop", "Laptop"}};
+            const bool looksLaptop = ps2tkLooksLikeLaptop();
+            if (choose(ui, "Keyboard picture", v.keyboardPicture, kPictures[looksLaptop ? 1 : 0], 3, kHelpPicture))
+                std::fprintf(stderr, "[controls] keyboard picture: %s\n", kPictures[looksLaptop ? 1 : 0][v.keyboardPicture]);
+            const bool laptop = v.keyboardPicture == 2 || (v.keyboardPicture == 0 && looksLaptop);
             ui->spacing();
-            ps2tkDrawControlsDiagram(ui, v.kbm != 0, g_compactNow, g_padKind, g_padName);
+            ps2tkDrawControlsDiagram(ui, v.kbm != 0, g_compactNow, g_padKind, g_padName, laptop);
             if (ps2tkControlsTakeChanged())
                 g_dirty = true;
             return;
@@ -1023,7 +1037,8 @@ namespace
         GetWindowThreadProcessId(GetForegroundWindow(), &pid);
         return pid == GetCurrentProcessId();
     }
-    bool held(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+    // Stop 83: Insert, or Ctrl+M (laptops without an Insert key, usb_hid_host.cpp).
+    bool held(int vk) { return vk == VK_INSERT ? ps2tkPortKeyHeld(vk) : (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
     // Stop 54: the Xbox button on any XInput pad. XInput's documented XInputGetState leaves it out, so this is the
     // unnamed export 100 of xinput1_4.dll (XInputGetStateEx, as SDL reads it), which reports it as bit 0x0400.

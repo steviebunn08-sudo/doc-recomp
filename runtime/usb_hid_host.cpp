@@ -152,8 +152,18 @@ namespace
         {VK_DECIMAL, 0x63}, {VK_OEM_102, 0x64}, {VK_APPS, 0x65},
     };
 
+    // Stop 83: Ctrl with M, 1, 7, 8 or 0 is one of this port's laptop keys (ps2tkPortKeyHeld), so that key does not
+    // reach the game meanwhile (not with Alt as well: AltGr is Ctrl+Alt on many layouts).
+    bool portComboKey(int vk)
+    {
+        return (vk == 'M' || vk == '1' || vk == '7' || vk == '8' || vk == '0') && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 &&
+               (GetAsyncKeyState(VK_MENU) & 0x8000) == 0;
+    }
+
     inline bool down(int vk)
     {
+        if (portComboKey(vk))
+            return false;
         // Stop 66: Alt+Enter switches fullscreen (pcsx2gs_glue.cpp), so Enter does not reach the game while Alt is held.
         if (vk == VK_RETURN && (GetAsyncKeyState(VK_MENU) & 0x8000) != 0)
             return false;
@@ -175,6 +185,30 @@ namespace
                 return true;
         return false;
     }
+}
+
+// Stop 83: this port's own keys, or their laptop keys (many laptops put Insert and F1-F12 behind Fn, some have no
+// Insert): Ctrl+M this menu (Insert), Ctrl+1 stats (F1), Ctrl+7 bug replay (F7), Ctrl+8 frame capture (F8), Ctrl+0
+// screenshot (F10). 0 = none.
+int ps2tkPortKeyAlt(int vk)
+{
+    switch (vk)
+    {
+    case VK_INSERT: return 'M';
+    case VK_F1: return '1';
+    case VK_F7: return '7';
+    case VK_F8: return '8';
+    case VK_F10: return '0';
+    default: return 0;
+    }
+}
+// The key, or its Ctrl one, held now (any thread).
+bool ps2tkPortKeyHeld(int vk)
+{
+    if (GetAsyncKeyState(vk) & 0x8000)
+        return true;
+    const int alt = ps2tkPortKeyAlt(vk);
+    return alt && (GetAsyncKeyState(alt) & 0x8000) != 0 && portComboKey(alt);
 }
 
 // Stop 56: the USB usage this file sends for a Windows key code (0 = none), for the zoom hold (usb_hid.cpp).

@@ -15,6 +15,7 @@ struct Ps2tkMenuSettings
     int dofStrength = 50;               // stop 64: Custom's strength of the gameplay blur, 0..100 % of the game's
     bool glow = true;                   // stop 64: the game's glow around bright lights (remove_blur=2 turned it off)
     int kbm = 1;                        // stop 52: keyboard and mouse (the game's own USB support): 0 off, 1 auto
+    int keyboardPicture = 0;            // stop 83: the Controls tab's keyboard: 0 auto (a laptop is detected), 1 desktop, 2 laptop
     int antiAlias = 0;                  // stop 63: 0 off, 1 FXAA, 2 supersampling 2x, 3 supersampling 2x and FXAA
     int sharpen = 0;                    // stop 63: AMD CAS sharpening strength, 0 (off) .. 100
     int fov = 735;                      // stop 64: the normal camera's field of view, tenths of a degree (735 = the game's)

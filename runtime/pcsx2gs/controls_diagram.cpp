@@ -17,6 +17,11 @@
 // it opens a drop-down of actions that goes straight into the game's own settings (game_controls.cpp) or, for the
 // keyboard-as-controller and the sticks, this port's (pad_keys.cpp, pad_options.cpp). The pictures show the game's
 // bindings as they are now.
+//
+// Stop 83: a laptop's keyboard (no number pad or navigation block, the Fn key, half-height arrows) and a trackpad in
+// place of the mouse, chosen on the Controls tab (Auto: a battery and a touchpad, ps2tkLooksLikeLaptop). Its keys are
+// named as the desktop one's, so labels and hotspots are the same; Ctrl+M / Ctrl+1 / 7 / 8 / 0 stand for this port's
+// Insert / F1 / F7 / F8 / F10 (usb_hid_host.cpp, ps2tkPortKeyHeld).
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -30,6 +35,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -131,7 +137,7 @@ namespace
 
     // ---- The keyboard -----------------------------------------------------------------------------------------
     // A key on the picture: its name, where it is (in key widths) and how wide.
-    struct KeyPos { const char *name; float col, row, width; };
+    struct KeyPos { const char *name; float col, row, width; float height = 1.0f; };
     // The main block is 15 keys wide; row 0 is the function keys (a little apart), rows 1-5 the rest. The navigation
     // block (Insert ... Pause, the arrows) starts at column 15.4.
     const KeyPos kKeys[] = {
@@ -158,6 +164,36 @@ namespace
         {"Up", 16.4f, 4, 1}, {"Left", 15.4f, 5, 1}, {"Down", 16.4f, 5, 1}, {"Right", 17.4f, 5, 1},
     };
     constexpr float kKeyboardCols = 18.4f, kKeyboardRows = 6.25f;
+
+    // Stop 83: a laptop's keyboard, 15 keys wide, rows in key heights from the top (no gap under the function row).
+    // The function row is shorter, with Insert and Delete at its end; the arrows are an inverted T of half-height keys
+    // beside a right Ctrl; Fn sits between Ctrl and Win (Windows never sees it).
+    constexpr float kFnRow = 0.85f, kR1 = 0.95f;
+    const KeyPos kLaptopKeys[] = {
+        {"Esc", 0, 0, 1, kFnRow}, {"F1", 1, 0, 1, kFnRow}, {"F2", 2, 0, 1, kFnRow}, {"F3", 3, 0, 1, kFnRow},
+        {"F4", 4, 0, 1, kFnRow}, {"F5", 5, 0, 1, kFnRow}, {"F6", 6, 0, 1, kFnRow}, {"F7", 7, 0, 1, kFnRow},
+        {"F8", 8, 0, 1, kFnRow}, {"F9", 9, 0, 1, kFnRow}, {"F10", 10, 0, 1, kFnRow}, {"F11", 11, 0, 1, kFnRow},
+        {"F12", 12, 0, 1, kFnRow}, {"Insert", 13, 0, 1, kFnRow}, {"Delete", 14, 0, 1, kFnRow},
+        {"`", 0, kR1, 1}, {"1", 1, kR1, 1}, {"2", 2, kR1, 1}, {"3", 3, kR1, 1}, {"4", 4, kR1, 1}, {"5", 5, kR1, 1},
+        {"6", 6, kR1, 1}, {"7", 7, kR1, 1}, {"8", 8, kR1, 1}, {"9", 9, kR1, 1}, {"0", 10, kR1, 1}, {"-", 11, kR1, 1},
+        {"=", 12, kR1, 1}, {"Backspace", 13, kR1, 2},
+        {"Tab", 0, kR1 + 1, 1.5f}, {"Q", 1.5f, kR1 + 1, 1}, {"W", 2.5f, kR1 + 1, 1}, {"E", 3.5f, kR1 + 1, 1},
+        {"R", 4.5f, kR1 + 1, 1}, {"T", 5.5f, kR1 + 1, 1}, {"Y", 6.5f, kR1 + 1, 1}, {"U", 7.5f, kR1 + 1, 1},
+        {"I", 8.5f, kR1 + 1, 1}, {"O", 9.5f, kR1 + 1, 1}, {"P", 10.5f, kR1 + 1, 1}, {"[", 11.5f, kR1 + 1, 1},
+        {"]", 12.5f, kR1 + 1, 1}, {"\\", 13.5f, kR1 + 1, 1.5f},
+        {"Caps", 0, kR1 + 2, 1.75f}, {"A", 1.75f, kR1 + 2, 1}, {"S", 2.75f, kR1 + 2, 1}, {"D", 3.75f, kR1 + 2, 1},
+        {"F", 4.75f, kR1 + 2, 1}, {"G", 5.75f, kR1 + 2, 1}, {"H", 6.75f, kR1 + 2, 1}, {"J", 7.75f, kR1 + 2, 1},
+        {"K", 8.75f, kR1 + 2, 1}, {"L", 9.75f, kR1 + 2, 1}, {";", 10.75f, kR1 + 2, 1}, {"'", 11.75f, kR1 + 2, 1},
+        {"Enter", 12.75f, kR1 + 2, 2.25f},
+        {"Shift", 0, kR1 + 3, 2.25f}, {"Z", 2.25f, kR1 + 3, 1}, {"X", 3.25f, kR1 + 3, 1}, {"C", 4.25f, kR1 + 3, 1},
+        {"V", 5.25f, kR1 + 3, 1}, {"B", 6.25f, kR1 + 3, 1}, {"N", 7.25f, kR1 + 3, 1}, {"M", 8.25f, kR1 + 3, 1},
+        {",", 9.25f, kR1 + 3, 1}, {".", 10.25f, kR1 + 3, 1}, {"/", 11.25f, kR1 + 3, 1}, {"RShift", 12.25f, kR1 + 3, 2.75f},
+        {"Ctrl", 0, kR1 + 4, 1.25f}, {"Fn", 1.25f, kR1 + 4, 1}, {"Win", 2.25f, kR1 + 4, 1}, {"Alt", 3.25f, kR1 + 4, 1.25f},
+        {"Space", 4.5f, kR1 + 4, 5}, {"AltGr", 9.5f, kR1 + 4, 1.25f}, {"RCtrl", 10.75f, kR1 + 4, 1.25f},
+        {"Up", 13, kR1 + 4, 1, 0.5f}, {"Left", 12, kR1 + 4.5f, 1, 0.5f}, {"Down", 13, kR1 + 4.5f, 1, 0.5f},
+        {"Right", 14, kR1 + 4.5f, 1, 0.5f},
+    };
+    constexpr float kLaptopCols = 15.0f, kLaptopRows = kR1 + 5.0f;
 
     // What a key does: its key name (as in kKeys), the action ('\n' between lines) and whether it is the port's own.
     struct KeyUse { const char *name, *action; bool port; };
@@ -359,8 +395,11 @@ namespace
 
     // What a key does now, for its cap ("" = nothing), and whether it can be changed.
     struct KeyNow { const char *label; bool port, fixed, change; };
-    KeyNow keyNow(const char *name, bool kbm, const KeyUse *uses, int useCount)
+    KeyNow keyNow(const char *name, bool kbm, const KeyUse *uses, int useCount, bool laptop = false)
     {
+        // Stop 83: on a laptop, Ctrl with M (this menu), 1, 7, 8 or 0 stands for the port's own keys.
+        if (laptop && !std::strcmp(name, "Ctrl"))
+            return {"+M: this\nmenu", true, true, false};
         static const bool fieldKey = std::getenv("PS2TK_FIELD_KEY") != nullptr;
         static const KeyUse portKeys[] = {{"Insert", "This\nmenu", true}, {"F1", "Stats", true}, {"F7", "Bug\nreplay", true},
                                           {"F8", "Frame\ncapture", true}};
@@ -410,13 +449,19 @@ namespace
         return {action ? ps2tkGameActionCap(action) : (slot == 13 ? "Select" : ""), false, false, true};
     }
 
-    void drawKeyboard(const Pcsx2GsUi *ui, float x0, float y0, float u, bool kbm, const KeyUse *uses, int useCount)
+    void drawKeyboard(const Pcsx2GsUi *ui, float x0, float y0, float u, bool kbm, const KeyUse *uses, int useCount,
+                      bool laptop)
     {
-        for (const KeyPos &k : kKeys)
+        const KeyPos *keys = laptop ? kLaptopKeys : kKeys;
+        const size_t keyCount = laptop ? std::size(kLaptopKeys) : std::size(kKeys);
+        for (size_t ki = 0; ki < keyCount; ++ki)
         {
-            const KeyNow use = keyNow(k.name, kbm, uses, useCount);
-            const float x = x0 + k.col * u, y = y0 + (k.row > 0 ? k.row * u + u * 0.25f : 0.0f);
-            const float w = k.width * u - 4.0f, h = u - 4.0f;
+            const KeyPos &k = keys[ki];
+            const KeyNow use = keyNow(k.name, kbm, uses, useCount, laptop);
+            // The desktop's function row stands a quarter key apart; the laptop's rows are as listed.
+            const float x = x0 + k.col * u, y = y0 + (laptop ? k.row * u : k.row > 0 ? k.row * u + u * 0.25f : 0.0f);
+            const float w = k.width * u - 4.0f, h = k.height * u - 4.0f;
+            const bool half = k.height < 0.6f, shortKey = k.height < 0.95f;
             // Names that read better spelled out on the cap.
             const char *name = !std::strcmp(k.name, "RShift") ? "Shift" : !std::strcmp(k.name, "RCtrl") ? "Ctrl"
                              : !std::strcmp(k.name, "RWin") ? "Win" : k.name;
@@ -432,7 +477,17 @@ namespace
             {
                 ui->draw_key(x, y, w, h, "", use.port ? PCSX2GS_KEY_PORT : 0u);
                 // The arrows get a triangle, the others their name (top left, as on a real key).
-                if (arrow)
+                if (arrow && half)
+                {
+                    // Stop 83: a half-height arrow: the triangle at the left, what it does beside it.
+                    const float ux = !std::strcmp(k.name, "Left") ? -1.0f : !std::strcmp(k.name, "Right") ? 1.0f : 0.0f;
+                    const float uy = !std::strcmp(k.name, "Up") ? -1.0f : !std::strcmp(k.name, "Down") ? 1.0f : 0.0f;
+                    const float mx = x + 8.0f, my = y + h * 0.5f, s = 4.0f;
+                    ui->draw_triangle(mx + ux * s, my + uy * s, mx - ux * s * 0.6f - uy * s, my - uy * s * 0.6f + ux * s,
+                                      mx - ux * s * 0.6f + uy * s, my - uy * s * 0.6f - ux * s, kText, kNone, 0.0f);
+                    ui->draw_text(x + w * 0.6f, my, 9.5f, kAction, PCSX2GS_TEXT_CENTER | PCSX2GS_TEXT_MIDDLE, use.label);
+                }
+                else if (arrow)
                 {
                     const float ux = !std::strcmp(k.name, "Left") ? -1.0f : !std::strcmp(k.name, "Right") ? 1.0f : 0.0f;
                     const float uy = !std::strcmp(k.name, "Up") ? -1.0f : !std::strcmp(k.name, "Down") ? 1.0f : 0.0f;
@@ -441,10 +496,12 @@ namespace
                                       mx - ux * s * 0.6f + uy * s, my - uy * s * 0.6f - ux * s, kText, kNone, 0.0f);
                 }
                 else
-                    ui->draw_text(x + 5.0f, y + 3.0f, 11.5f, kText, PCSX2GS_TEXT_BOLD, name);
+                    ui->draw_text(x + 5.0f, y + (shortKey ? 2.0f : 3.0f), shortKey ? 10.0f : 11.5f, kText, PCSX2GS_TEXT_BOLD,
+                                  name);
                 const bool twoLines = std::strchr(use.label, '\n') != nullptr;
-                centredLines(ui, x + w * 0.5f, y + (twoLines ? h * 0.40f : h * 0.52f), 10.5f,
-                             use.port ? rgba(255, 226, 210) : kAction, 0u, use.label);
+                if (!half)
+                    centredLines(ui, x + w * 0.5f, y + (twoLines ? h * (shortKey ? 0.36f : 0.40f) : h * 0.52f),
+                                 shortKey ? 9.5f : 10.5f, use.port ? rgba(255, 226, 210) : kAction, 0u, use.label);
             }
             if (!use.change)
                 continue;
@@ -506,6 +563,53 @@ namespace
         row(5, mx - 6.0f, my + 86.0f, "Side button Forward (F12)", "mouse_side", 1, 0x7B);
         row(6, mx - 6.0f, my + 110.0f, "Side button Back (F11)", "mouse_side", 1, 0x7A);
         row(7, mx + half, my + mh - 30.0f, "Move the mouse", "mouse_move", 2, 0);
+    }
+
+    // ---- Stop 83: the trackpad ------------------------------------------------------------------------------------
+    // A laptop's touchpad at (x0, y0), its labels to its right like the mouse's. Windows makes a two-finger tap the right
+    // button and a two-finger swipe the wheel; the camera reads raw mouse movement (usb_hid_host.cpp), which a precision
+    // touchpad gives, but whether the swipe reaches it as a wheel is not checked yet (marked so on the picture).
+    constexpr float kTrackpadHeight = 236.0f;
+    void drawTrackpad(const Pcsx2GsUi *ui, float x0, float y0)
+    {
+        const float mx = x0 + 6.0f, my = y0 + 10.0f, mw = 112.0f, mh = 150.0f, clickY = my + mh * 0.78f;
+        ui->draw_rect(mx, my, mw, mh, 10.0f, kBody, kEdge, 2.0f, 0);
+        // The click zone along the bottom (a clickpad: its right corner is the right button).
+        ui->draw_rect(mx + 2.0f, clickY, mw * 0.5f - 2.0f, my + mh - clickY - 2.0f, 8.0f, kLit, kNone, 0.0f, 0);
+        ui->draw_rect(mx + mw * 0.5f, clickY, mw * 0.5f - 2.0f, my + mh - clickY - 2.0f, 8.0f, kLit, kNone, 0.0f, 0);
+        ui->draw_line(mx + 2.0f, clickY, mx + mw - 2.0f, clickY, kGhost, 1.0f);
+        ui->draw_line(mx + mw * 0.5f, clickY, mx + mw * 0.5f, my + mh - 2.0f, kGhost, 1.0f);
+        // Two fingers, drawn as dots, with the swipe's arrows.
+        const float fx = mx + mw * 0.5f, fy = my + 46.0f;
+        ui->draw_ellipse(fx - 9.0f, fy, 6.0f, 6.0f, rgba(70, 60, 58), kGold, 1.5f);
+        ui->draw_ellipse(fx + 9.0f, fy, 6.0f, 6.0f, rgba(70, 60, 58), kGold, 1.5f);
+        ui->draw_triangle(fx, fy - 28.0f, fx - 6.0f, fy - 19.0f, fx + 6.0f, fy - 19.0f, kGold, kNone, 0.0f);
+        ui->draw_triangle(fx, fy + 28.0f, fx - 6.0f, fy + 19.0f, fx + 6.0f, fy + 19.0f, kGold, kNone, 0.0f);
+
+        static const char *const kDefaults[] = {"Shoot", "Melee / lower weapon", "Switch weapon", "Switch weapon back"};
+        const float lx = mx + mw + 26.0f;
+        auto row = [&](int i, float px, float py, const char *name, int kind, int target) {
+            const float ty = y0 + 12.0f + i * kMouseRow;
+            ui->draw_line(px, py, lx - 6.0f, ty, kCallout, 1.2f);
+            ui->draw_ellipse(px, py, 2.5f, 2.5f, kGold, kNone, 0.0f);
+            const char *what = kind == 2 ? "Camera / aim" : !g_live ? kDefaults[i] : ps2tkGameActionName(ps2tkGameMouseAction(target));
+            ui->draw_text(lx, ty - 6.0f, 12.0f, std::strcmp(what, "Nothing") ? kAction : kDim,
+                          PCSX2GS_TEXT_BOLD | PCSX2GS_TEXT_MIDDLE, what);
+            ui->draw_text(lx, ty + 8.0f, 10.5f, kDim, PCSX2GS_TEXT_MIDDLE, name);
+            if (kind == 2 || !g_live)
+                return;
+            char id[16];
+            std::snprintf(id, sizeof(id), "pad_touch_%d", i);
+            if (hotspot(ui, id, lx - 4.0f, ty - kMouseRow * 0.5f + 1.0f, 230.0f, kMouseRow - 2.0f, 4.0f))
+                openPopup(ui, kPopMouse, target, std::string("Trackpad: ") + name);
+        };
+        row(0, mx + mw * 0.25f, clickY + 14.0f, "Click, or tap with one finger", 0, 1);
+        row(1, mx + mw * 0.75f, clickY + 14.0f, "Tap with two fingers, or click here", 0, 2);
+        row(2, fx, fy - 24.0f, "Two fingers up (the wheel; to be checked)", 0, 0x40);
+        row(3, fx, fy + 24.0f, "Two fingers down (the wheel; to be checked)", 0, 0x80);
+        row(4, mx + mw - 18.0f, my + 18.0f, "Slide one finger", 2, 0);
+        ui->draw_text(x0, my + mh + 22.0f, 10.5f, kDim, 0u, "No wheel press or side buttons: give those actions keys.");
+        ui->draw_text(x0, my + mh + 38.0f, 10.5f, kDim, 0u, "Plays like a mouse; semi-auto aiming (the game's options) helps.");
     }
 
     // ---- The controller ---------------------------------------------------------------------------------------
@@ -802,40 +906,45 @@ namespace
 // Draws the Controls tab's pictures; kbm = Keyboard and mouse Auto, narrow = the compact side panel (the mouse goes
 // under the keyboard), padKind / padName = the controller plugged in (ps2tkMenuPadKind). Needs a UI table of version 5
 // (the caller checks); with version 6 (patch 0008) each key and button can be picked to change what it does.
-void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int padKind, const char *padName)
+void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int padKind, const char *padName, bool laptop)
 {
     g_live = ps2tkGameControlsReady();
     g_interactive = ui->version >= 6u;
     const float u = 46.0f; // one key width
-    const float kbW = kKeyboardCols * u, kbH = kKeyboardRows * u, mouseW = 340.0f;
+    const float kbW = (laptop ? kLaptopCols : kKeyboardCols) * u, kbH = (laptop ? kLaptopRows : kKeyboardRows) * u,
+                mouseW = 340.0f, mouseH = laptop ? kTrackpadHeight : kMouseHeight;
+    const char *const mouseTitle = laptop ? "Trackpad" : "Mouse";
+    const auto drawPointer = [&](float x, float y) { laptop ? drawTrackpad(ui, x, y) : drawMouse(ui, x, y); };
     const KeyUse *uses = kbm ? kGameKeys : kPadKeys;
     const int count = kbm ? static_cast<int>(sizeof(kGameKeys) / sizeof(kGameKeys[0]))
                           : static_cast<int>(sizeof(kPadKeys) / sizeof(kPadKeys[0]));
-    const char *title = kbm ? (g_interactive ? "Keyboard (the game's own keys: pick one to change it)"
+    const char *title = kbm ? (g_interactive ? (laptop ? "Laptop keyboard (the game's own keys: pick one to change it)"
+                                                       : "Keyboard (the game's own keys: pick one to change it)")
                                              : "Keyboard (the game's own keys; change them in its Options > Config)")
-                            : (g_interactive ? "Keyboard as a PS2 controller (pick a key to change it)"
+                            : (g_interactive ? (laptop ? "Laptop keyboard as a PS2 controller (pick a key to change it)"
+                                                       : "Keyboard as a PS2 controller (pick a key to change it)")
                                              : "Keyboard as a PS2 controller");
     if (kbm && !narrow)
     {
-        ui->begin_canvas(kbW + 30.0f + mouseW, std::max(kbH, kMouseHeight) + 30.0f);
+        ui->begin_canvas(kbW + 30.0f + mouseW, std::max(kbH, mouseH) + 30.0f);
         heading(ui, 0.0f, 0.0f, title);
-        heading(ui, kbW + 30.0f, 0.0f, "Mouse");
-        drawKeyboard(ui, 0.0f, 30.0f, u, kbm, uses, count);
-        drawMouse(ui, kbW + 30.0f, 36.0f);
+        heading(ui, kbW + 30.0f, 0.0f, mouseTitle);
+        drawKeyboard(ui, 0.0f, 30.0f, u, kbm, uses, count, laptop);
+        drawPointer(kbW + 30.0f, 36.0f);
         ui->end_canvas();
     }
     else
     {
         ui->begin_canvas(kbW, kbH + 30.0f);
         heading(ui, 0.0f, 0.0f, title);
-        drawKeyboard(ui, 0.0f, 30.0f, u, kbm, uses, count);
+        drawKeyboard(ui, 0.0f, 30.0f, u, kbm, uses, count, laptop);
         ui->end_canvas();
         if (kbm)
         {
             ui->spacing();
-            ui->begin_canvas(mouseW + 40.0f, kMouseHeight + 30.0f);
-            heading(ui, 0.0f, 0.0f, "Mouse");
-            drawMouse(ui, 0.0f, 36.0f);
+            ui->begin_canvas(mouseW + 40.0f, mouseH + 30.0f);
+            heading(ui, 0.0f, 0.0f, mouseTitle);
+            drawPointer(0.0f, 36.0f);
             ui->end_canvas();
         }
     }
@@ -858,6 +967,13 @@ void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int pa
     else
         ui->note("Coral keys are this port's own; faded keys do nothing yet. Each key presses a PS2 controller button "
                  "(kept in settings.ini).");
+    if (laptop)
+        ui->note("Laptop: if F1-F12 change the volume or brightness, hold Fn with them (or turn on Fn Lock). This "
+                 "port's keys also work as Ctrl+M (this menu, for keyboards without Insert), Ctrl+1 (stats, F1), Ctrl+7 "
+                 "(bug replay, F7) and Ctrl+0 (screenshot, F10). The game's Pause key is missing on most laptops: give "
+                 "Pause to a key you have. If the camera stops while you hold W A S D, Windows is ignoring the "
+                 "touchpad while you type: Settings > Bluetooth & devices > Touchpad > Taps > Touchpad sensitivity, "
+                 "Most sensitive.");
     ui->spacing();
     ui->begin_canvas(860.0f, 430.0f);
     drawController(ui, 860.0f, padKind, padName);
@@ -874,4 +990,33 @@ bool ps2tkControlsTakeChanged()
     const bool changed = g_portChanged;
     g_portChanged = false;
     return changed;
+}
+
+// Stop 83: a battery and a precision touchpad (a HID touch pad, usage page 0x0D usage 0x05): the Controls tab's Auto
+// keyboard picture is then the laptop's. Asked once.
+bool ps2tkLooksLikeLaptop()
+{
+    static const bool laptop = [] {
+        SYSTEM_POWER_STATUS power{};
+        const bool battery = GetSystemPowerStatus(&power) && power.BatteryFlag != 128 && power.BatteryFlag != 255;
+        bool touchpad = false;
+        UINT n = 0;
+        GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST));
+        std::vector<RAWINPUTDEVICELIST> list(n);
+        if (n && GetRawInputDeviceList(list.data(), &n, sizeof(RAWINPUTDEVICELIST)) != static_cast<UINT>(-1))
+            for (UINT i = 0; i < n && !touchpad; ++i)
+            {
+                if (list[i].dwType != RIM_TYPEHID)
+                    continue;
+                RID_DEVICE_INFO info{};
+                info.cbSize = sizeof(info);
+                UINT size = sizeof(info);
+                if (GetRawInputDeviceInfoW(list[i].hDevice, RIDI_DEVICEINFO, &info, &size) != static_cast<UINT>(-1) &&
+                    info.hid.usUsagePage == 0x0D && info.hid.usUsage == 0x05)
+                    touchpad = true;
+            }
+        std::fprintf(stderr, "[controls] laptop check: battery %s, touchpad %s\n", battery ? "yes" : "no", touchpad ? "yes" : "no");
+        return battery && touchpad;
+    }();
+    return laptop;
 }

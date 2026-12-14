@@ -234,6 +234,7 @@ namespace
         std::string monitor;                // device name, empty = main screen
         std::string resolution = "fit";     // fit / 1080p / 1440p / 4k
         int osd = 0;                        // stats: 0 off, 1 compact banner, 2 detailed (stop 49)
+        int keyboardPicture = 0;            // stop 83: the Controls tab's keyboard: 0 auto, 1 desktop, 2 laptop
         int dof = 0;                        // stop 64: depth of field: 0 original, 1 off, 2 custom (stop 51's remove_blur before)
         int dofStrength = 50;               // stop 64: Custom's strength, 0..100 % of the game's gameplay blur
         bool glow = true;                   // stop 64: the game's glow (remove_blur=2 turned it off)
@@ -307,6 +308,7 @@ namespace
             else if (k == "fov_cutscenes") s.fovCutscenes = on;
             else if (k == "kbm") s.kbm = (v == "off" || v == "0") ? "off" : (v == "on" ? "on" : "auto");
             else if (k == "menu_compact") s.menuCompact = on;
+            else if (k == "keyboard_picture") s.keyboardPicture = v == "desktop" ? 1 : v == "laptop" ? 2 : 0;
             else if (k == "menu_opacity") s.menuOpacity = std::clamp(std::atoi(v.c_str()), 20, 100);
             else if (k == "save_movies") s.saveMovies = on;
             else if (k == "texture_dump") s.saveTextures = on;
@@ -351,6 +353,7 @@ namespace
             << "fov_cutscenes=" << (s.fovCutscenes ? 1 : 0) << "\n"
             << "kbm=" << s.kbm << "\n"
             << "menu_compact=" << (s.menuCompact ? 1 : 0) << "\n"
+            << "keyboard_picture=" << (s.keyboardPicture == 1 ? "desktop" : s.keyboardPicture == 2 ? "laptop" : "auto") << "\n"
             << "menu_opacity=" << s.menuOpacity << "\n"
             << "save_movies=" << (s.saveMovies ? 1 : 0) << "\n"
             << "texture_dump=" << (s.saveTextures ? 1 : 0) << "\n"
@@ -1556,6 +1559,7 @@ Ps2tkMenuSettings ps2tkMenuSettingsLoad()
     m.widescreen = s.widescreen;
     m.osd = s.osd;
     m.compact = s.menuCompact;
+    m.keyboardPicture = std::clamp(s.keyboardPicture, 0, 2);
     m.opacity = s.menuOpacity;
     m.saveMovies = s.saveMovies;
     m.saveTextures = s.saveTextures;
@@ -1603,6 +1607,7 @@ void ps2tkMenuSettingsSave(const Ps2tkMenuSettings &m)
     s.widescreen = m.widescreen;
     s.osd = m.osd;
     s.menuCompact = m.compact;
+    s.keyboardPicture = std::clamp(m.keyboardPicture, 0, 2);
     s.menuOpacity = std::clamp(m.opacity, 20, 100);
     s.saveMovies = m.saveMovies;
     s.saveTextures = m.saveTextures;

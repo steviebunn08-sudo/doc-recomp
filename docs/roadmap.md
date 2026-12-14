@@ -338,6 +338,19 @@ Each stage is "done" when it has a checkable result, not just code.
   `installer/doc-recomp.iss`. **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
   installer; the revolver as Inno Setup's `WizardImageFile` (`installer_banner_*`) and the heads as its
   `WizardSmallImageFile` (`installer_small_*`), at 100 % and 250 %. All original art, made for the project.
+- **Done 2026-12-14 (stop 83): a laptop picture in the Controls tab (not released yet).** Asked by the playtester "to be
+  thorough" after running the port on an older Ryzen laptop. A "Keyboard picture" choice (Auto, Desktop, Laptop;
+  `keyboard_picture=` in settings.ini) shows a laptop keyboard (no number pad or navigation block, a shorter function row
+  ending in Insert and Delete, Fn, half-height arrows) and a trackpad in place of the mouse. Auto picks the laptop when
+  Windows reports a battery and a HID touch pad (usage page 0x0D, usage 0x05). Keys keep the desktop picture's names, so
+  labels and drop-downs work as before; the trackpad's click, two-finger tap and two-finger swipes are mouse rows that can
+  be changed. This port's keys also answer to Ctrl+M (the menu, for keyboards without Insert), Ctrl+1 (F1), Ctrl+7 (F7),
+  Ctrl+8 (F8) and Ctrl+0 (F10); those keys do not reach the game while Ctrl is held (not with Alt: AltGr). Files:
+  `runtime/pcsx2gs/controls_diagram.cpp`, `ingame_menu.cpp`, `pcsx2gs_glue.cpp`, `runtime/usb_hid_host.cpp`,
+  `runtime/launcher.cpp`, `runtime/ps2tk_settings.h`. **Checked:** the playtester looked at the laptop picture on the
+  desktop PC ("looks good"); on a friend's laptop earlier the trackpad played like a mouse, better with semi-auto aiming.
+  **Not checked:** the two-finger swipe as the wheel (raw mouse input may not carry it), the Auto detection on a real
+  laptop, the Ctrl keys on a keyboard layout with AltGr, Windows' touchpad-while-typing setting.
 - **Done 2026-12-14: the build-tools step without tar.exe and past a virus scanner (from 0.1.3 player logs; not released
   yet).** Two first builds stopped at "Getting the build tools": a Steam Deck on a trimmed Windows 10 (build 19045) had no
   `System32\tar.exe`, and a laptop got "Could not move llvm-mingw into place: Access is denied" (a scanner or the search

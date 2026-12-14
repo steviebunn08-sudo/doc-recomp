@@ -18,6 +18,7 @@
 #include <cstdint>
 void ps2tkWidescreenField(); // widescreen.cpp (stop 47)
 bool ps2tkWidescreenOn();     // widescreen.cpp (stop 47)
+bool ps2tkPortKeyHeld(int vk); // usb_hid_host.cpp (stop 83): a port key, or its Ctrl one (laptops)
 #include "runtime/ps2tk_gs_hooks.h"
 
 #include <cstdio>
@@ -418,7 +419,7 @@ namespace
         static int lastStat = 0;
         static bool f1Was = false;
         {
-            const bool f1 = (GetAsyncKeyState(VK_F1) & 0x8000) != 0;
+            const bool f1 = ps2tkPortKeyHeld(VK_F1); // stop 83: or its Ctrl key (laptops)
             const int before = osd;
             if (f1 && !f1Was)
             {
@@ -478,7 +479,7 @@ namespace
             }
             static bool f10Was = false;
             static std::chrono::steady_clock::time_point noteUntil{};
-            const bool f10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+            const bool f10 = ps2tkPortKeyHeld(VK_F10); // stop 83: or its Ctrl key (laptops)
             const bool asked = g_screenshotAsked.exchange(false);
             if ((f10 && !f10Was) || asked)
             {
@@ -513,7 +514,7 @@ namespace
             // Stop 68: F7 saves the bug-report replay (the last 5 s and the next 2, bug_replay.cpp); the keyboard's F7
             // does not reach the game (usb_hid_host.cpp) and cannot be a controller key (pad_keys.cpp).
             static bool f7Was = false;
-            const bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
+            const bool f7 = ps2tkPortKeyHeld(VK_F7); // stop 83: or its Ctrl key (laptops)
             if (f7 && !f7Was)
             {
                 DWORD pid = 0;
@@ -542,7 +543,7 @@ namespace
             static const char *fieldKeyDir = std::getenv("PS2TK_FIELD_KEY");
             static bool f8Was = false;
             static int f8Shots = 0;
-            const bool f8 = fieldKeyDir && (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+            const bool f8 = fieldKeyDir && ps2tkPortKeyHeld(VK_F8); // stop 83: or Ctrl+8
             if (f8 && !f8Was)
             {
                 DWORD pid = 0;

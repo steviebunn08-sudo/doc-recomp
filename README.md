@@ -113,12 +113,14 @@ everyone and what each did.
 
 ## Current state
 
-*Last update: 2026-12-14 (stop 82).* 0.1.2: players can choose to send logs to the developer. Chapters 1 and 2 play
+*Last update: 2026-12-14 (stop 83).* 0.1.2: players can choose to send logs to the developer. Chapters 1 and 2 play
 through. 0.1.3, with small fixes for game launchers (Quiver Launcher, RecompLauncher), is out (pre-release, with a zip for RecompLauncher). Stop 82 (not released yet): the logs players send now say how the port was installed, the
 screen's refresh rate and how many fields a second the PC showed, and "errors only" logs of a crash, freeze or forced close
 carry the PC lines and the last lines of the log. The 5-6 s "stall" those logs showed at the SQUARE ENIX logo was the game's own logo hold, wrongly reported by the
 port's watchdog; it no longer is (not released yet). Also not released yet: the first build no longer needs Windows' tar.exe (a trimmed Windows 10 had none) and waits out a
-virus scanner holding the newly unpacked tools. Next: the launcher submissions. Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source, all settings and the
+virus scanner holding the newly unpacked tools. Stop 83 (not released yet): the Controls tab can show a laptop keyboard
+and a trackpad (picked by itself on a PC with a battery and a touchpad), and Ctrl+M opens the menu on keyboards without
+Insert (Ctrl+1, 7 and 0 stand for F1, F7 and F10). Next: the launcher submissions. Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source, all settings and the
 changes to PS2Recomp are in [docs/developer-notes.md](docs/developer-notes.md).
 
 ## Licence
