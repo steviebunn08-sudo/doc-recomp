@@ -6,7 +6,7 @@
 input = "game/SLUS_214.19"
 
 # Path to Ghidra exported function map (optional CSV)
-ghidra_output = "config/functions.csv"
+ghidra_output = "config/SLUS-21419/functions.csv"
 
 # Path to output directory
 output = "generated/"

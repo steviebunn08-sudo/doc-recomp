@@ -8,6 +8,8 @@
 // tools/recomp_overlays.py recompiles every image. Each time the game enters 0xAA0000 this identifies the image
 // now in RAM and points the function table's overlay range at its functions. The ELF's title functions go back in
 // when the title is what is in RAM. Hashing only happens at that entry, so nothing here costs anything per frame.
+// Addresses and image names in comments are the US ones; each release's are in doc_region.h.
+#include "doc_region.h"
 #include "ps2_runtime.h"
 #include "overlay_swap.h"
 
@@ -59,7 +61,7 @@ namespace
     // The executable also calls title functions directly, without going through 0xAA0000. After the movie player
     // (f68b7a81) the game reloads the title and its next call lands here, so while an overlay is active these slots hold
     // thunks that look at what is in RAM first (found with a scan of the executable's j/jal targets in .kel_title).
-    constexpr uint32_t kTitleEntries[] = {0xAA3100u, 0xAA3744u, 0xAA38E0u, 0xAA39E8u, 0xAA7BA4u};
+    constexpr uint32_t kTitleEntries[] = {DOC_OV_TITLE_ENTRIES};
     constexpr size_t kTitleEntryCount = sizeof(kTitleEntries) / sizeof(kTitleEntries[0]);
     PS2Runtime::RecompiledFunction g_overlayAtTitleEntry[kTitleEntryCount] = {};
 
@@ -127,7 +129,7 @@ namespace
             const char *v = std::getenv("PS2TK_MOVIES");
             return v != nullptr && std::strcmp(v, "off") == 0;
         }();
-        if (noMovies && found != nullptr && std::strcmp(found->name, "f68b7a81") == 0)
+        if (noMovies && found != nullptr && std::strcmp(found->name, DOC_OV_MOVIE_PLAYER) == 0)
             found = nullptr;
         if (found == active)
             return;
@@ -149,7 +151,7 @@ namespace
             for (unsigned i = 0; i < *found->slotCount; ++i)
                 slots[(found->slots[i].address - kOverlayBase) / 4u] = found->slots[i].fn;
             installTitleEntryThunks(slots, std::make_index_sequence<kTitleEntryCount>{});
-            if (std::strcmp(found->name, "f68b7a81") == 0)
+            if (std::strcmp(found->name, DOC_OV_MOVIE_PLAYER) == 0)
             {
                 // Ours (stop 46, HD movies): the movie player's entry 0xAA0000(id, ..) runs for the whole movie;
                 // g_ps2tkMovieId holds its id meanwhile (runtime/pcsx2gs/hd_movies.cpp), -1 otherwise.

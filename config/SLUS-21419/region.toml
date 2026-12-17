@@ -1,0 +1,9 @@
+# North America, SLUS-21419 (boot program SLUS_214.19). Read by tools/recomp_overlays.py. Addresses only.
+serial = "SLUS-21419"
+boot = "SLUS_214.19"
+# Word +0x40 of the code images in KEL.DAT built against this executable (the 18 the port uses; the disc also holds
+# 29 built as 0x44991BC9 and older ones, which the game does not load with this executable).
+overlay_version = 0x44991BB4
+# Where the game inflates them: .kel_title, up to .kel_net.
+overlay_base = 0xAA0000
+overlay_end = 0xBBFF00

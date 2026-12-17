@@ -6,6 +6,27 @@ and 0.1.x stays US-only until a region has been played through its first level.
 Why now: a 0.1.3 player tried a Japanese disc whose boot program is `SLPM_666.29`. The launcher refused it, as designed
 (step 1, `stepDisc` in `launcher/doc_launcher.cpp`: the boot program must be `SLUS_214.19` with one known SHA-256).
 
+## Status after stop 84 (2026-12-17)
+
+Steps 2 to 4 are done for PAL. Nothing is released; the launcher refuses the PAL disc unless `DOC_ALLOW_REGIONS=1`.
+
+- **Builds and runs:** boot, opening movie, title, new game, the first movie and the first level (pause menu and HUD
+  seen in German), in automatic runs of up to 5 minutes without a crash or stall.
+- **50 or 60 Hz: 50 only.** The game sets its PAL option from its own disc ID ("SLES", function 0x242650 at 0x24271C)
+  and offers no 60 Hz choice. The port now paces 50 fields a second when the game sets a PAL video mode (patch 0078),
+  and the log shows 50 fields and 50 game frames a second in the movie.
+- **Language:** the game reads the console's language setting, which is now Windows' language (patch 0078,
+  `PS2TK_LANGUAGE=en|fr|de|es|it` overrides). Seen: English, French, German and Spanish.
+- **IOP binds** (patch 0077): PAL needed the IOP to run before a bind is answered.
+- **Open, PAL only:** while the difficulty menu fades out before the first movie, the lower part of the picture shows
+  garbled blocks for about 2 seconds (100 fields). The US build is clean there. Look at it in PCSX2 first: the original
+  may do it too. First suspect: the taller PAL frame overlapping the memory the next movie is decoded into.
+- **Not tried on PAL:** sound by ear, widescreen and FOV by eye in a level, keyboard and mouse, the Controls tab's
+  mirroring, bosses, saving and loading, HD movies, the US texture pack. `DOC_GC_CONFIG_BLOCK` is unknown for PAL (0).
+- **US build:** `generated/` is identical and, before patches 0077 and 0078, the exe differed only in linker timestamps.
+  The overlays differ in one header word that never runs (+0x40, now blanked). The exe is no longer identical on
+  purpose: the two patches and the translated menus are in it.
+
 ## The releases
 
 Serials from PSX Data Center and the PCSX2 wiki (2026-12-14). Armored Wheels' own PAL and first-release Japanese images
@@ -125,7 +146,8 @@ matches. Players can make their own textures for the rest.
 
 The game draws its own text with its own fonts from the disc, so Japanese and European text needs nothing from the
 port. What does: texture hashes the port matches (button prompts, menu look), the HD texture pack folder, and the
-port's own menus (English only; fine for now).
+port's own menus (in Windows' language since stop 84: English, French, German, Spanish, Italian; Japanese needs a font
+and another column).
 
 ## Order of work
 
@@ -133,9 +155,9 @@ port's own menus (English only; fine for now).
 |---|---|---|
 | 0 | Disc images on this PC, outside the repo | PAL and SLPM-66271 done 2026-12-14; SLPM-66629 still needed |
 | 1 | Compare each ELF with the US one | done for PAL and SLPM-66271 (above) |
-| 2 | Recompile it alone: `config/<serial>/doc.toml` from the US one through the address map, `ps2_recomp` runs, the build links with region features off | `ps2_recomp` done for both; next: link, boot to the title |
-| 3 | Config per region and the launcher's table (sections "How a region is chosen" 1 to 3) | US build unchanged byte-for-byte; the launcher accepts the new region behind a "not supported yet" switch (`DOC_ALLOW_REGIONS=1`) |
-| 4 | `tools/match_functions.py` (from the scratch `match.py`), then `doc_region.h` and the five runtime files | widescreen, controls, keyboard and mouse, boss overlays work on PAL |
+| 2 | Recompile it alone: `config/<serial>/doc.toml` from the US one through the address map, `ps2_recomp` runs, the build links with region features off | done for PAL (stop 84); Japan: `ps2_recomp` only |
+| 3 | Config per region and the launcher's table (sections "How a region is chosen" 1 to 3) | US build unchanged byte-for-byte; the launcher accepts the new region behind a "not supported yet" switch (`DOC_ALLOW_REGIONS=1`): done, stop 84 |
+| 4 | `tools/match_functions.py` (from the scratch `match.py`), then `doc_region.h` and the five runtime files | addresses done, stop 84; widescreen, controls, keyboard and mouse, boss overlays still to be tried on PAL |
 | 5 | Playtest level 1 and the Dragonfly GL fight on PAL (and its 50/60 Hz) | then the launcher accepts it without the switch, in a release with the owner's yes |
 | 6 | SLPM-66271 (its missing hooks found by hand), then SLPM-66629, then SCAJ-20169 | each through steps 1 to 5 |
 

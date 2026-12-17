@@ -1,8 +1,16 @@
 // Small fixes to this game's own code, applied by replacing a guest function.
+// Addresses in comments are the US ones; each release's are in doc_region.h.
+#include "doc_region.h"
 #include "ps2_runtime.h"
+#include "system_language.h"
 
+#include <atomic>
+
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+extern std::atomic<uint32_t> g_ps2tkOsdLanguage; // patch 0078
 
 namespace
 {
@@ -32,12 +40,20 @@ void ps2tkUsbHidInstall(PS2Runtime &runtime);     // usb_hid.cpp (stop 52)
 
 void ps2tkGameFixesInstall(PS2Runtime &runtime)
 {
+#if DOC_GAME_LANGUAGES
+    {
+        // The game takes its language from the console's setting: give it this PC's (order of SystemLanguage).
+        static constexpr uint32_t kOsd[kSystemLanguageCount] = {1u, 2u, 4u, 3u, 5u};
+        g_ps2tkOsdLanguage.store(kOsd[static_cast<int>(systemLanguage())]);
+        std::fprintf(stderr, "[language] the game's language: console code %u\n", g_ps2tkOsdLanguage.load());
+    }
+#endif
     ps2tkWidescreenInstall(runtime);
     ps2tkUsbHidInstall(runtime);
     const char *v = std::getenv("PS2TK_LOGO_FIX");
     if (v != nullptr && std::strcmp(v, "off") == 0)
         return;
-    constexpr uint32_t kDrawLogoSprite = 0x2437E0u;
+    constexpr uint32_t kDrawLogoSprite = DOC_FIX_DRAW_LOGO_SPRITE;
     if (runtime.hasFunction(kDrawLogoSprite))
     {
         g_drawLogoSprite = runtime.lookupFunction(kDrawLogoSprite);

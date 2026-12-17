@@ -12,8 +12,12 @@ A static recompile of the ELF never sees that code, so this tool:
      share addresses, plus a table runtime/overlay_swap.cpp uses to pick the image
      that is in RAM when the game enters 0xAA0000.
 
-Usage: python -I tools/recomp_overlays.py <disc.iso> [ps2_recomp.exe]
-Output: game/overlays/*.bin and generated_overlays/ (game code: never commit either).
+Usage: python -I tools/recomp_overlays.py <disc.iso> [ps2_recomp.exe] [--region SERIAL] [--out DIR] [--images DIR]
+  --region  the disc's config folder, config/<SERIAL> (default SLUS-21419): its region.toml gives the images' version
+            word and where they load; its overlay_calls.txt is written
+  --out     the recompiled overlays (default generated_overlays)
+  --images  the images themselves (default game/overlays)
+Output: game code, never commit either.
 """
 import os
 import re
@@ -21,14 +25,16 @@ import shutil
 import struct
 import subprocess
 import sys
+import tomllib
 import zlib
 from bisect import bisect_right
 
+# Where the images load (.kel_title up to .kel_net) and their version word, from config/<region>/region.toml (main).
 BASE = 0xAA0000
-END = 0xBBFF00          # .kel_net starts here
+END = 0xBBFF00
 HASH_LEN = 0x400        # code and constants only: overlays write to their own data later
-# Word at +0x40. Only this build matches the boot executable: the disc also holds images built against other
-# executables, whose calls land inside the wrong functions. The game rejects anything older (0x23BF90).
+# Word at +0x40. Only images built against the region's boot executable match it: the disc also holds images built
+# against other executables, whose calls land inside the wrong functions. The game rejects anything older (0x23BF90).
 GAME_VERSION = 0x44991BB4
 # Images left out of the swap. Their calls still go into the function map. None since the movie player, f68b7a81, runs.
 NO_SWAP = set()
@@ -188,6 +194,10 @@ def recompile(crc, img, recomp, work):
     os.makedirs(gen)
     elf = os.path.join(d, "o.elf")
     csv = os.path.join(d, "o.csv")
+    # The header word at +0x40 (the version) sits in the entry stub and never runs. Where it does not decode (PAL's),
+    # find_functions.py would cut the stub in two there, and runtime/overlay_swap.cpp would see the movie player's entry
+    # return at once.
+    img = img[:0x40] + b"\0" * 4 + img[0x44:]
     wrap_elf(img, elf)
     extra = os.path.join(d, "pointers.txt")
     with open(extra, "w") as f:
@@ -249,10 +259,23 @@ def overlay_calls(img, csv_path):
 
 
 def main():
-    if len(sys.argv) < 2:
+    global BASE, END, GAME_VERSION
+    args, opts = [], {"--region": "SLUS-21419", "--out": None, "--images": None}
+    argv = sys.argv[1:]
+    while argv:
+        a = argv.pop(0)
+        if a in opts and argv:
+            opts[a] = argv.pop(0)
+        else:
+            args.append(a)
+    if not args:
         sys.exit(__doc__)
-    iso = sys.argv[1]
-    recomp = sys.argv[2] if len(sys.argv) > 2 else os.path.join(REPO, "out", "tools", "ps2xRecomp", "Release", "ps2_recomp.exe")
+    config = os.path.join(REPO, "config", opts["--region"])
+    with open(os.path.join(config, "region.toml"), "rb") as f:
+        region = tomllib.load(f)
+    BASE, END, GAME_VERSION = region["overlay_base"], region["overlay_end"], region["overlay_version"]
+    iso = args[0]
+    recomp = args[1] if len(args) > 1 else os.path.join(REPO, "out", "tools", "ps2xRecomp", "Release", "ps2_recomp.exe")
     images = extract(iso)
     images = {c: i for c, i in images.items() if struct.unpack_from("<I", i, 0x40)[0] == GAME_VERSION}
     print(f"{len(images)} overlay images")
@@ -263,9 +286,10 @@ def main():
             sys.exit(f"two overlays share their first {HASH_LEN:#x} bytes: raise HASH_LEN")
         hashes[h] = crc
 
-    img_dir = os.path.join(REPO, "game", "overlays")
-    out_dir = os.path.join(REPO, "generated_overlays")
-    work = os.path.join(REPO, "out", "overlays")
+    us = opts["--region"] == "SLUS-21419"
+    img_dir = opts["--images"] or os.path.join(REPO, "game", "overlays")
+    out_dir = opts["--out"] or os.path.join(REPO, "generated_overlays")
+    work = os.path.join(REPO, "out", "overlays" if us else "overlays-" + opts["--region"])
     os.makedirs(img_dir, exist_ok=True)
     shutil.rmtree(out_dir, ignore_errors=True)
     os.makedirs(out_dir)
@@ -299,7 +323,7 @@ def main():
         for tag, h, size in table:
             f.write(f'    {{"{tag}", 0x{h:08x}u, {size}u, ov_{tag}_slots, &ov_{tag}_slot_count}},\n')
         f.write("};\n")
-    calls_path = os.path.join(REPO, "config", "overlay_calls.txt")
+    calls_path = os.path.join(config, "overlay_calls.txt")
     text = "# Addresses in the boot executable that only runtime-loaded overlays call. Written by\n" \
            "# tools/recomp_overlays.py, read by tools/find_functions.py. Addresses only, no game code.\n"
     text += "".join(f"{t:08x}\n" for t in sorted(calls))

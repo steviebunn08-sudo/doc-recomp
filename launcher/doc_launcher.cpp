@@ -5,7 +5,7 @@
 // last lines of the log. Then, and on every later start, it starts doc_recomp.exe, which shows its own settings
 // window (runtime/launcher.cpp). The steps are scripts\build_from_payload.ps1's, in C++:
 //
-//   1. disc       the boot executable from the disc image (SLUS_214.19, checked by its SHA-256)
+//   1. disc       the boot executable from the disc image (kReleases below, checked by its SHA-256)
 //   2. tools      llvm-mingw, CMake, Ninja and Python, downloaded into tools\ and checked by SHA-256
 //                 (the Rogue Galaxy Recompiled pins, tools/install/install.ps1)
 //   3. functions  tools\find_functions.py
@@ -86,8 +86,27 @@ namespace
 {
     // ---- What is checked and fetched -------------------------------------------------------------------------------
 
-    constexpr char kBootElf[] = "SLUS_214.19";
-    constexpr char kBootElfSha256[] = "61aa0adafd75c1cb293f478d5fd322f0ec3007e939ef46d601b3f7fc5ac14f47";
+    // The disc releases, by the boot program SYSTEM.CNF names (docs/plans/other-regions.md). The game is built for the
+    // player's own disc: config\<serial> and cmake -DDOC_REGION=<serial>.
+    struct Release
+    {
+        const char *boot;
+        const char *sha256; // of the boot program, nullptr: no image seen yet
+        const char *serial;
+        const char *name;   // "This is the <name> of Dirge of Cerberus"
+        bool hasConfig;     // config\<serial> exists: it can be built
+        bool supported;     // else only with DOC_ALLOW_REGIONS=1 (the port's own tests)
+    };
+    constexpr Release kReleases[] = {
+        {"SLUS_214.19", "61aa0adafd75c1cb293f478d5fd322f0ec3007e939ef46d601b3f7fc5ac14f47", "SLUS-21419",
+         "US disc", true, true},
+        {"SLES_541.85", "d51e59218891b61db4438824e04dcb8e19fe8468c7e034b2375856f771c21012", "SLES-54185",
+         "European (PAL) disc", true, false},
+        {"SLPM_662.71", "4cf1e4abf740446268372dc69774640654318f29133d4d89f8b65955ddafa941", "SLPM-66271",
+         "first Japanese disc", false, false},
+        {"SLPM_666.29", nullptr, "SLPM-66629", "Japanese International disc", false, false},
+        {"SCAJ_201.69", nullptr, "SCAJ-20169", "Asian disc", false, false},
+    };
 
     struct Tool
     {
@@ -665,6 +684,32 @@ namespace
     fs::path python() { return toolsDir() / L"python" / L"python.exe"; }
     fs::path cmake() { return toolsDir() / L"cmake" / L"bin" / L"cmake.exe"; }
 
+    const Release *findRelease(const std::string &boot)
+    {
+        for (const Release &r : kReleases)
+            if (boot == r.boot)
+                return &r;
+        return nullptr;
+    }
+
+    bool allowRegions()
+    {
+        wchar_t v[8]{};
+        return GetEnvironmentVariableW(L"DOC_ALLOW_REGIONS", v, DWORD(std::size(v))) && v[0] == L'1';
+    }
+
+    // The release of the chosen disc, for the steps after the disc step (which checked it, perhaps on an earlier start).
+    const Release *discRelease(std::string &err)
+    {
+        const Release *const r = doc_iso::mount(g_iso) ? findRelease(doc_iso::bootElfName()) : nullptr;
+        if (!r || !r->hasConfig)
+        {
+            err = "Could not read which release the disc image is: " + utf8(g_iso.wstring());
+            return nullptr;
+        }
+        return r;
+    }
+
     bool stepDisc(std::string &err)
     {
         std::error_code ec;
@@ -680,10 +725,17 @@ namespace
             return false;
         }
         const std::string boot = doc_iso::bootElfName();
-        if (boot != kBootElf)
+        const Release *const rel = findRelease(boot);
+        if (!rel)
         {
             err = "This is not the US disc of Dirge of Cerberus (SLUS-21419): its boot program is " +
-                  (boot.empty() ? std::string("missing") : boot) + ", not " + kBootElf + ".";
+                  (boot.empty() ? std::string("missing") : boot) + ", not " + kReleases[0].boot + ".";
+            return false;
+        }
+        if (!rel->supported && !(rel->hasConfig && allowRegions()))
+        {
+            err = std::string("This is the ") + rel->name + " of Dirge of Cerberus (" + rel->serial +
+                  "). The port only works with the US disc (SLUS-21419) so far; support for other regions is planned.";
             return false;
         }
         doc_iso::Entry e;
@@ -697,12 +749,14 @@ namespace
         h.add(elf.data(), elf.size());
         const std::string got = h.hex();
         logLine(boot + ": " + std::to_string(elf.size()) + " bytes, SHA-256 " + got);
-        if (got != kBootElfSha256)
+        if (!rel->sha256 || got != rel->sha256)
         {
             err = "The disc's " + boot + " is not the one the port is made for (SHA-256 differs): a different "
                   "release, or a modified or damaged image.";
             return false;
         }
+        if (!rel->supported)
+            logLine(std::string("DOC_ALLOW_REGIONS=1: building for the ") + rel->name + " (" + rel->serial + ")");
         fs::create_directories(srcDir() / L"game", ec);
         std::ofstream f(srcDir() / L"game" / boot, std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char *>(elf.data()), std::streamsize(elf.size()));
@@ -925,31 +979,46 @@ namespace
 
     bool stepFunctions(std::string &err)
     {
+        const Release *const r = discRelease(err);
+        if (!r)
+            return false;
+        const std::wstring config = L"config\\" + wide(r->serial);
         Creep c(8);
         return runTool(python(),
-                       {L"-I", L"tools\\find_functions.py", L"game\\SLUS_214.19", L"config\\functions.csv",
-                        L"config\\overlay_calls.txt"},
+                       {L"-I", L"tools\\find_functions.py", L"game\\" + wide(r->boot), config + L"\\functions.csv",
+                        config + L"\\overlay_calls.txt"},
                        srcDir(), c, err);
     }
 
     bool stepRecompile(std::string &err)
     {
+        const Release *const r = discRelease(err);
+        if (!r)
+            return false;
         std::error_code ec;
         fs::remove_all(srcDir() / L"generated", ec);
         fs::create_directories(srcDir() / L"generated", ec);
         Creep c(30);
-        return runTool(recompiler(), {L"config\\doc.toml"}, srcDir(), c, err);
+        return runTool(recompiler(), {L"config\\" + wide(r->serial) + L"\\doc.toml"}, srcDir(), c, err);
     }
 
     bool stepOverlays(std::string &err)
     {
+        const Release *const r = discRelease(err);
+        if (!r)
+            return false;
         Creep c(15);
-        return runTool(python(), {L"-I", L"tools\\recomp_overlays.py", g_iso.wstring(), recompiler().wstring()},
+        return runTool(python(),
+                       {L"-I", L"tools\\recomp_overlays.py", g_iso.wstring(), recompiler().wstring(), L"--region",
+                        wide(r->serial)},
                        srcDir(), c, err);
     }
 
     bool stepConfigure(std::string &err)
     {
+        const Release *const r = discRelease(err);
+        if (!r)
+            return false;
         const fs::path deps = g_app / L"deps";
         const fs::path bin = g_app / L"prebuilt" / L"bin";
         const fs::path llvm = toolsDir() / L"llvm-mingw" / L"bin";
@@ -958,7 +1027,7 @@ namespace
         Creep c(12);
         return runTool(cmake(),
                        {L"-S", srcDir().wstring(), L"-B", buildDir().wstring(), L"-G", L"Ninja",
-                        L"-DCMAKE_BUILD_TYPE=Release",
+                        L"-DCMAKE_BUILD_TYPE=Release", L"-DDOC_REGION=" + wide(r->serial),
                         L"-DCMAKE_MAKE_PROGRAM=" + fwd(toolsDir() / L"ninja" / L"ninja.exe"),
                         L"-DCMAKE_C_COMPILER=" + fwd(llvm / L"clang.exe"),
                         L"-DCMAKE_CXX_COMPILER=" + fwd(llvm / L"clang++.exe"), L"-DDOC_KZBRIDGE_DIR=" + fwd(bin),
@@ -1048,7 +1117,7 @@ namespace
         const wchar_t *output;            // must still exist for the steps after it (relative to the game's folder)
     };
     const Step kSteps[] = {
-        {"disc", L"Checking your disc", 2, stepDisc, true, false, L"src\\game\\SLUS_214.19"},
+        {"disc", L"Checking your disc", 2, stepDisc, true, false, L"src\\game"},
         {"tools", L"Getting the build tools", 20, stepTools, false, true, nullptr},
         {"functions", L"Finding the game's functions", 5, stepFunctions, true, false, nullptr},
         {"recompile", L"Recompiling the game's code", 30, stepRecompile, true, false, L"src\\generated"},

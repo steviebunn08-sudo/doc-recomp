@@ -11,6 +11,7 @@ game/*
 SLUS_*
 SLES_*
 SLPM_*
+SCAJ_*
 SYSTEM.CNF
 *.irx
 *.IRX
@@ -37,7 +38,7 @@ installer/payload/
 *.user
 .DS_Store
 Thumbs.db
-config/doc.analyzed.toml
+config/**/doc.analyzed.toml
 
 # The log mailbox: the developer's own account numbers (mailbox/setup.ps1)
 mailbox/wrangler.local.toml

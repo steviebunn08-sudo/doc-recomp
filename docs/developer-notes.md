@@ -407,7 +407,7 @@ You need your own copy of the game. The tools here read the executable from your
 | Path | What it is |
 |---|---|
 | `external/PS2Recomp/` | Recompiler + analyzer (git submodule, pinned) |
-| `config/` | DoC recompiler config (`doc.toml`) and function map (`functions.csv`) |
+| `config/` | One folder per disc release (`SLUS-21419`, `SLES-54185`): recompiler config (`doc.toml`), function map (`functions.csv`) |
 | `tools/` | Our helper tools, e.g. the function finder for the stripped ELF |
 | `scripts/` | Extract the executable from your ISO, run the analyzer and recompiler |
 | `runtime/` | Our C++ glue between PS2Recomp's runtime and the PCSX2 parts (VU, GS, IPU), plus the ISO reader, code-overlay swapping, game fixes, profiler and stall watchdog. Most runtime changes are patches to PS2Recomp instead (`patches/ps2recomp/`) |
@@ -502,6 +502,9 @@ say what the default is where there is one.
 | `PS2TK_RESOLUTION=1080p` | Picture size `1080p` / `1440p` / `4k` / `<w>x<h>`, and the GS scale to match (stop 47) |
 | `PS2TK_LAUNCHER=off` | No settings window before the game (scripted runs); `on` shows it even when turned off |
 | `PS2TK_MENU=off` | No in-game menu on Insert (stop 49) |
+| `PS2TK_MENU_OPEN=700:4` | Tests: opens the Insert menu by itself at vertical blank 700, on tab 4 (0-5) (stop 84) |
+| `PS2TK_LANGUAGE=de` | Stop 84: language of the port's menus, and of the game on discs with several: `en`, `fr`, `de`, `es`, `it` (default: Windows' language) |
+| `DOC_ALLOW_REGIONS=1` | Launcher and `build_from_payload.ps1`: also build discs that are not supported yet but have a config folder (PAL, stop 84). A developer build picks its release with CMake's `-DDOC_REGION=SLES-54185` |
 | `DOC_LOG_URL=http://127.0.0.1:8799` | Launcher: send logs to this mailbox (`node mailbox/test/local_server.mjs 8799 <folder>`) instead of the one in `launcher/log_mailbox.h` |
 | `PS2TK_TEST_CRASH=20` | Crash on purpose after 20 s, to test the crash note and the sending |
 | `PS2TK_OSD=1` | Stats banner at start: `1` compact, `2` detailed (F1 switches while playing) |
@@ -784,6 +787,9 @@ which CMake applies to the submodule at configure time:
   constructors, so the disc chosen in the settings window is used.
 - `0076-remove-test-switches.patch` (ours, stop 78): takes out the test switches and one-off diagnostics of the
   patches above that have done their work (its header lists them). Nothing changes for a game started without them.
+- `0077-iop-bind-waits.patch` (ours, stop 84): a SIF bind lets the IOP run before it is answered; the PAL game needs it.
+- `0078-pal-fields-and-language.patch` (ours, stop 84): 50 vertical blanks a second when the game sets a PAL video mode,
+  and the console's language setting can be set by the port.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

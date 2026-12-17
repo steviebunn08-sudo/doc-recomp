@@ -25,6 +25,8 @@
 // mouse on port 0, from the PC's keyboard and mouse (usb_hid_host.cpp); everything else goes to sceSifCallRpc as before.
 // Until they are plugged in (auto: the first key or click in the game, usb_hid_host.cpp), the drivers answer as
 // before; turned off while playing, both read as unplugged. PS2TK_KBM=auto (default) | off | on.
+// Addresses in comments are the US ones; each release's are in doc_region.h.
+#include "doc_region.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 
@@ -49,12 +51,12 @@ void ps2tkGameControlsInstall(PS2Runtime &runtime);
 
 namespace
 {
-    constexpr uint32_t kCallRpcWrapper = 0x427B04u;
-    constexpr uint32_t kMouseClient = 0x48AF80u;
-    constexpr uint32_t kKeyboardClient = 0x48A5B8u;
-    constexpr uint32_t kKeyboardOpenedEnd = 0x427EA8u; // clears the port's busy byte
-    constexpr uint32_t kKeyboardBusy = 0x48A5E8u;
-    constexpr uint32_t kDefaultEnd = 0x427B00u; // jr ra
+    constexpr uint32_t kCallRpcWrapper = DOC_HID_CALL_RPC;
+    constexpr uint32_t kMouseClient = DOC_HID_MOUSE_CLIENT;
+    constexpr uint32_t kKeyboardClient = DOC_HID_KEYBOARD_CLIENT;
+    constexpr uint32_t kKeyboardOpenedEnd = DOC_HID_KEYBOARD_OPENED_END; // clears the port's busy byte
+    constexpr uint32_t kKeyboardBusy = DOC_HID_KEYBOARD_BUSY;
+    constexpr uint32_t kDefaultEnd = DOC_HID_DEFAULT_END; // jr ra
 
     PS2Runtime::RecompiledFunction g_callRpc = nullptr;
     std::atomic<bool> g_answering{false}; // set once keyboard and mouse has been on: from then on, we answer

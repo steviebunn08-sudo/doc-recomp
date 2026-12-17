@@ -10,8 +10,12 @@
 //                                                                   matrix's last element becomes 1.336 ("render y-fix")
 // PCSX2 writes the two RAM words at every vertical blank; so do we. The code change is a second copy of the
 // recompiled 0x40C570 with those two constants swapped, put in the function table when widescreen is on.
+// Addresses in comments are the US ones; each release's are in doc_region.h (a release without them has no widescreen).
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+
+#define DOC_WS_PROJECTION_COPY ps2tk_widescreen_sub_0040C570
+#include "doc_region.h"
 
 #include <atomic>
 #include <cstdint>
@@ -27,15 +31,16 @@ namespace dodpcsx2
 }
 extern std::atomic<int> g_ps2tkMovieId; // overlay_swap.cpp: the movie playing, -1 when none
 
+#if DOC_HAS_WIDESCREEN
 namespace
 {
-    constexpr uint32_t kWideFunction = 0x40C570u;
+    constexpr uint32_t kWideFunction = DOC_WS_PROJECTION;
     constexpr uint32_t kOneHi = 0x3F80u;  // 1.0f >> 16
     constexpr uint32_t kWideHi = 0x3FABu; // 1.336f >> 16
     std::atomic<bool> g_wide{false}; // stop 49: can change while playing (the Insert menu)
     inline int32_t wideLui(const R5900Context *ctx, int32_t value)
     {
-        if (g_wide.load(std::memory_order_relaxed) && (ctx->pc == 0x40C5D4u || ctx->pc == 0x40C5F4u) && value == static_cast<int32_t>(kOneHi << 16))
+        if (g_wide.load(std::memory_order_relaxed) && (ctx->pc == DOC_WS_LUI_A || ctx->pc == DOC_WS_LUI_B) && value == static_cast<int32_t>(kOneHi << 16))
             return static_cast<int32_t>(kWideHi << 16);
         return value;
     }
@@ -53,9 +58,8 @@ namespace
             Ps2SetGprLow64(ctx_ptr, reg_idx, _newVal);                                            \
         }                                                                                         \
     } while (0)
-#define sub_0040C570_0x40c570 ps2tk_widescreen_sub_0040C570
-#include "sub_0040C570_0x40c570.cpp"
-#undef sub_0040C570_0x40c570
+#include DOC_WS_PROJECTION_FILE // under the name DOC_WS_PROJECTION_COPY (doc_region.h)
+#endif
 
 namespace
 {
@@ -104,9 +108,11 @@ namespace
     }
 }
 
-void sub_003ED7D0_0x3ed7d0(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
-void sub_003299C8_0x3299c8(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
-void sub_003EDE60_0x3ede60(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+#if DOC_HAS_WIDESCREEN
+void DOC_WS_CAM1_FN(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+void DOC_WS_CAM2_FN(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+void DOC_WS_CAM3_FN(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+#endif
 namespace
 {
     template <int Path, void (*Original)(uint8_t *, R5900Context *, PS2Runtime *)>
@@ -130,10 +136,12 @@ namespace
 // only 0x40C058 reads it there): putting the game's back after the call does not work, as the call can be left and
 // resumed later (scheduler unwinds), and the title then widened its own widened angle each frame (52 -> 66 -> 82 ...).
 // So the value written is remembered: while 0x300 still holds it, the game has not set a new angle since.
-void sub_0040C058_0x40c058(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+#if DOC_HAS_WIDESCREEN
+void DOC_WS_VIEW_FRAME_FN(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+#endif
 namespace
 {
-    constexpr uint32_t kMainView = 0x4FAF50u;
+    constexpr uint32_t kMainView = DOC_WS_MAIN_VIEW;
     float g_drawnLogged = -1.0f;
     bool g_angleWidened = false;              // 0x300 holds g_angleWritten, written here for the game's g_angleGame
     uint32_t g_angleWritten = 0u, g_angleGame = 0u;
@@ -150,7 +158,7 @@ namespace
     {
         if (GPR_U32(ctx, 4) != kMainView || !g_wide.load(std::memory_order_relaxed))
         {
-            sub_0040C058_0x40c058(rdram, ctx, runtime);
+            DOC_WS_VIEW_FRAME_FN(rdram, ctx, runtime);
             return;
         }
         uint8_t *const word = rdram + kMainView + 0x300u;
@@ -169,7 +177,7 @@ namespace
             std::fprintf(stderr, "[fov] drawn %.3f (the game's %.3f widened for 16:9)\n", drawn, game);
             g_drawnLogged = drawn;
         }
-        sub_0040C058_0x40c058(rdram, ctx, runtime);
+        DOC_WS_VIEW_FRAME_FN(rdram, ctx, runtime);
     }
 }
 
@@ -230,18 +238,23 @@ void ps2tkWidescreenInstall(PS2Runtime &runtime)
     g_wide.store(on);
     g_runtime = &runtime;
     g_aspect = on ? -1 : 0; // 4:3 is the GS's own shape: nothing to send until it changes
+#if DOC_HAS_WIDESCREEN
     if (runtime.hasFunction(kWideFunction))
         runtime.replaceFunction(kWideFunction, ps2tk_widescreen_sub_0040C570);
-    if (runtime.hasFunction(0x40C058u))
-        runtime.replaceFunction(0x40C058u, viewFrame);
-    if (runtime.hasFunction(0x40C6A0u))
-        runtime.replaceFunction(0x40C6A0u, ps2tk_fov_sub_0040C6A0);
-    if (runtime.hasFunction(0x3ED7D0u))
-        runtime.replaceFunction(0x3ED7D0u, cameraPath<1, sub_003ED7D0_0x3ed7d0>);
-    if (runtime.hasFunction(0x3299C8u))
-        runtime.replaceFunction(0x3299C8u, cameraPath<2, sub_003299C8_0x3299c8>);
-    if (runtime.hasFunction(0x3EDE60u))
-        runtime.replaceFunction(0x3EDE60u, cameraPath<3, sub_003EDE60_0x3ede60>);
+    if (runtime.hasFunction(DOC_WS_VIEW_FRAME))
+        runtime.replaceFunction(DOC_WS_VIEW_FRAME, viewFrame);
+    if (runtime.hasFunction(DOC_WS_SET_FOV))
+        runtime.replaceFunction(DOC_WS_SET_FOV, ps2tk_fov_sub_0040C6A0);
+    if (runtime.hasFunction(DOC_WS_CAM1))
+        runtime.replaceFunction(DOC_WS_CAM1, cameraPath<1, DOC_WS_CAM1_FN>);
+    if (runtime.hasFunction(DOC_WS_CAM2))
+        runtime.replaceFunction(DOC_WS_CAM2, cameraPath<2, DOC_WS_CAM2_FN>);
+    if (runtime.hasFunction(DOC_WS_CAM3))
+        runtime.replaceFunction(DOC_WS_CAM3, cameraPath<3, DOC_WS_CAM3_FN>);
+#else
+    (void)runtime;
+    g_wide.store(false); // no addresses for this release: always 4:3
+#endif
     if (const char *v = std::getenv("PS2TK_FOV_LOG"))
         g_fovLog = v[0] == '1';
     if (const char *v = std::getenv("PS2TK_FOV")) // degrees, as settings.ini fov=
@@ -285,8 +298,8 @@ void ps2tkWidescreenField()
         // Stop 64: the view's words as the game left them (0x2F4 base, 0x2F8 shape, 0x300 FOV degrees), on change.
         static float last[3] = {-1.0f, -1.0f, -1.0f};
         float now[3];
-        std::memcpy(now, rdram + 0x4FB244u, 8);
-        std::memcpy(&now[2], rdram + 0x4FB250u, 4);
+        std::memcpy(now, rdram + kMainView + 0x2F4u, 8);
+        std::memcpy(&now[2], rdram + kMainView + 0x300u, 4);
         if (std::fabs(now[0] - last[0]) > 0.001f || std::fabs(now[1] - last[1]) > 0.001f || std::fabs(now[2] - last[2]) > 0.01f)
         {
             std::fprintf(stderr, "[fov] vblank 2F4 %.4f 2F8 %.4f 300 %.3f\n", now[0], now[1], now[2]);
@@ -299,18 +312,18 @@ void ps2tkWidescreenField()
         {
             // The game's values, unless it has not set them yet (then the known ones above).
             uint32_t fov = 0u;
-            std::memcpy(&fov, rdram + 0x4FB248u, 4);
+            std::memcpy(&fov, rdram + kMainView + 0x2F8u, 4);
             if (fov != 0u && fov != kFovWide)
                 g_fovOriginal = fov;
             g_originalsRead = true;
         }
         // Stop 67: 0x4FB250 (the angle) is no longer written here; viewFrame above widens the angle the game set.
-        std::memcpy(rdram + 0x4FB248u, &kFovWide, 4);
+        std::memcpy(rdram + kMainView + 0x2F8u, &kFovWide, 4);
         g_wroteWide = true;
     }
     else if (g_wroteWide)
     {
-        std::memcpy(rdram + 0x4FB248u, &g_fovOriginal, 4);
+        std::memcpy(rdram + kMainView + 0x2F8u, &g_fovOriginal, 4);
         g_wroteWide = false;
     }
     if (!wide && g_angleWidened)

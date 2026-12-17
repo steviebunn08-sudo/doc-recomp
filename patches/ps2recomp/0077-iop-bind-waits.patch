@@ -1,0 +1,60 @@
+ps2-recomp-toolkit patch 0077 (Dirge of Cerberus stop 84, 2026-12-17; ours, written by Claude, an AI). GPL-3.0.
+A SIF RPC bind lets the IOP run first.
+On a console a bind is a round trip to the IOP, during which a module that was just loaded runs its start-up thread and
+registers its server. Here the bind only looked whether the server was there. Dirge of Cerberus binds to its module
+loader (sid 0x800) once, right after loading it, and calls it without looking at the result: on the European disc the
+first call (which loads libsd) always came too early and was lost, so the sound driver failed and the boot hung after
+the logo. canBindRpc now runs the IOP until the server is there, every IOP thread sleeps, or 10 ms of IOP time.
+
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index b885f25..2100aa6 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -1196,6 +1196,20 @@ namespace ps2x::iop::detail
+         return m_impl->rpc.hasServer(sid);
+     }
+ 
++    // Patch 0077: a bind is a round trip to the IOP, during which a module just loaded gets to run its start-up thread
++    // and register its server. Runs the IOP until the server is there, every IOP thread sleeps, or maxIopCycles.
++    bool IopEmulator::waitForRpcServer(uint32_t sid, uint64_t maxIopCycles) noexcept
++    {
++        constexpr uint64_t kSlice = 256u;
++        for (uint64_t ran = 0; !m_impl->rpc.hasServer(sid); ran += kSlice)
++        {
++            if (m_impl->idleUntil != 0 || ran >= maxIopCycles)
++                return false;
++            m_impl->runCycles(kSlice);
++        }
++        return true;
++    }
++
+     void IopEmulator::onSifTransfer(const SifTransfer &transfer)
+     {
+         m_impl->idleUntil = 0;
+diff --git a/ps2xIOP/src/emulator/iop_emulator.h b/ps2xIOP/src/emulator/iop_emulator.h
+index 01b48df..e9d1237 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.h
++++ b/ps2xIOP/src/emulator/iop_emulator.h
+@@ -27,6 +27,7 @@ namespace ps2x::iop::detail
+         void runEeCycles(uint64_t eeCycles) noexcept;
+         [[nodiscard]] RpcResult handleRpc(const RpcRequest &request);
+         [[nodiscard]] bool hasRpcServer(uint32_t sid) const noexcept;
++        [[nodiscard]] bool waitForRpcServer(uint32_t sid, uint64_t maxIopCycles) noexcept; // patch 0077
+         void onSifTransfer(const SifTransfer &transfer);
+ 
+         [[nodiscard]] uint32_t allocateMemory(uint32_t size, uint32_t alignment = 16u);
+diff --git a/ps2xIOP/src/iop_subsystem.cpp b/ps2xIOP/src/iop_subsystem.cpp
+index 40084bc..2d143dd 100644
+--- a/ps2xIOP/src/iop_subsystem.cpp
++++ b/ps2xIOP/src/iop_subsystem.cpp
+@@ -500,7 +500,9 @@ namespace ps2x::iop
+         {
+             return true;
+         }
+-        return m_impl->emulator.hasRpcServer(sid);
++        // Patch 0077: Dirge of Cerberus binds to its module loader once, right after loading it, and calls it without
++        // looking whether the bind found it. Up to 10 ms of IOP time (36.864 MHz); it took under 1 ms.
++        return m_impl->emulator.waitForRpcServer(sid, 368640u);
+     }
+ 
+     RpcResult IopSubsystem::handleRpc(const RpcRequest &request)

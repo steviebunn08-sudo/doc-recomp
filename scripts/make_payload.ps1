@@ -218,7 +218,7 @@ foreach ($f in Get-ChildItem (Join-Path $out 'prebuilt'), $deps -Recurse -File -
 
 $bad = @(Get-ChildItem $out -Recurse -Force | Where-Object {
     ($_.PSIsContainer -and $_.Name -in 'generated', 'generated_overlays', 'game') -or
-    (-not $_.PSIsContainer -and ($_.Name -like 'SLUS_*' -or $_.Name -eq 'SYSTEM.CNF' -or $_.Extension -in '.iso', '.irx', '.elf'))
+    (-not $_.PSIsContainer -and ($_.Name -match '^(S[CL][UEP][SM]|SCAJ)_\d' -or $_.Name -eq 'SYSTEM.CNF' -or $_.Extension -in '.iso', '.irx', '.elf'))
 })
 if ($bad.Count) { $bad | ForEach-Object { Write-Host "NOT ALLOWED in a payload: $($_.FullName)" -ForegroundColor Red }; throw 'game data in the payload' }
 

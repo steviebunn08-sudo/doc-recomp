@@ -44,9 +44,12 @@
 #include <string>
 #include <vector>
 
+#include "doc_region.h"
 #include "doc_version.h"
 #include "ps2tk_settings.h"
+#include "system_language.h"
 #include "themed_box.h"
+#include "translations.h"
 
 namespace
 {
@@ -75,6 +78,17 @@ namespace
         wchar_t path[MAX_PATH * 4];
         const DWORD n = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
         return std::filesystem::path(std::wstring(path, n)).parent_path();
+    }
+
+    // Stop 84: message boxes and list items in the system's language (translations.cpp).
+    int box(HWND owner, const wchar_t *text, const wchar_t *title, UINT type)
+    {
+        themed::g_buttonText = [](const wchar_t *t) { return ps2tkTr(t); };
+        return themed::box(owner, ps2tkTr(text).c_str(), title, type);
+    }
+    void addItem(HWND list, const std::wstring &text)
+    {
+        SendMessageW(list, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(ps2tkTr(text.c_str()).c_str()));
     }
 
     // ---- Monitors --------------------------------------------------------------------------------------------------
@@ -162,7 +176,7 @@ namespace
         wchar_t text[256];
         std::swprintf(text, std::size(text), L"%zu: %ls  (%dx%d%ls%ls)", index + 1,
                       m.name.empty() ? m.device.c_str() : m.name.c_str(), m.width, m.height,
-                      m.hz > 1 ? (L" " + std::to_wstring(m.hz) + L" Hz").c_str() : L"", m.primary ? L", main screen" : L"");
+                      m.hz > 1 ? (L" " + std::to_wstring(m.hz) + L" Hz").c_str() : L"", m.primary ? ps2tkTr(L", main screen").c_str() : L"");
         return text;
     }
 
@@ -517,8 +531,12 @@ namespace
     {
         const std::filesystem::path p(picked);
         std::error_code ec;
+        if (std::filesystem::is_directory(p / L"" DOC_REGION_SERIAL / L"replacements", ec))
+            return utf8((p / L"" DOC_REGION_SERIAL).wstring());
+#if !DOC_REGION_US // the US pack: PCSX2 names textures by their pixels, so what the discs share applies here too
         if (std::filesystem::is_directory(p / L"SLUS-21419" / L"replacements", ec))
             return utf8((p / L"SLUS-21419").wstring());
+#endif
         return utf8(p.wstring());
     }
 
@@ -542,8 +560,12 @@ namespace
             // Stop 65: a replacements folder with something in it (saving textures makes an empty one).
             if (hasFiles(root / L"replacements"))
                 return utf8(root.wstring());
+            if (hasFiles(root / L"" DOC_REGION_SERIAL / L"replacements"))
+                return utf8((root / L"" DOC_REGION_SERIAL).wstring());
+#if !DOC_REGION_US // as in texturePackFolder
             if (hasFiles(root / L"SLUS-21419" / L"replacements"))
                 return utf8((root / L"SLUS-21419").wstring());
+#endif
         }
         return {};
     }
@@ -560,8 +582,8 @@ namespace
     {
         const std::string t = texturesInUse(s);
         if (t.empty())
-            return s.textures == "none" ? L"None (the game's own textures)"
-                                        : L"None found (put a pack in a \"textures\" folder next to the game)";
+            return ps2tkTr(s.textures == "none" ? L"None (the game's own textures)"
+                                                : L"None found (put a pack in a \"textures\" folder next to the game)");
         return wide(t);
     }
 
@@ -574,7 +596,8 @@ namespace
         o.lpstrFilter = L"Disc images (*.iso)\0*.iso\0All files\0*.*\0";
         o.lpstrFile = file;
         o.nMaxFile = static_cast<DWORD>(std::size(file));
-        o.lpstrTitle = L"Choose your disc image (SLUS-21419)";
+        const std::wstring title = ps2tkTr(L"Choose your disc image") + L" (" DOC_REGION_SERIAL ")";
+        o.lpstrTitle = title.c_str();
         const std::wstring dir = current.empty() ? std::wstring() : std::filesystem::path(wide(current)).parent_path().wstring();
         o.lpstrInitialDir = dir.empty() ? nullptr : dir.c_str();
         o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
@@ -620,9 +643,10 @@ namespace
     {
         const MovieCounts c = countMovies();
         if (c.saved == 0)
-            return L"No movies saved yet (turn on \"Save movies as they play\" below)";
-        return std::to_wstring(c.saved) + (c.saved == 1 ? L" movie saved, " : L" movies saved, ") + std::to_wstring(c.hd) +
-               L" in HD" + (c.todo.empty() ? L"" : L" (" + std::to_wstring(c.todo.size()) + L" to upscale)");
+            return ps2tkTr(L"No movies saved yet (turn on \"Save movies as they play\" below)");
+        return std::to_wstring(c.saved) + ps2tkTr(c.saved == 1 ? L" movie saved, " : L" movies saved, ") +
+               std::to_wstring(c.hd) + ps2tkTr(L" in HD") +
+               (c.todo.empty() ? L"" : L" (" + std::to_wstring(c.todo.size()) + ps2tkTr(L" to upscale)"));
     }
 
     // video2x.exe: the one chosen before, else a "video2x" folder next to the exe or next to its folder.
@@ -649,7 +673,8 @@ namespace
         o.lpstrFilter = L"Video2X (video2x.exe)\0video2x.exe\0Programs (*.exe)\0*.exe\0";
         o.lpstrFile = file;
         o.nMaxFile = static_cast<DWORD>(std::size(file));
-        o.lpstrTitle = L"Choose video2x.exe (from Video2X's Windows download, unzipped)";
+        const std::wstring title = ps2tkTr(L"Choose video2x.exe (from Video2X's Windows download, unzipped)");
+        o.lpstrTitle = title.c_str();
         o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
         return GetOpenFileNameW(&o) ? std::wstring(file) : std::wstring();
     }
@@ -686,7 +711,7 @@ namespace
         const MovieCounts c = countMovies();
         if (c.saved == 0)
         {
-            themed::box(owner,
+            box(owner,
                         L"No movies are saved yet.\n\nTurn on \"Save movies as they play\", play, and each movie is saved "
                         L"from your disc as it plays. Then come back here to upscale them.",
                         L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
@@ -694,7 +719,7 @@ namespace
         }
         if (c.todo.empty())
         {
-            themed::box(owner,
+            box(owner,
                         L"Every saved movie already has an HD version in the movies_hd folder.\n\nTo upscale one again, "
                         L"delete its file there first.",
                         L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
@@ -703,7 +728,7 @@ namespace
         std::filesystem::path v2x = findUpscaler(s);
         if (v2x.empty())
         {
-            const int r = themed::box(owner,
+            const int r = box(owner,
                                       L"Upscaling uses Video2X, a free program (not part of this port).\n\n"
                                       L"Yes: choose video2x.exe now (unzip video2x-windows-amd64.zip first; putting the "
                                       L"\"video2x\" folder next to the game finds it by itself).\n"
@@ -758,7 +783,7 @@ namespace
         if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE | BELOW_NORMAL_PRIORITY_CLASS,
                             nullptr, exeDir().c_str(), &si, &pi))
         {
-            themed::box(owner, L"Could not start the upscale.", L"DoC Recomp", MB_OK | MB_ICONERROR);
+            box(owner, L"Could not start the upscale.", L"DoC Recomp", MB_OK | MB_ICONERROR);
             return false;
         }
         CloseHandle(pi.hThread);
@@ -777,7 +802,7 @@ namespace
             DWORD opts = 0;
             dlg->GetOptions(&opts);
             dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-            dlg->SetTitle(title);
+            dlg->SetTitle(ps2tkTr(title).c_str());
             // Open in the port's own textures folder next to the exe, else where PCSX2 keeps packs
             // (Documents\PCSX2\textures).
             std::filesystem::path start = exeDir() / L"textures";
@@ -835,11 +860,11 @@ namespace
     // Stop 66: the cutscenes box does nothing at the game's own field of view, so it is greyed with the reason then.
     void showFovCutscenes(HWND wnd, bool usable)
     {
-        HWND box = GetDlgItem(wnd, kFovCutscenes);
-        EnableWindow(box, usable);
-        SetWindowTextW(box, usable ? L"Field of view also in cutscenes (they are framed for the game's own view)"
-                                   : L"Field of view also in cutscenes (choose a field of view other than the game's first)");
-        InvalidateRect(box, nullptr, FALSE);
+        HWND check = GetDlgItem(wnd, kFovCutscenes);
+        EnableWindow(check, usable);
+        SetWindowTextW(check, ps2tkTr(usable ? L"Field of view also in cutscenes (they are framed for the game's own view)"
+                                   : L"Field of view also in cutscenes (choose a field of view other than the game's first)").c_str());
+        InvalidateRect(check, nullptr, FALSE);
     }
 
     std::wstring shownPath(const std::string &p, const wchar_t *none) { return p.empty() ? std::wstring(none) : wide(p); }
@@ -1046,7 +1071,7 @@ namespace
             {
                 readControls(ui);
                 if (startUpscale(h, ui.settings))
-                    SetDlgItemTextW(h, kMovieText, L"Upscaling in its own window (you can play meanwhile)");
+                    SetDlgItemTextW(h, kMovieText, ps2tkTr(L"Upscaling in its own window (you can play meanwhile)").c_str());
                 return 0;
             }
             if (id == kFovBox && HIWORD(wp) == CBN_SELCHANGE)
@@ -1069,7 +1094,7 @@ namespace
                     CloseHandle(pi.hProcess);
                 }
                 else
-                    themed::box(h, L"DoC Recomp.exe (the launcher) is not in the game's folder, so this copy cannot be added to Steam.", L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
+                    box(h, L"DoC Recomp.exe (the launcher) is not in the game's folder, so this copy cannot be added to Steam.", L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
                 return 0;
             }
             if (id == kUpdates || id == kLogs)
@@ -1102,7 +1127,7 @@ namespace
                 if (id == kLogs)
                 {
                     ui.settings.sendLogs = load().sendLogs;
-                    SetDlgItemTextW(h, kLogs, kSendLogsButton[sendLogsIndex(ui.settings)]);
+                    SetDlgItemTextW(h, kLogs, ps2tkTr(kSendLogsButton[sendLogsIndex(ui.settings)]).c_str());
                     InvalidateRect(GetDlgItem(h, kLogs), nullptr, TRUE);
                     return 0;
                 }
@@ -1115,7 +1140,7 @@ namespace
             }
             if (id == kPlay && ui.settings.iso.empty())
             {
-                themed::box(h, L"Choose your disc image first (Browse, next to Game disc).", L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
+                box(h, L"Choose your disc image first (Browse, next to Game disc).", L"DoC Recomp", MB_OK | MB_ICONINFORMATION);
                 return 0;
             }
             if (id == kPlay || id == kQuit)
@@ -1205,7 +1230,8 @@ namespace
         auto px = [&ui](int v) { return ui.px(v); };
         ui.font = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         ui.bold = CreateFontW(-px(24), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-        const int w = px(600), labelW = px(110), field = px(450), x0 = px(20), x1 = x0 + labelW, rowH = px(36);
+        const int longer = systemLanguage() == SystemLanguage::English ? 0 : 48; // stop 84: "Profundidad de campo" in one line
+        const int w = px(600 + longer), labelW = px(110 + longer), field = px(450), x0 = px(20), x1 = x0 + labelW, rowH = px(36);
         // Stop 79: the update check only in an installed copy (the launcher next to the game does it), with a row for its box.
         std::error_code installedEc;
         const bool installed = std::filesystem::exists(exeDir() / L"DoC Recomp.exe", installedEc);
@@ -1215,7 +1241,7 @@ namespace
         RECT work{};
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
         const std::string version = docVersion(exeDir());
-        const std::wstring title = L"DoC Recomp" + (version.empty() ? std::wstring() : L" " + wide(version) + L" (pre-alpha)") + L" - settings";
+        const std::wstring title = L"DoC Recomp" + (version.empty() ? std::wstring() : L" " + wide(version) + ps2tkTr(L" (pre-alpha)")) + ps2tkTr(L" - settings");
         const int ww = frameRect.right - frameRect.left, wh = frameRect.bottom - frameRect.top;
         ui.wnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, title.c_str(), style,
                                  work.left + (work.right - work.left - ww) / 2, std::max<LONG>(work.top, work.top + (work.bottom - work.top - wh) / 2), // stop 66: the title bar stays on a short screen
@@ -1232,7 +1258,7 @@ namespace
 
         auto make = [&](const wchar_t *cls, const wchar_t *t, DWORD st, int x, int y, int cw, int ch, int id, HFONT f)
         {
-            HWND c = CreateWindowExW(0, cls, t, WS_CHILD | WS_VISIBLE | st, x, y, cw, ch, ui.wnd,
+            HWND c = CreateWindowExW(0, cls, ps2tkTr(t).c_str(), WS_CHILD | WS_VISIBLE | st, x, y, cw, ch, ui.wnd,
                                      reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), inst, nullptr);
             SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(f ? f : ui.font), TRUE);
             return c;
@@ -1254,8 +1280,8 @@ namespace
 
         label(L"Display");
         HWND display = combo(kDisplay);
-        SendMessageW(display, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Borderless fullscreen"));
-        SendMessageW(display, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Window"));
+        addItem(display, L"Borderless fullscreen");
+        addItem(display, L"Window");
         SendMessageW(display, CB_SETCURSEL, s.display == "window" ? 1 : 0, 0);
         // Stop 66: vertical sync shares the row (also in the Insert menu's Display tab, live there).
         const int halfField = (field - px(8)) / 2;
@@ -1263,7 +1289,7 @@ namespace
         HWND vsyncBox = combo(kVsyncBox);
         SetWindowPos(vsyncBox, nullptr, x1 + field - halfField, y, halfField, px(220), SWP_NOZORDER);
         for (const wchar_t *t : kVsyncLabels)
-            SendMessageW(vsyncBox, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(t));
+            addItem(vsyncBox, t);
         SendMessageW(vsyncBox, CB_SETCURSEL, std::clamp(s.vsync, 0, 2), 0);
         y += rowH;
 
@@ -1272,7 +1298,7 @@ namespace
         int chosen = 0;
         for (size_t i = 0; i < ui.screens.size(); ++i)
         {
-            SendMessageW(screen, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(monitorLabel(ui.screens[i], i).c_str()));
+            addItem(screen, monitorLabel(ui.screens[i], i));
             if (!s.monitor.empty() && wide(s.monitor) == ui.screens[i].device)
                 chosen = static_cast<int>(i);
         }
@@ -1284,7 +1310,7 @@ namespace
         int resSel = 0;
         for (int i = 0; i < kResolutionCount; ++i)
         {
-            SendMessageW(res, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(kResolutions[i][1]));
+            addItem(res, kResolutions[i][1]);
             if (wide(s.resolution) == kResolutions[i][0])
                 resSel = i;
         }
@@ -1295,14 +1321,13 @@ namespace
         label(L"Anti-aliasing");
         HWND aa = combo(kAntiAliasBox);
         for (int i = 0; i < kAntiAliasCount; ++i)
-            SendMessageW(aa, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(kAntiAlias[i][1]).c_str()));
+            addItem(aa, wide(kAntiAlias[i][1]));
         SendMessageW(aa, CB_SETCURSEL, std::clamp(s.antiAlias, 0, kAntiAliasCount - 1), 0);
         y += rowH;
         label(L"Sharpening");
         HWND sharp = combo(kSharpenBox);
         for (int i = 0; i < kSharpenCount; ++i)
-            SendMessageW(sharp, CB_ADDSTRING, 0,
-                         reinterpret_cast<LPARAM>(wide(std::string(kSharpenLabels[i]) + (i ? ", AMD CAS" : "")).c_str()));
+            addItem(sharp, wide(std::string(ps2tkTr(kSharpenLabels[i])) + (i ? ", AMD CAS" : "")));
         SendMessageW(sharp, CB_SETCURSEL, sharpenIndex(s.sharpen), 0);
         y += rowH;
         // Stop 64: field of view (also a slider in the Insert menu's Graphics tab, live there).
@@ -1311,8 +1336,8 @@ namespace
         for (int i = 0; i < kFovCount; ++i)
         {
             const int t = kFovLevels[i];
-            const std::string text = fovText(t) + "\xC2\xB0" + (t == kFovGame ? " (the game's own)" : t < kFovGame ? " (narrower)" : " (wider)");
-            SendMessageW(fovBox, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(text).c_str()));
+            const std::string text = fovText(t) + "\xC2\xB0" + ps2tkTr(t == kFovGame ? " (the game's own)" : t < kFovGame ? " (narrower)" : " (wider)");
+            addItem(fovBox, wide(text));
         }
         SendMessageW(fovBox, CB_SETCURSEL, fovIndex(s.fov), 0);
         y += rowH;
@@ -1320,16 +1345,15 @@ namespace
         label(L"Depth of field");
         HWND dofBox = combo(kDofBox);
         for (int i = 0; i < kDofCount; ++i)
-            SendMessageW(dofBox, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(kDofChoices[i].label));
+            addItem(dofBox, kDofChoices[i].label);
         SendMessageW(dofBox, CB_SETCURSEL, dofIndex(s), 0);
         y += rowH;
         // Stop 66: the game's volume (also in the Insert menu's Sound tab, a slider there, live).
         label(L"Sound");
         HWND volBox = combo(kVolumeBox);
         for (int i = 0; i < kVolumeSteps; ++i)
-            SendMessageW(volBox, CB_ADDSTRING, 0,
-                         reinterpret_cast<LPARAM>((L"Volume " + std::to_wstring(100 - i * 10) + L"%" + (i == 0 ? L" (full)" : L"")).c_str()));
-        SendMessageW(volBox, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Muted"));
+            addItem(volBox, ps2tkTr(L"Volume ") + std::to_wstring(100 - i * 10) + L"%" + (i == 0 ? ps2tkTr(L" (full)") : std::wstring()));
+        addItem(volBox, L"Muted");
         SendMessageW(volBox, CB_SETCURSEL, volumeIndex(s), 0);
         y += rowH;
 
@@ -1354,8 +1378,8 @@ namespace
         y += rowH;
         label(L"Upscaler");
         HWND model = combo(kUpscaleModel);
-        SendMessageW(model, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Detailed (Real-ESRGAN plus, slow)"));
-        SendMessageW(model, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Fast (Real-ESRGAN anime video, smoother)"));
+        addItem(model, L"Detailed (Real-ESRGAN plus, slow)");
+        addItem(model, L"Fast (Real-ESRGAN anime video, smoother)");
         SendMessageW(model, CB_SETCURSEL, s.upscaleModel == "fast" ? 1 : 0, 0);
         y += rowH + px(8);
 

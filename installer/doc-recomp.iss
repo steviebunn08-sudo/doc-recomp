@@ -154,6 +154,7 @@ Type: filesandordirs; Name: "{app}\resources"
 Type: filesandordirs; Name: "{app}\shadercache_pcsx2"
 ; The game: the boot executable it extracts from the disc, and its logs.
 Type: files; Name: "{app}\cache\SLUS_214.19"
+Type: files; Name: "{app}\cache\SLES_541.85"
 Type: files; Name: "{app}\last-run.log"
 Type: files; Name: "{app}\ps2_log.txt"
 Type: files; Name: "{app}\imgui.ini"

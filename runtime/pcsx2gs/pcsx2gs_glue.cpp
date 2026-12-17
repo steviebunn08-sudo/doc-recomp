@@ -14,6 +14,7 @@
 //                    monitor; exclusive asks for DXGI exclusive, which falls back to borderless (child window)
 // PCSX2's GameIndex GS fixes for SLUS-21419 are always applied.
 #include "dod_pcsx2_gs.h"
+#include "../doc_region.h"
 #include <atomic>
 #include <cstdint>
 void ps2tkWidescreenField(); // widescreen.cpp (stop 47)
@@ -35,6 +36,7 @@ bool ps2tkPortKeyHeld(int vk); // usb_hid_host.cpp (stop 83): a port key, or its
 #include <vector>
 #include <filesystem>
 #include <iterator>
+#include "../translations.h"
 
 HMONITOR ps2tkChosenMonitor(); // launcher.cpp (stop 48)
 
@@ -504,7 +506,7 @@ namespace
                         std::lock_guard<std::mutex> lock(g_shotsMutex);
                         g_shots.push_back(path);
                     }
-                    const std::string note = std::string("Screenshot saved: screenshots\\") +
+                    const std::string note = (std::string(ps2tkTr("Screenshot saved: ")) + "screenshots\\") +
                                              path.substr(path.find_last_of('\\') + 1);
                     dodpcsx2::setOsd(note.c_str(), 0x000F102Eu, 0.85f, nullptr); // the menus' maroon, R in the low byte
                     noteUntil = std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -563,7 +565,7 @@ namespace
                     if (draws && CreateDirectoryA((dir + "/cap").c_str(), nullptr) &&
                         CreateDirectoryA((dir + "/cap/draws").c_str(), nullptr))
                         dodpcsx2::requestLineCapture((dir + "/cap").c_str(), false, false,
-                                                     "Dirge of Cerberus SLUS-21419 (F8 capture)");
+                                                     "Dirge of Cerberus " DOC_REGION_SERIAL " (F8 capture)");
                 }
             }
             f8Was = f8;
@@ -744,7 +746,7 @@ void ps2tkGsInstall()
     }
     else
     {
-        g_textureRoot = exeDirUtf8() + "\\textures\\SLUS-21419";
+        g_textureRoot = exeDirUtf8() + "\\textures\\" DOC_REGION_SERIAL;
         options += ";texture_dir=" + g_textureRoot + ";texture_load=0";
     }
     if (const char *dump = std::getenv("PS2TK_GS_TEXTURE_DUMP"); dump && std::strcmp(dump, "1") == 0)

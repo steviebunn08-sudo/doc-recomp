@@ -51,7 +51,10 @@ try {
     $cnf = Get-Content (Join-Path $root 'SYSTEM.CNF') -Raw
     if ($cnf -notmatch 'BOOT2\s*=\s*cdrom0:\\([^;]+)') { throw 'no BOOT2 line in SYSTEM.CNF' }
     $elf = $Matches[1].Trim()
-    if ($elf -ne 'SLUS_214.19') { throw "this is not the US disc (boot executable $elf, expected SLUS_214.19)" }
+    # The release's config folder; the launcher has the same rule (kReleases in launcher\doc_launcher.cpp).
+    $region = ($elf -replace '_', '-') -replace '\.', ''
+    if ($region -ne 'SLUS-21419' -and $env:DOC_ALLOW_REGIONS -ne '1') { throw "this is not the US disc (boot executable $elf, expected SLUS_214.19); DOC_ALLOW_REGIONS=1 builds another release that has a config folder" }
+    if (-not (Test-Path (Join-Path $src "config\$region\doc.toml"))) { throw "no config for this disc (boot executable $elf, config\$region)" }
     Copy-Item (Join-Path $root $elf) $game -Force
 }
 finally { Dismount-DiskImage -ImagePath $Iso | Out-Null }
@@ -62,11 +65,11 @@ Write-Host '=== 2/4 Recompiling'
 $recomp = Join-Path $bin 'ps2_recomp.exe'
 Push-Location $src
 try {
-    & $python -I tools\find_functions.py game\SLUS_214.19 config\functions.csv config\overlay_calls.txt *> (Join-Path $logs 'find_functions.log'); Check 'find_functions.py'
+    & $python -I tools\find_functions.py "game\$elf" "config\$region\functions.csv" "config\$region\overlay_calls.txt" *> (Join-Path $logs 'find_functions.log'); Check 'find_functions.py'
     if (Test-Path generated) { Remove-Item -Recurse -Force generated }
     New-Item -ItemType Directory generated | Out-Null
-    & $recomp config\doc.toml *> (Join-Path $logs 'recomp.log'); Check 'ps2_recomp'
-    & $python -I tools\recomp_overlays.py $Iso $recomp *> (Join-Path $logs 'overlays.log'); Check 'recomp_overlays.py'
+    & $recomp "config\$region\doc.toml" *> (Join-Path $logs 'recomp.log'); Check 'ps2_recomp'
+    & $python -I tools\recomp_overlays.py $Iso $recomp --region $region *> (Join-Path $logs 'overlays.log'); Check 'recomp_overlays.py'
 }
 finally { Pop-Location }
 Lap 'recompile'
@@ -74,7 +77,7 @@ Lap 'recompile'
 # 3. Configure: everything from the payload, nothing fetched.
 Write-Host '=== 3/4 Configuring'
 $deps = (Join-Path $Dir 'deps') -replace '\\', '/'
-$cfg = @('-S', $src, '-B', $build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+$cfg = @('-S', $src, '-B', $build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DDOC_REGION=$region",
     '-DCMAKE_C_COMPILER=clang', '-DCMAKE_CXX_COMPILER=clang++',
     "-DDOC_KZBRIDGE_DIR=$($bin -replace '\\', '/')",
     "-DDOC_MSVC_RUNTIME_DIR=$($bin -replace '\\', '/')",

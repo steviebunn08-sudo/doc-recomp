@@ -25,6 +25,7 @@
 #define NOMINMAX
 #endif
 #include "../doc_version.h"
+#include "../translations.h"
 #include <windows.h>
 #include <dxgi.h>
 #include <shellapi.h>
@@ -43,6 +44,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "../translations.h"
 
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "shell32.lib")
@@ -515,7 +517,7 @@ namespace
             std::fprintf(stderr, "[report] failed: %s\n", why.c_str());
             std::lock_guard<std::mutex> lock(g_mutex);
             g_state = 3;
-            g_message = "The report could not be saved: " + why;
+            g_message = ps2tkTr("The report could not be saved: ") + why;
         };
         // A replay saved just before the menu opened may still be collecting its 2 s after (it writes anyway after
         // 6 s without pictures) or being written.
@@ -652,14 +654,14 @@ namespace
         g_reportZip = dir / wide(reportZip);
         g_picturesZip = anyPictures ? dir / wide(picturesZip) : fs::path();
         g_issueOpened = g_picturesCopied = false;
-        g_message = "Saved in reports\\" + folderName + ":\n" + reportZip +
-                    " (your words, report.txt, settings and logs: fine for a public GitHub issue)";
+        g_message = ps2tkTr("Saved in reports\\") + folderName + ":\n" + reportZip +
+                    ps2tkTr(" (your words, report.txt, settings and logs: fine for a public GitHub issue)");
         if (anyPictures)
             g_message += "\n" + picturesZip + " (" + std::to_string(replays) + " replay" + (replays == 1 ? "" : "s") + ", " +
                          std::to_string(shots) + " screenshot" + (shots == 1 ? "" : "s") +
-                         "): the game's art, so not for GitHub; keep it in case the developer asks for it";
+                         ps2tkTr("): the game's art, so not for GitHub; keep it in case the developer asks for it");
         else
-            g_message += "\nNo pictures were attached.";
+            g_message += std::string("\n") + ps2tkTr("No pictures were attached.");
     }
 }
 
@@ -677,7 +679,14 @@ std::vector<std::pair<std::string, bool>> ps2tkReportAttachments()
     std::lock_guard<std::mutex> lock(g_mutex);
     std::vector<std::pair<std::string, bool>> out;
     for (const Attachment &a : g_attachments)
-        out.emplace_back(a.label, a.on);
+    {
+        // Stop 84: report.txt keeps the English label; the menu shows it translated.
+        std::string label = a.label;
+        for (const char *part : {"Replay ", "Screenshot ", " pictures)"})
+            if (const size_t at = label.find(part); at != std::string::npos)
+                label.replace(at, std::strlen(part), ps2tkTr(part));
+        out.emplace_back(label, a.on);
+    }
     return out;
 }
 void ps2tkReportAttachSet(int i, bool on)

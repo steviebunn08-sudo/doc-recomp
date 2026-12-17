@@ -14,6 +14,9 @@
 
 namespace themed
 {
+    // Set by a program whose boxes are translated: gives the buttons' texts (OK, Cancel, Yes, No) in its language.
+    inline std::wstring (*g_buttonText)(const wchar_t *english) = nullptr;
+
     namespace detail
     {
         constexpr COLORREF kBg = RGB(18, 8, 8), kPanel = RGB(46, 16, 15), kPanelHi = RGB(74, 24, 21),
@@ -234,7 +237,7 @@ namespace themed
         int x = clientW - pad - int(labels.size()) * bw - (int(labels.size()) - 1) * bgap;
         for (const auto &[id, label] : labels)
         {
-            HWND btn = CreateWindowExW(0, L"BUTTON", label, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, x,
+            HWND btn = CreateWindowExW(0, L"BUTTON", g_buttonText ? g_buttonText(label).c_str() : label, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, x,
                                        clientH - pad - bh, bw, bh, wnd, HMENU(INT_PTR(id)), GetModuleHandleW(nullptr),
                                        nullptr);
             SendMessageW(btn, WM_SETFONT, WPARAM(b.font), TRUE);

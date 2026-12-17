@@ -32,6 +32,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "../translations.h"
 
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -137,7 +138,7 @@ namespace
         {
             std::fprintf(stderr, "[replay] could not make %s: %s\n", narrow(capture.wstring()).c_str(), ec.message().c_str());
             if (!forReport)
-                ps2tkOsdNote("The replay could not be saved (see last-run.log)", 3.0);
+                ps2tkOsdNote(ps2tkTr("The replay could not be saved (see last-run.log)"), 3.0);
             return false;
         }
         std::sort(pictures.begin(), pictures.end(), [](const Picture &a, const Picture &b) { return a.field < b.field; });
@@ -190,7 +191,7 @@ namespace
             std::lock_guard<std::mutex> lock(g_mutex);
             g_savedFolders.push_back(capture);
         }
-        ps2tkOsdNote("Replay saved: " + shown + " (Insert > Report attaches it)", 4.0);
+        ps2tkOsdNote(ps2tkTr("Replay saved: ") + shown + ps2tkTr(" (Insert > Report attaches it)"), 4.0);
         return true;
     }
 
@@ -273,7 +274,7 @@ namespace
         std::lock_guard<std::mutex> lock(g_mutex);
         if (!g_enabled.load())
         {
-            ps2tkOsdNote("The replay is off: Insert > Interface > Keep a replay for bug reports", 3.0);
+            ps2tkOsdNote(ps2tkTr("The replay is off: Insert > Interface > Keep a replay for bug reports"), 3.0);
             return;
         }
         if (g_saving)
@@ -287,7 +288,7 @@ namespace
         g_saved.assign(g_ring.begin(), g_ring.end());
         std::fprintf(stderr, "[replay] %s at field %llu: %zu pictures before, recording 2 s more\n", g_keyHow.c_str(),
                      static_cast<unsigned long long>(g_keyField), g_saved.size());
-        ps2tkOsdNote("Saving the replay (the last 5 seconds and the next 2)...", 3.0);
+        ps2tkOsdNote(ps2tkTr("Saving the replay (the last 5 seconds and the next 2)..."), 3.0);
     }
 }
 

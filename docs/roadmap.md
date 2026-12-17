@@ -338,6 +338,15 @@ Each stage is "done" when it has a checkable result, not just code.
   `installer/doc-recomp.iss`. **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
   installer; the revolver as Inno Setup's `WizardImageFile` (`installer_banner_*`) and the heads as its
   `WizardSmallImageFile` (`installer_small_*`), at 100 % and 250 %. All original art, made for the project.
+- **Done 2026-12-17 (stop 84): the European disc runs, and the port's menus speak five languages (not released yet).**
+  *PAL* (SLES-54185): one config folder per release, `tools/match_functions.py` (finds the US addresses in another
+  executable), `runtime/doc_region.h`, a table of known discs in the launcher, patches 0077 and 0078 (50 fields a
+  second, the console's language). It boots, plays its movies and reaches the first level, behind
+  `DOC_ALLOW_REGIONS=1`. Results and what is open: [plans/other-regions.md](plans/other-regions.md). *Menus:* the
+  settings window and the Insert menu follow Windows' language (English, French, German, Spanish, Italian;
+  `PS2TK_LANGUAGE` overrides). Reports and GitHub issues stay in English. Every language was looked at in the settings
+  window and, one or two tabs each, in the Insert menu. **Left:** a native speaker's look at the texts; the
+  launcher (DoC Recomp.exe) and the installer are still English; the keyboard pictures show the US layout.
 - **Done 2026-12-14 (stop 83): a laptop picture in the Controls tab (not released yet).** Asked by the playtester "to be
   thorough" after running the port on an older Ryzen laptop. A "Keyboard picture" choice (Auto, Desktop, Laptop;
   `keyboard_picture=` in settings.ini) shows a laptop keyboard (no number pad or navigation block, a shorter function row

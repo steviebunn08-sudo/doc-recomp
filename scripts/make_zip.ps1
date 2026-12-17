@@ -16,7 +16,7 @@ if ($made -ne "version $version") { throw "the payload is '$made', VERSION says 
 
 $bad = @(Get-ChildItem $payload -Recurse -Force | Where-Object {
     ($_.PSIsContainer -and $_.Name -in 'generated', 'generated_overlays', 'game') -or
-    (-not $_.PSIsContainer -and ($_.Name -like 'SLUS_*' -or $_.Name -eq 'SYSTEM.CNF' -or $_.Extension -in '.iso', '.irx', '.elf'))
+    (-not $_.PSIsContainer -and ($_.Name -match '^(S[CL][UEP][SM]|SCAJ)_\d' -or $_.Name -eq 'SYSTEM.CNF' -or $_.Extension -in '.iso', '.irx', '.elf'))
 })
 if ($bad.Count) { $bad | ForEach-Object { Write-Host "NOT ALLOWED in a release: $($_.FullName)" -ForegroundColor Red }; throw 'game data in the payload' }
 

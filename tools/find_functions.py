@@ -11,7 +11,7 @@ prologues after returns, then cuts each function at the point where its code
 turns into data.
 
 Usage:
-    python3 tools/find_functions.py game/SLUS_214.19 config/functions.csv [config/overlay_calls.txt]
+    python3 tools/find_functions.py game/SLUS_214.19 config/SLUS-21419/functions.csv [config/SLUS-21419/overlay_calls.txt]
 
 The optional third file lists addresses called from code the game loads at runtime
 (tools/recomp_overlays.py writes it). Nothing in the ELF calls those functions, so they

@@ -1,0 +1,7 @@
+# Europe (PAL), SLES-54185 (boot program SLES_541.85). Read by tools/recomp_overlays.py. Addresses only.
+serial = "SLES-54185"
+boot = "SLES_541.85"
+# Word +0x40 of the code images in KEL.DAT built against this executable (18 images; 29 more are 0x44FC02A0).
+overlay_version = 0x44FC0270
+overlay_base = 0xAA0000
+overlay_end = 0xBBFF00

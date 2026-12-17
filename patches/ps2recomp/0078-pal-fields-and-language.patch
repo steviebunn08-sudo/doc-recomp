@@ -1,0 +1,230 @@
+ps2-recomp-toolkit patch 0078 (Dirge of Cerberus stop 84, 2026-12-17; ours, written by Claude, an AI). GPL-3.0.
+VBlanks came 60 times a second whatever video mode the game set. With a PAL mode (sceGsResetGraph, SetGsCrt) they now
+come 50 times a second: the EE's VBlank, the IOP's vblank waits and the sceCdSt field clock. Games for Europe are timed
+for that (the European Dirge of Cerberus has no 60 Hz choice).
+g_ps2tkOsdLanguage is the language GetOsdConfigParam reports (English, as before, unless the port sets it before the
+game runs): games with several languages on the disc choose theirs by it.
+
+diff --git a/ps2xIOP/src/emulator/imports/iop_vblank.cpp b/ps2xIOP/src/emulator/imports/iop_vblank.cpp
+index c3bcf33..c36b5ac 100644
+--- a/ps2xIOP/src/emulator/imports/iop_vblank.cpp
++++ b/ps2xIOP/src/emulator/imports/iop_vblank.cpp
+@@ -4,6 +4,11 @@
+ #include "../iop_emulator_const.h"
+ #include "../core/iop_kernel.h"
+ 
++#include <atomic>
++
++// Patch 0078: the game set a PAL video mode: 50 fields a second, on the EE (EeScheduler.cpp, CD.cpp) and here.
++std::atomic<bool> g_ps2tkPalVideo{false};
++
+ namespace ps2x::iop::detail
+ {
+     IopVblank::IopVblank(IopKernel &kernel) noexcept
+@@ -21,11 +26,12 @@ namespace ps2x::iop::detail
+         case 7: // WaitNonVblank
+         {
+             const bool waitForEnd = ordinal == 5u || ordinal == 7u;
+-            const uint64_t phase = waitForEnd ? kVblankEndPhaseCycles : 0u;
+-            const uint64_t fieldStart = currentCycle - (currentCycle % kVblankPeriodCycles);
++            const uint64_t period = g_ps2tkPalVideo.load(std::memory_order_relaxed) ? kPalVblankPeriodCycles : kVblankPeriodCycles;
++            const uint64_t phase = waitForEnd ? period / 16u : 0u;
++            const uint64_t fieldStart = currentCycle - (currentCycle % period);
+             uint64_t wakeCycle = fieldStart + phase;
+             if (wakeCycle <= currentCycle)
+-                wakeCycle += kVblankPeriodCycles;
++                wakeCycle += period;
+             m_kernel.delayCurrentUntil(wakeCycle, cpu);
+             cpu.gpr[2] = 0u;
+             return true;
+diff --git a/ps2xIOP/src/emulator/iop_emulator_const.h b/ps2xIOP/src/emulator/iop_emulator_const.h
+index 1dd7210..1445644 100644
+--- a/ps2xIOP/src/emulator/iop_emulator_const.h
++++ b/ps2xIOP/src/emulator/iop_emulator_const.h
+@@ -8,7 +8,7 @@ constexpr uint64_t kIopClockHz = 36'864'000ull;
+ // scheduler waits, not no-op timing hints: returning immediately lets
+ // high-priority IRX threads busy-loop and starve RPC server threads.
+ constexpr uint64_t kVblankPeriodCycles = (kIopClockHz * 1001ull + 30'000ull) / 60'000ull;
+-constexpr uint64_t kVblankEndPhaseCycles = kVblankPeriodCycles / 16ull;
++constexpr uint64_t kPalVblankPeriodCycles = kIopClockHz / 50ull; // patch 0078
+ constexpr uint32_t kDefaultSlice = 256u;
+ constexpr uint32_t kMaxCallInstructions = 2'000'000u;
+ // RPC handlers are host calls. libsd's sceSdInit waits out its busy loops for millions of instructions inside one (the
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index 2e64e59..dc33bda 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -13,6 +13,8 @@
+ #include <limits>
+ #include <stdexcept>
+ 
++extern std::atomic<bool> g_ps2tkPalVideo; // patch 0078, defined in ps2xIOP iop_vblank.cpp
++
+ namespace
+ {
+     constexpr int KE_OK = 0;
+@@ -35,7 +37,6 @@ namespace
+     constexpr uint32_t WEF_OR = 0x01u;
+     constexpr uint32_t WEF_CLEAR = 0x10u;
+     constexpr uint32_t WEF_CLEAR_ALL = 0x20u;
+-    constexpr auto kVBlankPeriod = std::chrono::microseconds(16667);
+     constexpr auto kVBlankDuration = std::chrono::microseconds(500);
+     constexpr uint64_t kAlarmTickMicroseconds = 64u;
+     constexpr uint32_t kDebugPublishDispatchInterval = 4096u;
+@@ -54,7 +55,11 @@ namespace
+         return std::chrono::seconds(wholeSeconds) + std::chrono::nanoseconds(remainingNanoseconds);
+     }
+ 
+-    constexpr uint64_t kVBlankPeriodCycles = microsecondsToEeCycles(16667u);
++    // Patch 0078: 50 fields a second once the game sets a PAL video mode (GS.cpp sceGsResetGraph, System.cpp GsSetCrt).
++    uint64_t vblankPeriodUs()
++    {
++        return g_ps2tkPalVideo.load(std::memory_order_relaxed) ? 20000u : 16667u;
++    }
+     constexpr uint64_t kVBlankDurationCycles = microsecondsToEeCycles(500u);
+     constexpr uint64_t kAlarmTickCycles = microsecondsToEeCycles(kAlarmTickMicroseconds);
+ 
+@@ -155,8 +160,10 @@ void EeScheduler::reset(uint8_t *rdram, const R5900Context &mainContext)
+     m_threads.emplace(main.id, std::move(main));
+     m_readyQueues[0].push_back(kMainThreadId);
+     anchorTimeline(std::chrono::steady_clock::now(), m_eeCycle); // patch 0047
+-    scheduleEvent(m_eeCycle + kVBlankPeriodCycles,
+-                  timelineHostTime(m_eeCycle + kVBlankPeriodCycles, std::chrono::steady_clock::now() + kVBlankPeriod),
++    const uint64_t periodUs = vblankPeriodUs();
++    const uint64_t firstVBlank = m_eeCycle + microsecondsToEeCycles(periodUs);
++    scheduleEvent(firstVBlank,
++                  timelineHostTime(firstVBlank, std::chrono::steady_clock::now() + std::chrono::microseconds(periodUs)),
+                   EeEvent{EeEventType::VBlankStart, 0, 0});
+     publishSnapshot();
+ }
+@@ -2020,9 +2027,11 @@ void EeScheduler::processDueDeadlines()
+                               timelineHostTime(scheduled.deadlineCycle + kVBlankDurationCycles,
+                                                scheduled.hostDeadline + kVBlankDuration),
+                               EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
+-                scheduleEvent(scheduled.deadlineCycle + kVBlankPeriodCycles,
+-                              timelineHostTime(scheduled.deadlineCycle + kVBlankPeriodCycles,
+-                                               scheduled.hostDeadline + kVBlankPeriod),
++                const uint64_t periodUs = vblankPeriodUs();
++                const uint64_t nextVBlank = scheduled.deadlineCycle + microsecondsToEeCycles(periodUs);
++                scheduleEvent(nextVBlank,
++                              timelineHostTime(nextVBlank,
++                                               scheduled.hostDeadline + std::chrono::microseconds(periodUs)),
+                               EeEvent{EeEventType::VBlankStart, 0, 0});
+             }
+             processEvent(scheduled.event);
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
+index 56a978e..07a2cb6 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/CD.cpp
+@@ -3,6 +3,8 @@
+ #include "MPEG.h"
+ #include "runtime/ee_scheduler.h"
+ 
++extern std::atomic<bool> g_ps2tkPalVideo; // patch 0078, defined in ps2xIOP iop_vblank.cpp
++
+ namespace ps2_stubs
+ {
+     namespace
+@@ -11,6 +13,11 @@ namespace ps2_stubs
+         constexpr uint32_t kDvdSectorsPerSecondX1 = 675u;
+         constexpr uint32_t kDvdSectorsPerSecondX4 = kDvdSectorsPerSecondX1 * 4u;
+         constexpr uint64_t kNtScFieldsPerSecondNumerator = 60000u;
++        // Patch 0078: 50 fields a second in a PAL video mode, over the same denominator.
++        uint64_t fieldsPerSecondNumerator()
++        {
++            return g_ps2tkPalVideo.load(std::memory_order_relaxed) ? 50050u : kNtScFieldsPerSecondNumerator;
++        }
+         constexpr uint64_t kNtScFieldsPerSecondDenominator = 1001u;
+ 
+         struct CdStreamTimingState
+@@ -91,8 +98,8 @@ namespace ps2_stubs
+             // 59.94 Hz field clock: sectors = fields * sectors/s * 1001 / 60000.
+             const uint64_t unitsPerTick = static_cast<uint64_t>(g_cdStreamTiming.sectorsPerSecond) * kNtScFieldsPerSecondDenominator;
+             const uint64_t accumulated = g_cdStreamTiming.productionRemainder + elapsedTicks * unitsPerTick;
+-            const uint64_t elapsedProduction = accumulated / kNtScFieldsPerSecondNumerator;
+-            g_cdStreamTiming.productionRemainder = accumulated % kNtScFieldsPerSecondNumerator;
++            const uint64_t elapsedProduction = accumulated / fieldsPerSecondNumerator();
++            g_cdStreamTiming.productionRemainder = accumulated % fieldsPerSecondNumerator();
+             if (elapsedProduction == 0u)
+             {
+                 return;
+@@ -152,7 +159,7 @@ namespace ps2_stubs
+                 return now;
+             }
+ 
+-            const uint64_t requiredUnits = static_cast<uint64_t>(sectorsNeeded) * kNtScFieldsPerSecondNumerator;
++            const uint64_t requiredUnits = static_cast<uint64_t>(sectorsNeeded) * fieldsPerSecondNumerator();
+             const uint64_t remainingUnits = requiredUnits > g_cdStreamTiming.productionRemainder
+                                                 ? requiredUnits - g_cdStreamTiming.productionRemainder
+                                                 : 0u;
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+index 2c840b9..49888c5 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp
+@@ -13,6 +13,8 @@ std::atomic<uint64_t> g_ps2tkGsSwaps{0};
+ std::atomic<uint64_t> g_ps2tkGsSyncVs{0};
+ std::atomic<uint64_t> g_ps2tkGsSwapMaxGapNs{0};
+ 
++extern std::atomic<bool> g_ps2tkPalVideo; // patch 0078, defined in ps2xIOP iop_vblank.cpp
++
+ namespace
+ {
+     void ps2tkNoteSwap()
+@@ -803,7 +805,9 @@ namespace ps2_stubs
+                     ps2tk_gs::hooks().reset();
+                 // SMODE1 as the BIOS SetGsCrt programs it (values from PS2Recomp-Fixer by She39). A GS that reads
+                 // SMODE1.CMOD (PCSX2's GSState::GetVideoMode) takes 0 for VESA and shows nothing for NTSC output.
+-                if ((omode & 0xFFu) == 3u || (omode & 0xFFu) == 1u)
++                const bool palVideo = (omode & 0xFFu) == 3u || (omode & 0xFFu) == 1u;
++                g_ps2tkPalVideo.store(palVideo, std::memory_order_relaxed); // patch 0078: the field rate
++                if (palVideo)
+                     runtime->memory().gs().smode1 = 0x740836504ull; // CMOD 3 (PAL)
+                 else
+                     runtime->memory().gs().smode1 = 0x740834504ull; // CMOD 2 (NTSC), LC 32, RC 4
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h
+index 6204325..d826208 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/Helpers/Runtime.h
+@@ -306,6 +306,8 @@ static uint32_t makeReadableOsdConfig2RawLocked()
+     return sanitizeOsdConfig2Raw(raw);
+ }
+ 
++extern std::atomic<uint32_t> g_ps2tkOsdLanguage; // Patch 0078, System.cpp
++
+ static void ensureOsdConfigInitialized()
+ {
+     std::lock_guard<std::mutex> lock(g_osd_mutex);
+@@ -319,7 +321,7 @@ static void ensureOsdConfigInitialized()
+     uint32_t japLanguage = 1; // non-japanese
+     uint32_t ps1drvConfig = 0;
+     uint32_t version = 1;  // OSD2
+-    uint32_t language = 1; // English
++    uint32_t language = g_ps2tkOsdLanguage.load(std::memory_order_relaxed);
+     g_osd_config_raw = packOsdConfig(spdifMode, screenType, videoOutput, japLanguage, ps1drvConfig, version, language, tz);
+     g_osd_config2_raw = packOsdConfig2(0, 0, 0, 0, version, language);
+     g_osd_config_initialized = true;
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+index e2ea45b..016f9c1 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+@@ -1,6 +1,11 @@
+ #include "Common.h"
+ #include "System.h"
+ 
++extern std::atomic<bool> g_ps2tkPalVideo; // patch 0078, defined in ps2xIOP iop_vblank.cpp
++// Patch 0078: the console's language (0 Japanese, 1 English, 2 French, 3 Spanish, 4 German, 5 Italian, 6 Dutch,
++// 7 Portuguese), to be set before the game runs.
++std::atomic<uint32_t> g_ps2tkOsdLanguage{1u};
++
+ namespace ps2_syscalls
+ {
+     void GsSetCrt(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+@@ -22,6 +27,8 @@ namespace ps2_syscalls
+             // 2 = NTSC, 3 = PAL. A GS that reads SMODE1.CMOD (PCSX2's GSState::GetVideoMode) takes 0 for VESA.
+             // Values from PS2Recomp-Fixer by She39 ("as the BIOS writes it").
+             // Some callers pass 0 = NTSC / 1 = PAL instead, so both are taken.
++            if (videoMode >= 0 && videoMode <= 3) // patch 0078: the field rate
++                g_ps2tkPalVideo.store(videoMode == 3 || videoMode == 1, std::memory_order_relaxed);
+             if (videoMode == 2 || videoMode == 0)
+                 gs.smode1 = 0x740834504ull; // CMOD 2 (NTSC), LC 32, RC 4
+             else if (videoMode == 3 || videoMode == 1)

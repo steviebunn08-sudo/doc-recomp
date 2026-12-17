@@ -18,6 +18,7 @@
 //
 //   PS2TK_HD_MOVIE_LOG=1   one line per field of what the stream holds while a movie plays (tests)
 #include "dod_pcsx2_gs.h"
+#include "../doc_region.h"
 
 #include <algorithm>
 #include <atomic>
@@ -244,7 +245,7 @@ namespace
             // Stop 50: a movie skipped part way through also ends here, so the longer of the saved file and this one
             // is kept: watching a movie to its end later replaces a skipped one, and a skip never shortens a whole one.
             const double had = complete ? fileSeconds(m_path) : 0.0;
-            const double now = m_pictureCount * 1001.0 / 30000.0;
+            const double now = m_pictureCount * double(DOC_MOVIE_RATE_DEN) / double(DOC_MOVIE_RATE_NUM);
             if (complete && had > 0.0 && had + 0.5 >= now)
             {
                 std::filesystem::remove(part, ec);
@@ -287,8 +288,8 @@ namespace
             m_venc->width = kPicW;
             m_venc->height = kPicH;
             m_venc->pix_fmt = AV_PIX_FMT_BGR0;
-            m_venc->time_base = AVRational{1001, 30000};
-            m_venc->framerate = AVRational{30000, 1001};
+            m_venc->time_base = AVRational{DOC_MOVIE_RATE_DEN, DOC_MOVIE_RATE_NUM};
+            m_venc->framerate = AVRational{DOC_MOVIE_RATE_NUM, DOC_MOVIE_RATE_DEN};
             m_venc->sample_aspect_ratio = AVRational{14, 15}; // 640x448 shown 4:3
             m_venc->thread_count = 4;
             av_opt_set_int(m_venc->priv_data, "slices", 16, 0);
@@ -358,8 +359,8 @@ namespace
                     dst[4 * x + 3] = 0;
                 }
             }
-            // Picture 0 sits where the sound was when it arrived, so the file plays in sync; the rest follow at 29.97.
-            const int64_t start = firstSample > 0 ? (firstSample * 30000 + 24000 * 1001) / (48000 * 1001) : 0;
+            // Picture 0 sits where the sound was when it arrived, so the file plays in sync; the rest follow at their rate.
+            const int64_t start = firstSample > 0 ? (firstSample * DOC_MOVIE_RATE_NUM + 24000 * DOC_MOVIE_RATE_DEN) / (48000 * DOC_MOVIE_RATE_DEN) : 0;
             m_vframe->pts = start + m_pictureCount++;
             if (avcodec_send_frame(m_venc, m_vframe) >= 0)
                 drain(m_venc, m_vs);

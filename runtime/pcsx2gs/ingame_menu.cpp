@@ -15,7 +15,7 @@
 // Keys: Insert or Esc closes it (or Back to the game), arrows move, Left / Right change a setting, Enter / Space
 // choose, Q / E (or Page Up / Page Down) switch tabs. Controller: Home (PS / Xbox / Home button, stop 54) opens it, D-pad or left
 // stick, A / cross, LB / RB (L1 / R1) for tabs, B / circle, Start or Home closes. The keys that closed it are let go of before the game goes on, so Enter (Start) or Esc
-// never reach the game. PS2TK_MENU=off: no menu.
+// never reach the game. PS2TK_MENU=off: no menu. PS2TK_MENU_OPEN=<field>:<tab>: opens by itself (tests).
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -25,6 +25,7 @@
 #include "dod_pcsx2_gs.h"
 #include "pcsx2gs_api.h"
 #include "../ps2tk_settings.h"
+#include "../translations.h"
 
 #include <algorithm>
 #include <atomic>
@@ -76,6 +77,7 @@ bool ps2tkTextureDumping();
 std::string ps2tkTextureDumpFolder();
 int ps2tkTextureDumpCount();
 struct Pcsx2GsUi;
+const Pcsx2GsUi *ps2tkTranslatedUi(const Pcsx2GsUi *ui); // translated_ui.cpp (stop 84): the system's language
 void ps2tkDrawControlsDiagram(const Pcsx2GsUi *ui, bool kbm, bool narrow, int padKind, const char *padName,
                               bool laptop); // stop 53 (laptop: stop 83)
 bool ps2tkLooksLikeLaptop();               // controls_diagram.cpp (stop 83): a battery and a touchpad
@@ -384,7 +386,7 @@ namespace
         {
             const std::string where = v.texturesFolder.empty()
                                           ? std::string("No pack found: put one in a \"textures\" folder next to the game.")
-                                          : "Pack: " + v.texturesFolder;
+                                          : ps2tkTr("Pack: ") + v.texturesFolder;
             ui->note(where.c_str());
         }
         ui->spacing();
@@ -392,16 +394,17 @@ namespace
             applyLive(v);
         {
             char line[160];
-            std::snprintf(line, sizeof(line), "%d movie%s saved, %d with an HD version.", g_moviesSaved,
-                          g_moviesSaved == 1 ? "" : "s", g_moviesHd);
+            std::snprintf(line, sizeof(line), ps2tkTr(g_moviesSaved == 1 ? "%d movie saved, %d with an HD version."
+                                                                         : "%d movies saved, %d with an HD version."),
+                          g_moviesSaved, g_moviesHd);
             ui->note(line);
         }
         ui->spacing();
         if (chooseBool(ui, "Save textures", v.saveTextures, "Off", "On", kHelpSaveTextures))
             applyLive(v);
         {
-            const std::string where = std::to_string(g_texturesSaved) + (g_texturesSaved == 1 ? " texture" : " textures") +
-                                      " in " + ps2tkTextureDumpFolder();
+            const std::string where = std::to_string(g_texturesSaved) +
+                                      ps2tkTr(g_texturesSaved == 1 ? " texture in " : " textures in ") + ps2tkTextureDumpFolder();
             ui->note(where.c_str());
         }
         ui->spacing();
@@ -420,7 +423,8 @@ namespace
             }
             int strength = std::clamp(v.dofStrength, 0, 100) / 5;
             char strengthLabel[32];
-            std::snprintf(strengthLabel, sizeof(strengthLabel), "%d%%%%%s", strength * 5, strength == 20 ? " (the game's)" : strength == 0 ? " (none)" : "");
+            std::snprintf(strengthLabel, sizeof(strengthLabel), "%d%%%%%s", strength * 5,
+                          ps2tkTr(strength == 20 ? " (the game's)" : strength == 0 ? " (none)" : ""));
             if (ui->slider("Blur strength", &strength, 0, 20, 1, strengthLabel))
             {
                 v.dofStrength = strength * 5;
@@ -459,9 +463,9 @@ namespace
         }
         // Half degrees, so the game's 73.5 is on the slider; the label is written out (no number for ImGui to print).
         int half = (std::clamp(v.fov, 590, 1030) + 2) / 5;
-        char fovLabel[48];
-        std::snprintf(fovLabel, sizeof(fovLabel), half * 5 == 735 ? "%.1f" "\xC2\xB0" " (the game's own)" : (half % 2 ? "%.1f" "\xC2\xB0" : "%.0f" "\xC2\xB0"),
-                      half / 2.0);
+        char fovLabel[64];
+        std::snprintf(fovLabel, sizeof(fovLabel), half % 2 ? "%.1f" "\xC2\xB0" "%s" : "%.0f" "\xC2\xB0" "%s", half / 2.0,
+                      half * 5 == 735 ? ps2tkTr(" (the game's own)") : "");
         if (ui->slider("Field of view", &half, 118, 206, 1, fovLabel))
         {
             v.fov = half * 5;
@@ -494,7 +498,8 @@ namespace
         ui->begin_disabled(v.mute ? 1 : 0); // stop 66: greyed while muted
         int step = std::clamp(v.volume, 0, 100) / 5;
         char volumeLabel[40];
-        std::snprintf(volumeLabel, sizeof(volumeLabel), "%d%%%%%s", step * 5, step == 20 ? " (full)" : step == 0 ? " (silent)" : "");
+        std::snprintf(volumeLabel, sizeof(volumeLabel), "%d%%%%%s", step * 5,
+                      ps2tkTr(step == 20 ? " (full)" : step == 0 ? " (silent)" : ""));
         if (ui->slider("Volume", &step, 0, 20, 1, volumeLabel))
         {
             v.volume = step * 5;
@@ -727,7 +732,7 @@ namespace
         static const char *const ticks[2] = {"Left out", "Attached"};
         const size_t first = atts.size() > 6u ? atts.size() - 6u : 0u; // the newest six; older ones keep their tick
         if (first)
-            ui->note((std::to_string(first) + " older ones not shown (they stay as they were).").c_str());
+            ui->note((std::to_string(first) + ps2tkTr(" older ones not shown (they stay as they were).")).c_str());
         for (size_t i = first; i < atts.size(); ++i)
         {
             int on = atts[i].second ? 1 : 0;
@@ -915,6 +920,7 @@ namespace
     {
         if (!ui || ui->version < 4u)
             return;
+        ui = ps2tkTranslatedUi(ui);
         std::lock_guard<std::mutex> lock(g_mutex);
         Ps2tkMenuSettings &v = g_values;
         g_compactNow = v.compact;
@@ -929,8 +935,8 @@ namespace
         // Stop 54: the shoulder buttons' names on the controller in use (ps2tkMenuPadKind: 1 Xbox, 4 Switch, 5 other).
         const char *shoulders = g_padKind == 1 || g_padKind == 5 ? "LB / RB" : g_padKind == 4 ? "L / R" : "L1 / R1";
         char keysNote[160];
-        std::snprintf(keysNote, sizeof(keysNote), "Insert, Esc or Home: back to the game    Q / E or %s: switch tabs    "
-                      "Left / Right: change", shoulders);
+        std::snprintf(keysNote, sizeof(keysNote), ps2tkTr("Insert, Esc or Home: back to the game    Q / E or %s: switch tabs    "
+                                                         "Left / Right: change"), shoulders);
         ui->note(keysNote);
         ui->spacing();
         // Help from last frame's button, else the tab's own; a row in hand this frame replaces it.
@@ -1149,9 +1155,15 @@ bool ps2tkMenuVsync(const GSRegisters &regs)
     const bool insert = (held(VK_INSERT) || (padBits() & (1u << 9)) != 0u) && ourWindowInFront();
     const bool pressed = insert && !insertWas;
     insertWas = insert;
-    if (!pressed)
+    // Stop 84, for tests without keys or focus: PS2TK_MENU_OPEN=<vertical blank>:<tab 0-5> opens it once by itself.
+    static const char *const openAt = std::getenv("PS2TK_MENU_OPEN");
+    static uint64_t fields = 0;
+    const bool byItself = openAt && ++fields == std::strtoull(openAt, nullptr, 10);
+    if (!pressed && !byItself)
         return false;
 
+    if (const char *tab = byItself ? std::strchr(openAt, ':') : nullptr)
+        g_tab = std::clamp(std::atoi(tab + 1), 0, kTabCount - 1);
     open();
     g_ps2tkMenuOpen.store(true);
     dodpcsx2::setMenu(&draw, nullptr);

@@ -12,6 +12,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(PS2X_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/external/PS2Recomp")
 set(DOC_GENERATED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/generated" CACHE PATH "Recompiler output directory")
 
+# The disc release this build is for (its serial): config/<serial> says how it is recompiled, runtime/doc_region.h holds
+# the addresses the runtime hooks (docs/plans/other-regions.md). One build is for one release: the player's own disc.
+set(DOC_REGION "SLUS-21419" CACHE STRING "Disc release: a folder of config/")
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/config/${DOC_REGION}/region.toml")
+    message(FATAL_ERROR "DOC_REGION=${DOC_REGION}: no config/${DOC_REGION}/region.toml")
+endif()
+set(DOC_OVERLAY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/generated_overlays" CACHE PATH "tools/recomp_overlays.py's output")
+
 option(DOC_UNITY_BUILD "Batch generated files into unity translation units (much faster builds)" ON)
 set(DOC_UNITY_BATCH_SIZE 64 CACHE STRING "Generated files per unity translation unit")
 
@@ -118,7 +126,7 @@ endif()
 
 # Code the game loads at runtime (tools/recomp_overlays.py, runtime/overlay_swap.cpp). Without them the boss overlays
 # never start: Dragonfly GL stands idle (stop 33). Kept out of the unity batches so they do not shift.
-file(GLOB DOC_OVERLAY_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated_overlays/*.cpp")
+file(GLOB DOC_OVERLAY_SOURCES CONFIGURE_DEPENDS "${DOC_OVERLAY_DIR}/*.cpp")
 if(DOC_OVERLAY_SOURCES)
     set(DOC_OVERLAY_SWAP "${CMAKE_CURRENT_SOURCE_DIR}/runtime/overlay_swap.cpp")
     target_sources(doc_recomp PRIVATE ${DOC_OVERLAY_SOURCES} ${DOC_OVERLAY_SWAP})
@@ -127,7 +135,7 @@ if(DOC_OVERLAY_SOURCES)
     list(LENGTH DOC_OVERLAY_SOURCES DOC_OVERLAY_COUNT)
     message(STATUS "Overlays: ${DOC_OVERLAY_COUNT} files")
 else()
-    message(WARNING "No generated_overlays/: run tools/recomp_overlays.py. Bosses that use overlays will not work.")
+    message(WARNING "Nothing in ${DOC_OVERLAY_DIR}: run tools/recomp_overlays.py. Bosses that use overlays will not work.")
 endif()
 
 # Stop 74: built by llvm-mingw (not MSVC), the game reaches kzvu and kzipu (MSVC static libraries) through
@@ -189,6 +197,12 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/pad_keys.cpp" "
 # Stop 47: 16:9 widescreen (PS2TK_WIDESCREEN=on); compiles generated/sub_0040C570_0x40c570.cpp a second time.
 target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/widescreen.cpp")
 # Stop 48: the settings window before the game (a static object, like the profiler) and the screen choice.
+# Stop 84: the port's own menus in the system's language (the file is UTF-8; MSVC must be told).
+target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/translations.cpp")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/translations.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
+if(MSVC)
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/translations.cpp" PROPERTIES COMPILE_OPTIONS "/utf-8")
+endif()
 target_sources(doc_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/launcher.cpp")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/runtime/launcher.cpp" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON SKIP_PRECOMPILE_HEADERS ON)
 # Stop 80: what crashed, into last-run.log.
@@ -240,6 +254,16 @@ if(DOC_PCSX2_GS AND WIN32)
     add_custom_command(TARGET doc_recomp POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets/input-prompts"
                 "$<TARGET_FILE_DIR:doc_recomp>/resources/input-prompts")
+endif()
+
+# The files that include runtime/doc_region.h learn the release (only they: a target-wide define would recompile all the
+# generated code). The US one is the header's default and gets no define.
+if(NOT DOC_REGION STREQUAL "SLUS-21419")
+    string(REPLACE "-" "_" DOC_REGION_ID "${DOC_REGION}")
+    foreach(f widescreen game_controls usb_hid game_fixes overlay_swap launcher pcsx2gs/pcsx2gs_glue pcsx2gs/hd_movies)
+        set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/${f}.cpp" APPEND PROPERTY COMPILE_DEFINITIONS DOC_REGION_NOT_US=1 "DOC_REGION_${DOC_REGION_ID}=1")
+    endforeach()
+    message(STATUS "Disc release: ${DOC_REGION}")
 endif()
 
 # register_functions.cpp is one enormous function (~200k lines) that only runs at

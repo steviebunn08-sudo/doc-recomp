@@ -29,6 +29,7 @@
 #include <windows.h>
 
 #include "pcsx2gs_api.h"
+#include "../translations.h"
 #include "controller_shapes.h"
 
 #include <cstdio>
@@ -278,7 +279,7 @@ namespace
                     what = ps2tkGameActionName(padActionOf(kSlotBits[i]));
                 else
                     what = ((i < 20) != swapped) ? "walk / run" : "camera / aim";
-                g_pop.items.push_back(std::string(kSlotNames[i]) + "   (" + what + ")");
+                g_pop.items.push_back(std::string(ps2tkTr(kSlotNames[i])) + "   (" + ps2tkTr(what.c_str()) + ")");
                 g_pop.values.push_back(i);
                 if (i == slot)
                     now = static_cast<int>(g_pop.items.size()) - 1;
@@ -498,10 +499,10 @@ namespace
                 else
                     ui->draw_text(x + 5.0f, y + (shortKey ? 2.0f : 3.0f), shortKey ? 10.0f : 11.5f, kText, PCSX2GS_TEXT_BOLD,
                                   name);
-                const bool twoLines = std::strchr(use.label, '\n') != nullptr;
+                const bool twoLines = std::strchr(ps2tkTr(use.label), '\n') != nullptr;
                 if (!half)
                     centredLines(ui, x + w * 0.5f, y + (twoLines ? h * (shortKey ? 0.36f : 0.40f) : h * 0.52f),
-                                 shortKey ? 9.5f : 10.5f, use.port ? rgba(255, 226, 210) : kAction, 0u, use.label);
+                                 shortKey ? 9.5f : 10.5f, use.port ? rgba(255, 226, 210) : kAction, 0u, ps2tkTr(use.label));
             }
             if (!use.change)
                 continue;
@@ -509,8 +510,8 @@ namespace
             std::snprintf(id, sizeof(id), "key_%s", k.name);
             if (hotspot(ui, id, x, y, w, h, 4.0f))
             {
-                char title[64];
-                std::snprintf(title, sizeof(title), kbm ? "%s key" : "%s key (as the controller)", name);
+                char title[96];
+                std::snprintf(title, sizeof(title), ps2tkTr(kbm ? "%s key" : "%s key (as the controller)"), ps2tkTr(name));
                 openPopup(ui, kbm ? kPopGameKey : kPopPadKey, kbm ? gameVk(k.name) : rayKey(k.name), title);
             }
         }
@@ -553,7 +554,7 @@ namespace
             char id[16];
             std::snprintf(id, sizeof(id), "mouse_%d", i);
             if (hotspot(ui, id, lx - 4.0f, ty - kMouseRow * 0.5f + 1.0f, 230.0f, kMouseRow - 2.0f, 4.0f))
-                openPopup(ui, kind == 0 ? kPopMouse : kPopGameKey, target, std::string("Mouse: ") + name);
+                openPopup(ui, kind == 0 ? kPopMouse : kPopGameKey, target, std::string(ps2tkTr("Mouse: ")) + ps2tkTr(name));
         };
         row(0, mx + 20.0f, my + 26.0f, "Left button", "mouse_left", 0, 1);
         row(1, mx + mw - 20.0f, my + 32.0f, "Right button", "mouse_right", 0, 2);
@@ -601,7 +602,7 @@ namespace
             char id[16];
             std::snprintf(id, sizeof(id), "pad_touch_%d", i);
             if (hotspot(ui, id, lx - 4.0f, ty - kMouseRow * 0.5f + 1.0f, 230.0f, kMouseRow - 2.0f, 4.0f))
-                openPopup(ui, kPopMouse, target, std::string("Trackpad: ") + name);
+                openPopup(ui, kPopMouse, target, std::string(ps2tkTr("Trackpad: ")) + ps2tkTr(name));
         };
         row(0, mx + mw * 0.25f, clickY + 14.0f, "Click, or tap with one finger", 0, 1);
         row(1, mx + mw * 0.75f, clickY + 14.0f, "Tap with two fingers, or click here", 0, 2);
@@ -648,7 +649,7 @@ namespace
         {"Nintendo Switch Pro Controller", true, 2, {"X", "A", "B", "Y"}, "L", "R", "ZL", "ZR", "- (Minus)", "+ (Plus)",
          "Press the left stick", "Press the right stick", rgba(88, 88, 94),
          {"controller_switch_pro", "switch_button_zl", "switch_button_l", "switch_dpad_up", "switch_dpad_horizontal", "switch_stick_l", "switch_stick_l_press", "switch_button_zr", "switch_button_r", "switch_button_x", "switch_button_a", "switch_button_b", "switch_button_y", "switch_button_plus", "switch_stick_r", "switch_stick_r_press"}},
-        {"Controller", true, 1, {"Y", "B", "A", "X"}, "LB", "RB", "LT", "RT", "Back", "Start", "Press the left stick",
+        {"Controller", true, 1, {"Y", "B", "A", "X"}, "LB", "RB", "LT", "RT", "Back / Select", "Start", "Press the left stick",
          "Press the right stick", rgba(104, 98, 98),
          {"controller_xboxseries", "xbox_lt", "xbox_lb", "xbox_dpad_up", "xbox_dpad_horizontal", "xbox_stick_l", "xbox_stick_l_press", "xbox_rt", "xbox_rb", "xbox_button_color_y", "xbox_button_color_b", "xbox_button_color_a", "xbox_button_color_x", "xbox_button_menu", "xbox_stick_r", "xbox_stick_r_press"}},
     };
@@ -852,17 +853,17 @@ namespace
                           align | PCSX2GS_TEXT_BOLD | PCSX2GS_TEXT_MIDDLE, what);
             ui->draw_text(textX, ty + 8.0f, 10.5f, kDim, align | PCSX2GS_TEXT_MIDDLE, button);
             if (picked)
-                openPopup(ui, stick ? kPopStick : kPopPadButton, stick ? stick - 1 : bit, std::string("Controller: ") + button);
+                openPopup(ui, stick ? kPopStick : kPopPadButton, stick ? stick - 1 : bit, std::string(ps2tkTr("Controller: ")) + ps2tkTr(button));
         };
-        char l3[48], r3[48], ends[96], select[48], dUp[48], dDown[48], dLeft[48], dRight[48];
+        char l3[48], r3[48], ends[128], select[48], dUp[48], dDown[48], dLeft[48], dRight[48];
         std::snprintf(l3, sizeof(l3), "%s", s.l3[0] == 'L' ? "Press the left stick (L3)" : s.l3);
         std::snprintf(r3, sizeof(r3), "%s", s.r3[0] == 'R' ? "Press the right stick (R3)" : s.r3);
-        std::snprintf(select, sizeof(select), "%s%s", s.select, k == kPadDualSense || k == kPadDualShock ? " / touchpad" : "");
+        std::snprintf(select, sizeof(select), "%s%s", s.select, k == kPadDualSense || k == kPadDualShock ? ps2tkTr(" / touchpad") : "");
         std::snprintf(dUp, sizeof(dUp), "D-pad up");
         std::snprintf(dDown, sizeof(dDown), "D-pad down");
         std::snprintf(dLeft, sizeof(dLeft), "D-pad left");
         std::snprintf(dRight, sizeof(dRight), "D-pad right");
-        std::snprintf(ends, sizeof(ends), "%s + %s together: end a Limit Break      Home button: this menu", s.l1, s.r1);
+        std::snprintf(ends, sizeof(ends), ps2tkTr("%s + %s together: end a Limit Break      Home button: this menu"), s.l1, s.r1);
         // Stop 62: left and right each with only their own arm marked (tools/kenney_dpad_sides.py; Kenney's horizontal
         // glyph marks both, the playtester saw both arms red on each row).
         const std::string up = std::string(dpadPrefix) + "_dpad_up", dpLeft = std::string(dpadPrefix) + "_dpad_left",

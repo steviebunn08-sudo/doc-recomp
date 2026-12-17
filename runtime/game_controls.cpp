@@ -25,6 +25,8 @@
 // newest layout wins: one changed in the Controls tab is written into the block at once (so the game saves it), and if
 // the game then applies an older block, the tab's layout is put back (the game's own Config, stored later, wins
 // over it again).
+// Addresses in comments are the US ones; each release's are in doc_region.h.
+#include "doc_region.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
 
@@ -45,9 +47,9 @@ std::atomic<uint8_t *> g_ps2tkRdram{nullptr}; // set by usb_hid.cpp's SIF call w
 
 namespace
 {
-    constexpr uint32_t kPad = 0x4DF840u, kPadCount = 0x4DF9C0u, kPadMax = 64u;
-    constexpr uint32_t kKey = 0x4DFA70u, kKeyCount = 0x4DFB70u, kKeyMax = 64u;
-    constexpr uint32_t kMouse = 0x4DFA08u, kMouseCount = 0x4DFA50u, kMouseMax = 24u;
+    constexpr uint32_t kPad = DOC_GC_PAD, kPadCount = DOC_GC_PAD_COUNT, kPadMax = 64u;
+    constexpr uint32_t kKey = DOC_GC_KEY, kKeyCount = DOC_GC_KEY_COUNT, kKeyMax = 64u;
+    constexpr uint32_t kMouse = DOC_GC_MOUSE, kMouseCount = DOC_GC_MOUSE_COUNT, kMouseMax = 24u;
 
     struct Action { const char *name; uint8_t action, sub; bool keyboardOnly; const char *cap; }; // cap: on a key cap
     // Index 0 = nothing. The order of the drop-down lists.
@@ -316,12 +318,16 @@ namespace
     }
 
     // ---- The game's settings block ----
-    constexpr uint32_t kApplyBlock = 0x3D0FE8u, kStoreBlock = 0x3D1040u;
+    constexpr uint32_t kApplyBlock = DOC_GC_APPLY_BLOCK, kStoreBlock = DOC_GC_STORE_BLOCK;
     PS2Runtime::RecompiledFunction g_apply = nullptr, g_store = nullptr;
     std::atomic<uint32_t> g_block{0u}; // the block's address (0 = not seen yet)
     // Stop 57: the game's Options > Config works on this block (stop 56 logs: stored into on entering, applied on
     // leaving; the boot block is 0xA07680, a loaded save's 0x4B6300).
-    constexpr uint32_t kConfigBlock = 0x233208u;
+#if DOC_GC_CONFIG_BLOCK
+    constexpr uint32_t kConfigBlock = DOC_GC_CONFIG_BLOCK;
+#else
+    uint32_t kConfigBlock = 0xFFFFFFFFu; // not known for this release: taken when the Config screen opens
+#endif
     // Playtest 2: a preset picked before the game has its settings in memory (the menu opened at boot) waits here and
     // is applied right after the game applies its block.
     int g_pendingPad = -1, g_pendingKbm = -1;
@@ -383,8 +389,8 @@ namespace
     enum class Source : int { StandIn, Live, Hidden, Config };
     thread_local Source t_source = Source::StandIn;
     std::atomic<int> g_sourceLogged{-1};
-    constexpr uint32_t kSavedPadCount = 0x4DFB74u, kSavedKeyCount = 0x4DFB78u;
-    constexpr uint32_t kConfigEnter = 0x5281E8u, kConfigLeave = 0x528218u, kConfigBlockAt = 0x58u, kConfigChanged = 0x1558u;
+    constexpr uint32_t kSavedPadCount = DOC_GC_SAVED_PAD_COUNT, kSavedKeyCount = DOC_GC_SAVED_KEY_COUNT;
+    constexpr uint32_t kConfigEnter = DOC_GC_CONFIG_ENTER, kConfigLeave = DOC_GC_CONFIG_LEAVE, kConfigBlockAt = 0x58u, kConfigChanged = 0x1558u;
     PS2Runtime::RecompiledFunction g_configEnter = nullptr, g_configLeave = nullptr;
     std::atomic<uint32_t> g_configObject{0u}; // the Config screen's object while it is open (0 = closed)
     uint8_t *copyBuffer()
@@ -687,6 +693,9 @@ namespace
         const uint32_t o = getRegU32(ctx, 4);
         g_configEnter(rdram, ctx, runtime);
         g_configObject.store(o);
+#if !DOC_GC_CONFIG_BLOCK
+        kConfigBlock = o + kConfigBlockAt;
+#endif
         std::fprintf(stderr, "[controls] the game's Config screen opened (block 0x%x)\n", o + kConfigBlockAt);
     }
     void configLeaveHook(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
