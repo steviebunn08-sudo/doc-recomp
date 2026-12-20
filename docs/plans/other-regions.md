@@ -18,9 +18,15 @@ Steps 2 to 4 are done for PAL. Nothing is released; the launcher refuses the PAL
 - **Language:** the game reads the console's language setting, which is now Windows' language (patch 0078,
   `PS2TK_LANGUAGE=en|fr|de|es|it` overrides). Seen: English, French, German and Spanish.
 - **IOP binds** (patch 0077): PAL needed the IOP to run before a bind is answered.
-- **Open, PAL only:** while the difficulty menu fades out before the first movie, the lower part of the picture shows
-  garbled blocks for about 2 seconds (100 fields). The US build is clean there. Look at it in PCSX2 first: the original
-  may do it too. First suspect: the taller PAL frame overlapping the memory the next movie is decoded into.
+- **Open, PAL only, the port's fault:** while the difficulty menu fades out before the first movie (New Game, Normal),
+  the menu's backdrop is drawn only down to about row 225 of 512 for about 2 seconds (100 fields); below it, old
+  picture memory shows (16-pixel blocks of an earlier movie picture). The US build is clean there, and so is PCSX2
+  2.8.2 with the same PAL disc and the same presses (checked 2026-12-20). Not the cause: widescreen
+  (`PS2TK_WIDESCREEN=off`), the Controls tab's write into the settings block (no saved layout), GS patch 0002's weave
+  (`PS2TK_GS_OPTIONS=split_fields=0`), image read-back (no `sceGsExecStoreImage` call then). Next: a GS dump of that
+  moment from the port and one from PCSX2, compared draw by draw (the backdrop draw's height). Test tools, git-ignored:
+  `out/s84/pcsx2.py` runs a portable PCSX2 on an invisible desktop with keys and a picture every 50 ms (it needs a
+  formatted card: a copy of the owner's, never the original); `out/s84/hidrun.py` does the same for the port.
 - **Not tried on PAL:** sound by ear, widescreen and FOV by eye in a level, keyboard and mouse, the Controls tab's
   mirroring, bosses, saving and loading, HD movies, the US texture pack. `DOC_GC_CONFIG_BLOCK` is unknown for PAL (0).
 - **US build:** `generated/` is identical and, before patches 0077 and 0078, the exe differed only in linker timestamps.

@@ -1,6 +1,6 @@
 // A message box in the port's look (stop 77, the playtester's ask): the settings window's and the installer's dark
 // crimson and brass, a dark title bar and frame, drawn buttons. A drop-in for MessageBoxW with the flags this project
-// uses: MB_OK, MB_OKCANCEL, MB_YESNO; MB_ICONERROR / MB_ICONWARNING / MB_ICONQUESTION / MB_ICONINFORMATION;
+// uses: MB_OK, MB_OKCANCEL, MB_YESNO, MB_YESNOCANCEL; MB_ICONERROR / MB_ICONWARNING / MB_ICONQUESTION / MB_ICONINFORMATION;
 // MB_DEFBUTTON2. Returns IDOK, IDCANCEL, IDYES or IDNO like MessageBoxW. Header-only, Win32 only, used by the
 // launcher (launcher/) and the game's settings window (runtime/launcher.cpp); needs nothing extra to link (dwmapi is
 // looked up at run time).
@@ -232,6 +232,7 @@ namespace themed
         {
         case MB_OKCANCEL: labels = {{IDOK, L"OK"}, {IDCANCEL, L"Cancel"}}; break;
         case MB_YESNO: labels = {{IDYES, L"Yes"}, {IDNO, L"No"}}; break;
+        case MB_YESNOCANCEL: labels = {{IDYES, L"Yes"}, {IDNO, L"No"}, {IDCANCEL, L"Cancel"}}; break;
         default: labels = {{IDOK, L"OK"}}; break;
         }
         int x = clientW - pad - int(labels.size()) * bw - (int(labels.size()) - 1) * bgap;
