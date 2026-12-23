@@ -532,7 +532,7 @@ namespace logs
         }
         if (c == Choice::Problems && !wrong && !example)
             return {};
-        const std::string text = pcLines(s.pc) + fieldsLine(lines) + "\n== Settings ==\n" + settingsOf(s.settings) + "\n== Log ==\n" +
+        const std::string text = pcLines(s.pc) + fieldsLine(lines) + "\n== Settings (settings.ini when the game ended; the log's [display] lines are what it started with) ==\n" + settingsOf(s.settings) + "\n== Log ==\n" +
                 (lines.empty() ? std::string("(no log)\n") : join(fewer(lines)));
         return finish(first, text, p);
     }

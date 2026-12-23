@@ -1,0 +1,38 @@
+ps2-recomp-toolkit patch 0080 (Dirge of Cerberus, player logs 2026-12-23; ours, written by Claude, an AI). GPL-3.0.
+GSCpuBackend::Present kept its snapshot backend in a thread_local GSCpuBackend. The class holds alignas(64) members
+(GSMem::TexturePageCache), so clang builds it with aligned AVX stores, but the Windows 10 loader and Wine give a thread's
+TLS block only 16-byte alignment: on those systems the first Present faulted in the constructor (vmovaps to an address
+that is 16- but not 32-byte aligned, reported as 0xC0000005 reading 0xffffffffffffffff) before the first picture. Seen
+in 0.1.4 on Windows 10 22H2 (three times) and under Proton. The backend now lives on the heap (aligned operator new),
+with only its pointer in TLS.
+
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index 2ffb20f..6e1b9f5 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -17,6 +17,7 @@
+ #include <stdexcept>
+ #include <condition_variable>
+ #include <functional>
++#include <memory>
+ #include <mutex>
+ #include <thread>
+ #include <vector>
+@@ -2005,9 +2006,14 @@ PresentationFrame GSCpuBackend::Present(const GSPresentationRequest &request)
+     if (snapshot.empty())
+         return {};
+ 
+-    thread_local GSCpuBackend snapshotBackend;
+-    snapshotBackend.Initialize(snapshot.data(), static_cast<uint32_t>(snapshot.size()));
+-    return snapshotBackend.PresentFromLocalMemory(request);
++    // On the heap, not in TLS (patch 0080): GSCpuBackend holds alignas(64) members, and the Windows 10 loader and
++    // Wine give a thread's TLS block only 16-byte alignment, so the constructor's aligned AVX stores faulted
++    // (0xC0000005 reading 0xffffffffffffffff) before the first picture. Aligned operator new honours alignas.
++    thread_local std::unique_ptr<GSCpuBackend> snapshotBackend;
++    if (!snapshotBackend)
++        snapshotBackend = std::make_unique<GSCpuBackend>();
++    snapshotBackend->Initialize(snapshot.data(), static_cast<uint32_t>(snapshot.size()));
++    return snapshotBackend->PresentFromLocalMemory(request);
+ }
+ 
+ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationRequest &request)

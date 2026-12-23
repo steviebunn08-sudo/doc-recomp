@@ -1,0 +1,20 @@
+ps2-recomp-toolkit patch 0081 (Dirge of Cerberus, player logs 2026-12-23; ours, written by Claude, an AI). GPL-3.0.
+The prebuilt ffmpeg package is unpacked without restoring its files' times (DOWNLOAD_EXTRACT_TIMESTAMP FALSE). On one
+player's PC every build stopped at "Problem with archive_write_finish_entry(): Can't restore time" while CMake unpacked
+the package (Windows' tar.exe failed the same way on ninja's zip); nothing in the build reads those times.
+
+diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
+index 5df4d06..db37924 100644
+--- a/ps2xRuntime/CMakeLists.txt
++++ b/ps2xRuntime/CMakeLists.txt
+@@ -271,7 +271,9 @@ elseif(WIN32)
+ 
+     ExternalProject_Add(ffmpeg_external
+         URL "${FFMPEG_PREBUILT_URL}"
+-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
++        # FALSE: the files get the time of unpacking. Restoring the archive's times failed on a player's PC
++        # ("Problem with archive_write_finish_entry(): Can't restore time"), and the build does not need them.
++        DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+         PREFIX "${FFMPEG_PREFIX_DIR}"
+         CONFIGURE_COMMAND ""
+         BUILD_COMMAND ""

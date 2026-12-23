@@ -21,7 +21,7 @@ project is not made, approved or supported by Square Enix or Sony.
 - **A processor with AVX2** (most made since 2013), better with 4 threads or more.
 - **A DirectX 11 graphics card**, better with 2 GB of its own memory or more.
 - **8 GB of memory** is a good minimum.
-- **4 GB of free disk space** for the first build, besides the disc image. The finished install takes about 0.7 GB.
+- **6 GB of free disk space** for the first build, besides the disc image. The finished install takes about 0.7 GB.
 - **Internet** for the first build: about 250 MB of free build tools are downloaded.
 
 It has only been run on two PCs so far, so the lower limits are careful guesses. The installer checks your PC and says

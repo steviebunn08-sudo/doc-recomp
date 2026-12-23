@@ -6,7 +6,7 @@
 
 #include <windows.h>
 #include <d3d11.h>
-#include <dxgi.h>
+#include <dxgi1_6.h>
 #include <intrin.h>
 
 #include <cstring>
@@ -19,9 +19,10 @@ namespace
     using hw::Level;
 
     constexpr unsigned long long kGiB = 1024ull * 1024 * 1024;
-    // The first build: toolchain about 1 GB unpacked, source and generated code 0.4 GB, build folder 0.5 GB, the game
-    // 0.2 GB, plus the downloads while they unpack. 4 GB leaves room for the shader cache and saves.
-    constexpr unsigned long long kBuildSpace = 4 * kGiB;
+    // The first build: toolchain about 0.5 GB unpacked plus its downloads, generated code 0.3 GB, and the build folder
+    // 3.2 GB at its largest (0.1.4: a player with about 4 GB free ran out of space while compiling). 6 GB leaves room
+    // for the shader cache and saves; the work files are deleted after the build.
+    constexpr unsigned long long kBuildSpace = 6 * kGiB;
 
     std::wstring gib(unsigned long long bytes)
     {
@@ -128,13 +129,37 @@ namespace
         Item it{L"Graphics"};
         const D3D_FEATURE_LEVEL want[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1,
                                           D3D_FEATURE_LEVEL_10_0};
+        // The card the game draws on with its GPU setting at auto: the first one in Windows' high-performance order (the
+        // game's GS, D3D::GetAutoAdapter), not adapter 0, which on a laptop is the built-in one (0.1.4 logs named an
+        // Intel UHD while the game ran on the GeForce).
+        IDXGIAdapter1 *pick = nullptr;
+        IDXGIFactory6 *f6 = nullptr;
+        if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory6), reinterpret_cast<void **>(&f6))))
+        {
+            for (UINT i = 0; !pick; ++i)
+            {
+                IDXGIAdapter1 *a = nullptr;
+                if (FAILED(f6->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, __uuidof(IDXGIAdapter1),
+                                                          reinterpret_cast<void **>(&a))))
+                    break;
+                DXGI_ADAPTER_DESC1 d{};
+                if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+                    pick = a;
+                else
+                    a->Release();
+            }
+            f6->Release();
+        }
+        const D3D_DRIVER_TYPE type = pick ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE;
         ID3D11Device *dev = nullptr;
         D3D_FEATURE_LEVEL got{};
-        HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, want, UINT(std::size(want)),
-                                       D3D11_SDK_VERSION, &dev, &got, nullptr);
+        HRESULT hr = D3D11CreateDevice(pick, type, nullptr, 0, want, UINT(std::size(want)), D3D11_SDK_VERSION, &dev,
+                                       &got, nullptr);
         if (hr == E_INVALIDARG) // Windows without 11_1 support refuses the whole list
-            hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, want + 1, UINT(std::size(want) - 1),
-                                   D3D11_SDK_VERSION, &dev, &got, nullptr);
+            hr = D3D11CreateDevice(pick, type, nullptr, 0, want + 1, UINT(std::size(want) - 1), D3D11_SDK_VERSION, &dev,
+                                   &got, nullptr);
+        if (pick)
+            pick->Release();
         if (FAILED(hr) || !dev)
         {
             it.found = L"no Direct3D 11 graphics card";

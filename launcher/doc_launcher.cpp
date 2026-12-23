@@ -429,6 +429,46 @@ namespace
         g_env.push_back(L'\0');
     }
 
+    // Why a build tool could not start, in words a player can act on. 0.1.4 logs: ps2_recomp.exe gave error 5 and,
+    // seconds later, error 2 on every retry: a virus scanner blocked it, then took it away.
+    std::string startFailure(const fs::path &exe, DWORD code)
+    {
+        const std::string name = utf8(exe.filename().wstring());
+        const std::string what = "could not start " + name + " (Windows error " + std::to_string(code) + ")";
+        const std::string scanner =
+            "If a virus scanner reported it, restore it from the scanner's quarantine and allow the DoC Recomp folder "
+            "in the scanner, then press Retry";
+        switch (code)
+        {
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:
+            return what + ": the file is missing from " + utf8(exe.parent_path().wstring()) + ". " + scanner +
+                   ". Reinstalling DoC Recomp also puts it back";
+        case ERROR_ACCESS_DENIED:
+        case ERROR_VIRUS_INFECTED:
+        case ERROR_VIRUS_DELETED:
+            return what + ": Windows or a virus scanner refused to run it. " + scanner;
+        case 1260: // ERROR_ACCESS_DISABLED_BY_POLICY
+        case 4551: // ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION: Smart App Control or an application control policy
+            return what + ": a Windows policy blocks programs that are not signed, such as DoC Recomp's build tools. "
+                          "Smart App Control is one (Windows Security, App & browser control); Windows can only turn "
+                          "it back on after a reinstall";
+        default:
+            return what;
+        }
+    }
+
+    // A known cause in a failed tool's output, for the message the player sees (0.1.4: a full disk showed only as
+    // "cmake.exe failed", under a clang crash dump).
+    std::string causeIn(const std::string &line)
+    {
+        if (line.find("No space left on device") != std::string::npos ||
+            line.find("not enough space on the disk") != std::string::npos)
+            return "the drive is full. The first build needs about 6 GB free on the drive DoC Recomp is in; free some "
+                   "space, then press Retry";
+        return {};
+    }
+
     // Runs exe with args in cwd, hidden, every output line into install.log (and onLine). False with err on failure.
     bool runTool(const fs::path &exe, const std::vector<std::wstring> &args, const fs::path &cwd,
                  const std::function<void(const std::string &)> &onLine, std::string &err, bool toolEnv = true)
@@ -464,16 +504,23 @@ namespace
             CloseHandle(nul);
         if (!ok)
         {
+            const DWORD code = GetLastError();
             CloseHandle(rd);
-            err = "could not start " + utf8(exe.filename().wstring()) + " (Windows error " +
-                  std::to_string(GetLastError()) + ")";
+            err = startFailure(exe, code);
             return false;
         }
         AssignProcessToJobObject(g_job, pi.hProcess);
         ResumeThread(pi.hThread);
         CloseHandle(pi.hThread);
 
-        std::string pending;
+        std::string pending, cause;
+        const auto seen = [&](const std::string &l) {
+            logLine(l);
+            if (cause.empty())
+                cause = causeIn(l);
+            if (onLine)
+                onLine(l);
+        };
         char buf[8192];
         DWORD n = 0;
         while (ReadFile(rd, buf, sizeof(buf), &n, nullptr) && n)
@@ -484,22 +531,13 @@ namespace
                 if (pending[i] == '\n' || pending[i] == '\r')
                 {
                     if (i > start)
-                    {
-                        std::string l = pending.substr(start, i - start);
-                        logLine(l);
-                        if (onLine)
-                            onLine(l);
-                    }
+                        seen(pending.substr(start, i - start));
                     start = i + 1;
                 }
             pending.erase(0, start);
         }
         if (!pending.empty())
-        {
-            logLine(pending);
-            if (onLine)
-                onLine(pending);
-        }
+            seen(pending);
         CloseHandle(rd);
         WaitForSingleObject(pi.hProcess, INFINITE);
         DWORD code = 1;
@@ -513,6 +551,8 @@ namespace
         if (code != 0)
         {
             err = utf8(exe.filename().wstring()) + " failed (exit code " + std::to_string(code) + ")";
+            if (!cause.empty())
+                err += ": " + cause;
             return false;
         }
         return true;
@@ -914,7 +954,9 @@ namespace
         bool unpacked = false;
         if (!tar.empty())
         {
-            unpacked = runTool(tar, {L"-xf", archive.wstring(), L"-C", unpack.wstring()}, unpack,
+            // -m: the files get the time of unpacking. Restoring the archive's times failed on one 0.1.4 player's PC
+            // ("Can't restore time: Invalid argument"), and nothing here needs them.
+            unpacked = runTool(tar, {L"-xmf", archive.wstring(), L"-C", unpack.wstring()}, unpack,
                                [&](const std::string &) { setFraction(base + share * 0.85); }, err, false);
             if (!unpacked && err == "stopped")
                 return false;
