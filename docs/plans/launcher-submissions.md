@@ -213,7 +213,17 @@ Tick "I made this, or I'm allowed to submit it", then "Send It".
 2. **Owner:** play a few minutes of that release (sound, controls, a fight), and take the pictures.
 3. **Owner:** Quiver's form. Then RecompLauncher's, if still wanted.
 4. After approval: the save places and art in Quiver's portal, and a line in our README about where the port is listed.
+   **Art: cancelled 2026-12-23.** Quiver had already set up the library art for the listing, so ours (commit `3a46444`,
+   `assets/branding/quiver_*`) is not uploaded. The files stay in the repo for other uses.
 5. Later, on a PC without the main copy: install, update and uninstall through each launcher.
+
+## Player feedback on Quiver
+
+Everything players say on the listing goes here, without their names.
+
+| Date seen | Where | What | Status |
+|---|---|---|---|
+| 2026-12-23 | Quiver Launcher, the listing's only review | Performance: slow video (movies) and slow game | Open. The 0.1.4 logs (74, read 2026-12-23, kept off the repo) hold none from the reviewer: the only Quiver install stopped at the disc check (a European disc) three times. Likely causes from other players: (1) supersampling 2x, often with a 4K picture on a 1440p screen (GS scale 6-8), makes the game wait on the graphics card every second (300-800 ms a second) at 50-55 fields/s, even on an RTX 5060/5070; scale 4 without it holds 59.5+. Both are off by default; nothing warns. (2) The long opening movie ran at 53-57 fields/s on two fast PCs with no graphics-card wait logged (cause not known: decoding or pacing). (3) Weak graphics (Steam Deck: 36 fields/s at scale 2). (4) "Save movies as they play" (opt-in) froze a laptop's movie for 20 s |
 
 ## Sources
 

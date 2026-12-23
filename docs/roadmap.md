@@ -366,6 +366,11 @@ Each stage is "done" when it has a checkable result, not just code.
   desktop PC ("looks good"); on a friend's laptop earlier the trackpad played like a mouse, better with semi-auto aiming.
   **Not checked:** the two-finger swipe as the wheel (raw mouse input may not carry it), the Auto detection on a real
   laptop, the Ctrl keys on a keyboard layout with AltGr, Windows' touchpad-while-typing setting.
+- **Open 2026-12-23: the Quiver listing's one review reports performance problems, with both the video (movies) and
+  the game.** Quiver had already set up the listing's library art, so our upload of `3a46444`'s art is cancelled. The
+  cause is not known yet: the next step is players' logs from the mailbox (fields per second, GS wait, VBlank lateness,
+  GPU, resolution, HD movies, texture pack). Tracked in [plans/launcher-submissions.md](plans/launcher-submissions.md),
+  "Player feedback on Quiver".
 - **Done 2026-12-14: the build-tools step without tar.exe and past a virus scanner (from 0.1.3 player logs; not released
   yet).** Two first builds stopped at "Getting the build tools": a Steam Deck on a trimmed Windows 10 (build 19045) had no
   `System32\tar.exe`, and a laptop got "Could not move llvm-mingw into place: Access is denied" (a scanner or the search
