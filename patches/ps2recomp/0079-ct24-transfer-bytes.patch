@@ -1,0 +1,25 @@
+ps2-recomp-toolkit patch 0079 (Dirge of Cerberus stop 85, 2026-12-20; ours, written by Claude, an AI). GPL-3.0.
+Host transfers of 24-bit pictures (PSMCT24, PSMZ24) carry 3 bytes a pixel, as on the GS; bytesForPixels counted 4.
+sceGsSetDefLoadImage therefore wrote an IMAGE NLOOP a third too large, and past 0x7FFF qwords the excess ran into the
+EOP bit: the European Dirge of Cerberus sends its faded menu picture (448x512, 24-bit) in a 200-row and a 312-row part,
+whose NLOOP 0x8880 became 0x0880 + EOP, so only 26 rows of the second part reached the GS and old picture memory showed
+below row 225 while the menu faded. sceGsExecLoadImage and sceGsExecStoreImage size 24-bit images the same way.
+
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+index dfa4d5a..b163cdd 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/Helpers/Support.h
+@@ -1722,9 +1722,12 @@ namespace
+         switch (psm)
+         {
+         case 0:  // PSMCT32
+-        case 1:  // PSMCT24 (treat as 32)
+             bytes = pixels * 4ull;
+             break;
++        case 1:  // PSMCT24: host transfers carry 3 bytes per pixel (patch 0079; was 4, which made the IMAGE NLOOP of
++        case 49: // PSMZ24   sceGsSetDefLoadImage a third too large and, past 0x7FFF qwords, cut it short)
++            bytes = pixels * 3ull;
++            break;
+         case 27: // PSMT8H: host transfers carry 8 bits per pixel
+             bytes = pixels;
+             break;

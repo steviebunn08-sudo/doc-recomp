@@ -6,7 +6,7 @@ and 0.1.x stays US-only until a region has been played through its first level.
 Why now: a 0.1.3 player tried a Japanese disc whose boot program is `SLPM_666.29`. The launcher refused it, as designed
 (step 1, `stepDisc` in `launcher/doc_launcher.cpp`: the boot program must be `SLUS_214.19` with one known SHA-256).
 
-## Status after stop 84 (2026-12-17)
+## Status after stop 84 (2026-12-17, stop 85 2026-12-20)
 
 Steps 2 to 4 are done for PAL. Nothing is released; the launcher refuses the PAL disc unless `DOC_ALLOW_REGIONS=1`.
 
@@ -18,15 +18,16 @@ Steps 2 to 4 are done for PAL. Nothing is released; the launcher refuses the PAL
 - **Language:** the game reads the console's language setting, which is now Windows' language (patch 0078,
   `PS2TK_LANGUAGE=en|fr|de|es|it` overrides). Seen: English, French, German and Spanish.
 - **IOP binds** (patch 0077): PAL needed the IOP to run before a bind is answered.
-- **Open, PAL only, the port's fault:** while the difficulty menu fades out before the first movie (New Game, Normal),
-  the menu's backdrop is drawn only down to about row 225 of 512 for about 2 seconds (100 fields); below it, old
-  picture memory shows (16-pixel blocks of an earlier movie picture). The US build is clean there, and so is PCSX2
-  2.8.2 with the same PAL disc and the same presses (checked 2026-12-20). Not the cause: widescreen
-  (`PS2TK_WIDESCREEN=off`), the Controls tab's write into the settings block (no saved layout), GS patch 0002's weave
-  (`PS2TK_GS_OPTIONS=split_fields=0`), image read-back (no `sceGsExecStoreImage` call then). Next: a GS dump of that
-  moment from the port and one from PCSX2, compared draw by draw (the backdrop draw's height). Test tools, git-ignored:
-  `out/s84/pcsx2.py` runs a portable PCSX2 on an invisible desktop with keys and a picture every 50 ms (it needs a
-  formatted card: a copy of the owner's, never the original); `out/s84/hidrun.py` does the same for the port.
+- **Fixed (stop 85, 2026-12-20, patch 0079): the fade after the difficulty menu.** While the menu faded before the
+  first movie (New Game, Normal), its picture was drawn only down to about row 225 of 512; below it, old picture memory
+  showed. The game reads the menu screen back into EE memory, darkens it there and sends it back each field through
+  `sceGsSetDefLoadImage` (0x441278, called from its TIM2 code at 0x412770) in two parts, 448x200 and 448x312, 24-bit.
+  Our stand-in counted 24-bit pixels as 4 bytes, so the second part's IMAGE size, 0x8880 qwords, ran past the 15-bit
+  NLOOP into the EOP bit: 0x0880 qwords, about 26 rows, reached the GS. Counted at 3 bytes (as the GS does), it is 0x6660.
+  The US game's second part is 448x248 (0x6C80 at 4 bytes, under the limit), which is why the US build looked clean.
+  Found with the port's per-draw GS dump (`PS2TK_GS_OPTIONS=dump_dir=...;dump_field=<n>;dump_info=1`), a guest RAM dump
+  (`PS2TK_COVERAGE_AT`) and a search of it for the uploaded rows. Checked: the PAL fade now matches PCSX2 2.8.2's, the
+  first movie follows; the US fade and first movie unchanged, no errors in either log.
 - **Not tried on PAL:** sound by ear, widescreen and FOV by eye in a level, keyboard and mouse, the Controls tab's
   mirroring, bosses, saving and loading, HD movies, the US texture pack. `DOC_GC_CONFIG_BLOCK` is unknown for PAL (0).
 - **US build:** `generated/` is identical and, before patches 0077 and 0078, the exe differed only in linker timestamps.

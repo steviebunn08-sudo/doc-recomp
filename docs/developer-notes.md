@@ -790,6 +790,9 @@ which CMake applies to the submodule at configure time:
 - `0077-iop-bind-waits.patch` (ours, stop 84): a SIF bind lets the IOP run before it is answered; the PAL game needs it.
 - `0078-pal-fields-and-language.patch` (ours, stop 84): 50 vertical blanks a second when the game sets a PAL video mode,
   and the console's language setting can be set by the port.
+- `0079-ct24-transfer-bytes.patch` (ours, stop 85): 24-bit pictures (PSMCT24, PSMZ24) move 3 bytes a pixel between
+  EE and GS, not 4; `sceGsSetDefLoadImage` had written an IMAGE size a third too large, which overflowed for the PAL
+  game's 448x312 part of its faded menu picture.
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.

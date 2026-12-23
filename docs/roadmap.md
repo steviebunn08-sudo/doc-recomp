@@ -338,6 +338,12 @@ Each stage is "done" when it has a checkable result, not just code.
   `installer/doc-recomp.iss`. **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
   installer; the revolver as Inno Setup's `WizardImageFile` (`installer_banner_*`) and the heads as its
   `WizardSmallImageFile` (`installer_small_*`), at 100 % and 250 %. All original art, made for the project.
+- **Done 2026-12-20 (stop 85): the PAL fade after the difficulty menu draws cleanly (not released yet).** The game
+  sends its faded menu picture (448x512, 24-bit) back to the GS each field in two parts made by `sceGsSetDefLoadImage`;
+  our stand-in counted 24-bit pixels as 4 bytes, and the 448x312 part's IMAGE size overflowed its 15-bit field, so only
+  about 26 of its rows arrived. Patch 0079 counts 3 bytes (PSMCT24, PSMZ24), for the Exec load and store calls too.
+  **Checked:** PAL fade like PCSX2's and the first movie after it; US fade and first movie unchanged. Details:
+  [plans/other-regions.md](plans/other-regions.md).
 - **Done 2026-12-17 (stop 84): the European disc runs, and the port's menus speak five languages (not released yet).**
   *PAL* (SLES-54185): one config folder per release, `tools/match_functions.py` (finds the US addresses in another
   executable), `runtime/doc_region.h`, a table of known discs in the launcher, patches 0077 and 0078 (50 fields a

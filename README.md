@@ -114,14 +114,14 @@ everyone and what each did.
 
 ## Current state
 
-*Last update: 2026-12-17 (stop 84, after 0.1.4).* Chapters 1 and 2 play through. **0.1.4** (pre-release) brings the fixes made
+*Last update: 2026-12-20 (stop 85, after 0.1.4).* Chapters 1 and 2 play through. **0.1.4** (pre-release) brings the fixes made
 since 0.1.3: the logs players choose to send say more (how the port was installed, the screen's refresh rate, fields a
 second, and the last log lines after a crash or freeze); the 5-6 s "stall" logged at the SQUARE ENIX logo is gone (it
 was the game's own logo hold); the first build no longer needs Windows' tar.exe and waits out a virus scanner; and the
 Controls tab can show a laptop keyboard and trackpad, with Ctrl+M opening the menu on keyboards without Insert (Ctrl+1,
 7 and 0 stand for F1, F7 and F10). **Since then, not released yet:** the settings window and the Insert menu follow
 Windows' language (English, French, German, Spanish, Italian), and the European (PAL) disc builds and runs up to its
-first level at 50 Hz, in the language of Windows. It stays behind a developer switch until a person has played it
+first level at 50 Hz, in the language of Windows (the fade after its difficulty menu draws cleanly since stop 85). It stays behind a developer switch until a person has played it
 ([plan](docs/plans/other-regions.md)). Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source,
 all settings and the changes to PS2Recomp are in [docs/developer-notes.md](docs/developer-notes.md).
 
