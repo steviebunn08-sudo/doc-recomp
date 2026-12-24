@@ -9,12 +9,14 @@
 // the keyboard and mouse. settings.ini: pad_sticks=normal|swapped, pad_zoom=toggle|hold.
 // Stop 59: a round dead zone per physical stick, 0-50 % of its travel (0 = only the game's own), the rest of the travel
 // stretched back to the full range; settings.ini pad_deadzone_left=N, pad_deadzone_right=N (written when not 0).
+// Issue #2: each stick's round gate is stretched to the DualShock 2's square, so a full diagonal runs.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -65,6 +67,26 @@ namespace
             return;
         }
         const double scale = (r - dz) / (1.0 - dz) / r;
+        auto out = [scale](double f) {
+            const long v = std::lround(128.0 + f * scale * 127.5);
+            return static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
+        };
+        x = out(fx);
+        y = out(fy);
+    }
+
+    // Issue #2: a modern pad's stick moves in a round gate, so a full diagonal reads about 0.71 on each axis; a
+    // DualShock 2 reaches close to the square's corner, and the game only runs past a per-axis threshold, so on the
+    // port Vincent walked on every diagonal. Stretch the circle to the square along each direction, as PCSX2's
+    // DualShock 2 "Diagonal Scale Correction" does: each axis becomes (axis / larger axis) * tilt, so a straight
+    // push is unchanged, a full diagonal reaches the corner, and a half tilt on a diagonal is a half push.
+    void circleToSquare(uint8_t &x, uint8_t &y)
+    {
+        const double fx = (x - 128.0) / 127.5, fy = (y - 128.0) / 127.5;
+        const double big = std::max(std::fabs(fx), std::fabs(fy));
+        if (big <= 0.0)
+            return;
+        const double scale = std::min(std::sqrt(fx * fx + fy * fy), 1.0) / big;
         auto out = [scale](double f) {
             const long v = std::lround(128.0 + f * scale * 127.5);
             return static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
@@ -134,11 +156,43 @@ namespace
     // 8 L2, 9 R2, 10 L1, 11 R1, 12-15 triangle circle cross square); sticks = right X, right Y, left X, left Y.
     void padFilter(uint16_t &pressed, uint8_t *sticks, bool gamepad)
     {
+        // Issue #2 tests: PS2TK_PAD_ROUND_GATE=1 turns any stick input (keys, PS2TK_PAD_SCRIPT, a pad) into what a
+        // round-gate stick sends (a full diagonal 0.71 per axis), then squares it like a pad's; PS2TK_PAD_SQUARE=off
+        // leaves the squaring out, as before the fix.
+        static const bool roundGate = std::getenv("PS2TK_PAD_ROUND_GATE") != nullptr;
+        static const bool square = [] {
+            const char *v = std::getenv("PS2TK_PAD_SQUARE");
+            return !(v && std::strcmp(v, "off") == 0);
+        }();
+        if (roundGate)
+            for (int i = 0; i < 4; i += 2)
+            {
+                const double fx = (sticks[i] - 128.0) / 127.5, fy = (sticks[i + 1] - 128.0) / 127.5;
+                const double r = std::sqrt(fx * fx + fy * fy);
+                if (r > 1.0)
+                {
+                    sticks[i] = static_cast<uint8_t>(std::lround(128.0 + fx / r * 127.5));
+                    sticks[i + 1] = static_cast<uint8_t>(std::lround(128.0 + fy / r * 127.5));
+                }
+            }
         // Stop 59: the physical sticks' dead zones, before any swap (each setting stays with its stick).
         if (gamepad)
         {
             applyDeadZone(sticks[2], sticks[3], g_deadZone[0].load(std::memory_order_relaxed));
             applyDeadZone(sticks[0], sticks[1], g_deadZone[1].load(std::memory_order_relaxed));
+        }
+        // Issue #2: after the round dead zone, so the dead zone stays round.
+        if ((gamepad || roundGate) && square)
+        {
+            circleToSquare(sticks[2], sticks[3]);
+            circleToSquare(sticks[0], sticks[1]);
+        }
+        static bool logged = false;
+        if (roundGate && !logged && sticks[2] != 0x80 && sticks[3] != 0x80)
+        {
+            logged = true;
+            std::fprintf(stderr, "[pad-gate] left stick diagonal sent as %02x %02x (square %s)\n", sticks[2], sticks[3],
+                         square ? "on" : "off");
         }
         // Stop 57: the controller was used now (button_prompts.cpp shows its glyphs).
         if (gamepad)
