@@ -210,6 +210,14 @@ Each stage is "done" when it has a checkable result, not just code.
 
 ## Known issues (what the playtester sees)
 
+- **Opening movie shown as two half-height copies (GitHub issue #3, 2026-12-22, a player):** 3440x1440 ultrawide,
+  RTX 5090, scale 8 with FXAA, HD pack. The screen showed all 448 rows of the movie's split-field buffer (both halves
+  stacked) instead of the woven picture, at the movie's 4:3 width. **Not reproduced here** (2026-12-23: dev build and
+  the installed 0.1.4; borderless and windowed; GS pictures at both field parities; a press and a skip mid-movie; the
+  keyboard plugged in): every field whole. No code path in patch 0002 or the present shows 448 rows; the game showing
+  its buffer in frame mode (SMODE2.FFMD 0) would. The playtester's lead: the earlier short doubling that then settled
+  (the stop 58 bounce, the stop 69 late fields), so next try `PS2TK_TEST_GS_STALL=<field>:<ms>` during the movie. An
+  F8 capture from the reporter would show SMODE2 and DISPFB per field. Scripts in `out/i3` (local).
 - **Sound loops after a Phoenix Down revive (stop 71, 2026-11-30, playtester):** in the chapter 1 boss fight
   (Dragonfly GL), when Vincent dies and a Phoenix Down revives him, a sound starts looping and does not stop.
   **PCSX2 is fine there** (playtester). **Intermittent; parked 2026-11-30 (stop 73)** with two logs ready to catch it:

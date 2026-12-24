@@ -126,7 +126,10 @@ Controls tab can show a laptop keyboard and trackpad, with Ctrl+M opening the me
 7 and 0 stand for F1, F7 and F10). **Since then, not released yet:** the settings window and the Insert menu follow
 Windows' language (English, French, German, Spanish, Italian), and the European (PAL) disc builds and runs up to its
 first level at 50 Hz, in the language of Windows (the fade after its difficulty menu draws cleanly since stop 85). The settings window and the Insert menu now say what supersampling costs, and the game says when the graphics
-card falls behind (stop 86). It stays behind a developer switch until a person has played it
+card falls behind (stop 86). From players' reports (fixes not yet confirmed by them): a full stick diagonal runs (issue
+#2), PlayStation pads that GLFW has no mapping for are mapped (issue #4), and the 0.1.4 build failures and the early
+crash on Windows 10 are fixed. The
+PAL build stays behind a developer switch until a person has played it
 ([plan](docs/plans/other-regions.md)). Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source,
 all settings and the changes to PS2Recomp are in [docs/developer-notes.md](docs/developer-notes.md).
 
