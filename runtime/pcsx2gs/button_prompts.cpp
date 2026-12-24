@@ -33,6 +33,7 @@
 #include <vector>
 
 int ps2tkMenuPadKind(char *name, int size);       // ingame_menu_pad.cpp: 0 none, 1 Xbox, 2 DualShock, 3 DualSense, 4 Switch, 5 other
+void ps2tkPadMappingsTick();                       // ingame_menu_pad.cpp (issue #4): map PlayStation pads, log each pad
 bool ps2tkKbmActive();                            // usb_hid_host.cpp
 bool ps2tkSticksSwapped();                        // pad_options.cpp
 uint32_t ps2tkGameControlsStamp();                // game_controls.cpp
@@ -531,10 +532,18 @@ void ps2tkPromptsTick()
         HMODULE m = GetModuleHandleA("pcsx2gs.dll");
         return m ? reinterpret_cast<PromptFn>(GetProcAddress(m, "pcsx2gs_doc_prompt_texture")) : nullptr;
     }();
-    if (off || !send)
-        return;
     const int64_t now = ps2tkInputNowMs();
     const bool movie = g_ps2tkMovieId.load(std::memory_order_relaxed) >= 0;
+    // Issue #4: every 2 s outside movies (it polls the controllers, see below), a PlayStation pad GLFW has no mapping
+    // for gets one, and the controllers found are logged when they change. Also with the glyphs off.
+    static int64_t padMapAt = -100000;
+    if (!movie && now - padMapAt >= 2000)
+    {
+        ps2tkPadMappingsTick();
+        padMapAt = now;
+    }
+    if (off || !send)
+        return;
     // Stop 61: over a movie the game may not read the keyboard (its USB report is what marks it used), so a key
     // pressed with the game in front counts here (playtest 6: the movie's "skip" kept the pad's glyph after a key).
     // Mouse buttons, F8 (frame capture) and F9 (the metrics box) do not.
