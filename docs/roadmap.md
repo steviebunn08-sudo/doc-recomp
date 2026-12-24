@@ -225,6 +225,12 @@ Each stage is "done" when it has a checkable result, not just code.
   nothing. The logs found nothing wrong in the runs without it (see stop 73). Next time it happens: play with
   `PS2TK_SPU2_VOICE_LOG=1` and `PS2TK_SPU2_STREAM_LOG=1`, press F7 when it is heard. Report folder
   `DoC_2026-11-30_11-39-36` (local).
+  **Again in chapter 3 (2026-12-23, playtester, 0.1.5 build):** the music looped 1-2 tones, never recovered in
+  several minutes and kept other sounds from playing, while the game ran on at 60 fields/s. Before it: the Insert menu
+  open 32 s (minute 2) and the game's Config screen visited; the same lead as stop 73 (both stop 71 reports had the menu
+  or F7 used). Kept (local, `out/loop3`): the replay (report `DoC_2026-12-23_20-03-18`), the game's log, a full memory
+  dump taken during the loop (`hang.dmp`, 6 GB) and thread samples. Next: test opening the Insert menu for a long time
+  while music plays (the game pauses; the sound side may keep pulling an unfed ring).
 - **Two shots blended at the cut into the Dragonfly GL intro (stop 71, 2026-11-30, playtester):** like the opening
   movie before stop 44, for a moment. The F7 replay shows a clean cut (every other field, before the present), so
   it is a single field or made in the present. Not yet compared with PCSX2.
