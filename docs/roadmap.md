@@ -218,19 +218,11 @@ Each stage is "done" when it has a checkable result, not just code.
   its buffer in frame mode (SMODE2.FFMD 0) would. The playtester's lead: the earlier short doubling that then settled
   (the stop 58 bounce, the stop 69 late fields), so next try `PS2TK_TEST_GS_STALL=<field>:<ms>` during the movie. An
   F8 capture from the reporter would show SMODE2 and DISPFB per field. Scripts in `out/i3` (local).
-- **Sound loops after a Phoenix Down revive (stop 71, 2026-11-30, playtester):** in the chapter 1 boss fight
-  (Dragonfly GL), when Vincent dies and a Phoenix Down revives him, a sound starts looping and does not stop.
-  **PCSX2 is fine there** (playtester). **Intermittent; parked 2026-11-30 (stop 73)** with two logs ready to catch it:
-  of three revive runs with `PS2TK_SPU2_VOICE_LOG=1`, one had the music loop "for a bit" and then recover, two had
-  nothing. The logs found nothing wrong in the runs without it (see stop 73). Next time it happens: play with
-  `PS2TK_SPU2_VOICE_LOG=1` and `PS2TK_SPU2_STREAM_LOG=1`, press F7 when it is heard. Report folder
-  `DoC_2026-11-30_11-39-36` (local).
-  **Again in chapter 3 (2026-12-23, playtester, 0.1.5 build):** the music looped 1-2 tones, never recovered in
-  several minutes and kept other sounds from playing, while the game ran on at 60 fields/s. Before it: the Insert menu
-  open 32 s (minute 2) and the game's Config screen visited; the same lead as stop 73 (both stop 71 reports had the menu
-  or F7 used). Kept (local, `out/loop3`): the replay (report `DoC_2026-12-23_20-03-18`), the game's log, a full memory
-  dump taken during the loop (`hang.dmp`, 6 GB) and thread samples. Next: test opening the Insert menu for a long time
-  while music plays (the game pauses; the sound side may keep pulling an unfed ring).
+- **Fixed 2026-12-24 (stop 87, patch 0082): the music loop** (~~sound loops after a Phoenix Down revive, stop 71; again in
+  chapter 3, 2026-12-23~~). A thread of the game's sound driver was interrupted where the driver had switched interrupts
+  off; see stop 87 below. The chapter 3 loop is proven from its memory dump. The shorter loop after a revive (stops 71
+  and 73, which recovered by itself) was never caught with a dump: probably the same cause, not proven. If any sound
+  loops again: F7, and a run with `PS2TK_SPU2_VOICE_LOG=1` and `PS2TK_SPU2_STREAM_LOG=1`.
 - **Two shots blended at the cut into the Dragonfly GL intro (stop 71, 2026-11-30, playtester):** like the opening
   movie before stop 44, for a moment. The F7 replay shows a clean cut (every other field, before the present), so
   it is a single field or made in the present. Not yet compared with PCSX2.
@@ -352,6 +344,26 @@ Each stage is "done" when it has a checkable result, not just code.
   `installer/doc-recomp.iss`. **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
   installer; the revolver as Inno Setup's `WizardImageFile` (`installer_banner_*`) and the heads as its
   `WizardSmallImageFile` (`installer_small_*`), at 100 % and 250 %. All original art, made for the project.
+- **Done 2026-12-24 (stop 87): the music loop (patch 0082, IOP).** Playtester, chapter 3: the music repeated 1-2 tones
+  for ever and no new sounds played, while the game ran on at 60 fields/s.
+  - **Cause (from the memory dump taken during the loop):** the sound driver queues what it sends to the EE in a
+    128-entry ring, with interrupts switched off while it does (CpuSuspendIntr). Our IOP emulator only stored that flag:
+    its 256-instruction slices, the SPU2's DMA interrupt and the EE's requests all got in. The sound thread read the
+    ring's head, the music stream's interrupt (about 6 a second) queued its two messages at that place, and the thread
+    then stored the old head + 1, a filled slot: the driver takes the ring for full from then on and drops every message.
+    The EE hears nothing more, uses up its 256 command credits, waits for more while holding its sound lock, and nothing
+    feeds the music: the SPU2 replays the last 64 KB (0.34 s).
+  - **The Insert menu plays no part in this** (the old lead): it is chance, one interrupt in a window of 14 instructions.
+    The menu was not tried for long on the old build; with the fix, four 45 s pauses are fine.
+  - **Fix:** nothing runs inside such a section: other threads, DMA interrupts, timed callbacks, hardware timers, the EE's
+    requests, module loads. The thread and request part is from PS2Recomp #359 (David Alen), the rest is ours.
+  - **Reproduced on demand** with a test build (not kept) that let one interrupt arrive at that instruction in Kalm:
+    without the fix the ring was stuck at once, as in the dump, and with shooting the loop started within about 7 s and
+    stayed (18,396 pulls in a row, 64 pulls = 0.34 s back). With it, 100 such interrupts and the same shooting: nothing.
+  - **Checked with the fix:** four 45 s Insert menu pauses, a death with a Phoenix Down revive and the fight around it
+    (Kalm), and the installed copy, rebuilt in place: the music goes on. All six IOP test programs pass; the new one
+    (`iop_critical_section_tests`) fails without the fix. Scripted runs, sound recorded and compared, not listened to.
+  - Left: the playtester's own play, chapter 3 above all. Not in the 0.1.5 installer made on 2026-12-23.
 - **Done 2026-12-23 (stop 86): the two slowdowns in players' 0.1.4 logs measured; supersampling now warns (not
   released yet).** Measured on an i9-12900KF and RTX 4070 SUPER (`out\s86`, scripted, window 1440p). *Supersampling 2x*
   is the GS scale doubled and costs exactly that: in level 1 (prologue cutscene, then a fight) the card is busy 18-19 %

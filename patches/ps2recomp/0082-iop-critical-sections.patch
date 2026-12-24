@@ -1,0 +1,431 @@
+ps2-recomp-toolkit patch 0082 (Dirge of Cerberus stop 87, 2026-12-24; written by Claude, an AI). GPL-3.0.
+Nothing runs inside an IOP thread's CpuSuspendIntr section.
+Partly from PS2Recomp #359 (commit ccc1655 by David Alen, GPL-3.0): a thread whose slice ended with interrupts off goes
+on before any other, and an RPC waits until it is out. Ours: DMA interrupts, timed callbacks and hardware timers wait
+too, as do module loads and stops; a host call cut short in such a section, or one that lets other threads run, gives
+the interrupt state back; a thread that keeps interrupts off for a second is logged and overruled.
+CpuSuspendIntr only stored a flag before: the emulator's 256-instruction slices, the SPU2's DMA interrupt and the EE's
+requests all got into the sections it is there to protect. Dirge of Cerberus's sound driver queues what it sends to the
+EE in a 128-entry ring. Its sound thread read the ring's head, the stream's DMA interrupt queued its two messages at
+that place, and the thread then stored the old head + 1: a filled slot, which the driver takes for a full ring from
+then on. It never answered the EE again, the EE ran out of command credits (256) while holding its sound lock, and the
+music repeated the last 64 KB it had been given (0.34 s) for ever, with no new sounds. Seen by the playtester in
+chapter 3; reproduced by letting one interrupt arrive at that instruction (100 of them do nothing with this patch).
+New test: iop_critical_section_tests (a thread, a timer and an RPC server that try to get into a section).
+
+diff --git a/ps2xIOP/CMakeLists.txt b/ps2xIOP/CMakeLists.txt
+index d416623..b6a26f5 100644
+--- a/ps2xIOP/CMakeLists.txt
++++ b/ps2xIOP/CMakeLists.txt
+@@ -68,6 +68,10 @@ if(PS2X_IOP_BUILD_TESTS)
+     target_include_directories(ps2_iop_spu2_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+     add_test(NAME ps2_iop_spu2_tests COMMAND ps2_iop_spu2_tests)
+ 
++    add_executable(ps2_iop_critical_section_tests tests/iop_critical_section_tests.cpp)
++    target_link_libraries(ps2_iop_critical_section_tests PRIVATE ps2_iop)
++    add_test(NAME ps2_iop_critical_section_tests COMMAND ps2_iop_critical_section_tests)
++
+ endif()
+ 
+ install(TARGETS ps2_iop
+diff --git a/ps2xIOP/src/emulator/core/iop_kernel.cpp b/ps2xIOP/src/emulator/core/iop_kernel.cpp
+index 64780ab..f0a8efb 100644
+--- a/ps2xIOP/src/emulator/core/iop_kernel.cpp
++++ b/ps2xIOP/src/emulator/core/iop_kernel.cpp
+@@ -682,6 +682,13 @@ namespace ps2x::iop::detail
+         {
+             if (thread.state != IopThreadState::Ready)
+                 continue;
++            // Patch 0082 (from PS2Recomp #359 by David Alen): with interrupts suspended an IOP never switches threads,
++            // so a thread whose slice ended in there goes on before any other, whatever their priorities.
++            if (thread.sliceEndedWithInterruptsOff)
++            {
++                next = &thread;
++                break;
++            }
+             if (next == nullptr || thread.priority < next->priority ||
+                 (thread.priority == next->priority && thread.id < next->id))
+                 next = &thread;
+@@ -693,9 +700,20 @@ namespace ps2x::iop::detail
+         next->state = IopThreadState::Running;
+         next->cpu.stopped = false;
+         next->cpu.yielded = false;
++        next->sliceEndedWithInterruptsOff = false;
+         return next;
+     }
+ 
++    bool IopKernel::hasCriticalSectionInProgress() const noexcept
++    {
++        for (const auto &[id, thread] : m_threads)
++        {
++            if (thread.state == IopThreadState::Ready && thread.sliceEndedWithInterruptsOff)
++                return true;
++        }
++        return false;
++    }
++
+     uint64_t IopKernel::nextWakeCycle(uint64_t fallback) const
+     {
+         uint64_t nextWake = fallback;
+@@ -712,7 +730,10 @@ namespace ps2x::iop::detail
+         if (thread.cpu.pc == returnSentinel || thread.cpu.stopped)
+             thread.state = IopThreadState::Dormant;
+         else if (thread.state == IopThreadState::Running)
++        {
+             thread.state = IopThreadState::Ready;
++            thread.sliceEndedWithInterruptsOff = !thread.cpu.yielded && m_memory.interruptControl() == 0u;
++        }
+         m_currentThread = nullptr;
+         cleanupDeadThreads();
+     }
+diff --git a/ps2xIOP/src/emulator/core/iop_kernel.h b/ps2xIOP/src/emulator/core/iop_kernel.h
+index 53d7301..0b50836 100644
+--- a/ps2xIOP/src/emulator/core/iop_kernel.h
++++ b/ps2xIOP/src/emulator/core/iop_kernel.h
+@@ -41,6 +41,7 @@ namespace ps2x::iop::detail
+         uint32_t waitMode = 0;
+         uint32_t waitResultAddress = 0;
+         int wakeupCount = 0;
++        bool sliceEndedWithInterruptsOff = false; // patch 0082: stopped by the emulator inside CpuSuspendIntr
+     };
+ 
+     class IopKernel
+@@ -61,6 +62,7 @@ namespace ps2x::iop::detail
+         void delayCurrentUntil(uint64_t wakeCycle, IopCpuState &cpu);
+ 
+         [[nodiscard]] IopThread *beginNextReady(uint64_t currentCycle);
++        [[nodiscard]] bool hasCriticalSectionInProgress() const noexcept;
+         [[nodiscard]] uint64_t nextWakeCycle(uint64_t fallback) const;
+         void endTimeslice(IopThread &thread, uint32_t returnSentinel);
+         void cleanupDeadThreads();
+diff --git a/ps2xIOP/src/emulator/iop_emulator.cpp b/ps2xIOP/src/emulator/iop_emulator.cpp
+index 2100aa6..ce2f981 100644
+--- a/ps2xIOP/src/emulator/iop_emulator.cpp
++++ b/ps2xIOP/src/emulator/iop_emulator.cpp
+@@ -149,6 +149,7 @@ namespace ps2x::iop::detail
+             eeCycleCarry = 0;
+             eeClockIopCycles = 0;
+             lastLead = 0;
++            interruptsOffCycles = 0;
+             activeCpu = nullptr;
+             lastError.clear();
+             servicingDmaInterrupts = false;
+@@ -535,6 +536,8 @@ namespace ps2x::iop::detail
+             {
+                 if (!step(cpu))
+                     break;
++                if (memory.interruptControl() == 0u)
++                    continue; // patch 0082: CpuSuspendIntr holds interrupts back until CpuResumeIntr
+                 if (!servicingDmaInterrupts && !pendingDmaInterrupts.empty())
+                     servicePendingDmaInterrupts();
+                 if (!servicingGuestCallbacks && !pendingGuestCallbacks.empty())
+@@ -584,7 +587,11 @@ namespace ps2x::iop::detail
+                 cpu.gpr[29] = kCallStackBase - 32u;
+             }
+             cpu.gpr[31] = kCallReturnSentinel;
++            const uint32_t interruptControl = memory.interruptControl();
+             runCpu(cpu, budget);
++            // Patch 0082: a call cut short inside CpuSuspendIntr never gets to its CpuResumeIntr.
++            if (cpu.pc != kCallReturnSentinel)
++                memory.setInterruptControl(interruptControl);
+             if (!cpu.stopped && !cpu.yielded && budget >= kMaxCallInstructions)
+             {
+                 std::ostringstream out;
+@@ -750,12 +757,29 @@ namespace ps2x::iop::detail
+             const uint64_t before = totalInstructions;
+             idleUntil = 0;
+             const uint64_t cyclesBefore = totalCycles;
++            const uint32_t interruptControl = memory.interruptControl();
++            memory.setInterruptControl(1u); // a caller that waits lets interrupts in (patch 0082)
+             runCycles(cycles);
++            finishCriticalSection();
++            idleUntil = 0;
++            memory.setInterruptControl(interruptControl);
+             g_ps2tkClockDiag[3].fetch_add(totalCycles - cyclesBefore, std::memory_order_relaxed); // patch 0065
+             nestedInstructions += totalInstructions - before;
+             kernel.setCurrentThread(caller);
+         }
+ 
++        // Patch 0082 (Dirge of Cerberus, the music loop): what the EE asks for reaches the IOP as an interrupt, so it
++        // waits while a thread is inside CpuSuspendIntr ... CpuResumeIntr. Such a section is a few dozen instructions;
++        // the emulator's slice may have ended in the middle of one, and a host call that ran there would find (and
++        // change) half-written data. Dirge's sound driver had its SIF DMA queue broken by an interrupt in one, took it
++        // for full from then on and never answered the EE again: the music repeated its last 0.34 s for ever.
++        // Waiting for the RPC is from PS2Recomp #359 by David Alen. runCycles' give-up ends this loop.
++        void finishCriticalSection() noexcept
++        {
++            while (kernel.hasCriticalSectionInProgress())
++                runCycles(32u);
++        }
++
+         // Idle fast path (patch 0041, after PS2Recomp-Fixer by She39): the EE scheduler calls runCycles very often
+         // with small slices. While every IOP thread sleeps until a known time (idleUntil), such a call only adds the
+         // cycles and keeps the SPU2 playing, instead of scanning every thread and timer again; an SPU2 interrupt,
+@@ -776,9 +800,16 @@ namespace ps2x::iop::detail
+                 while (totalCycles < target)
+                 {
+                     advanceSpu();
+-                    servicePendingDmaInterrupts();
+-                    servicePendingGuestCallbacks();
+-                    timrman.serviceDue(totalCycles, *this);
++                    // Patch 0082: no interrupt inside CpuSuspendIntr. Interrupts left off by anything else than a
++                    // thread stopped in there (one that slept or ended with them off) are back on for the next one.
++                    if (memory.interruptControl() == 0u && !kernel.hasCriticalSectionInProgress())
++                        memory.setInterruptControl(1u);
++                    if (memory.interruptControl() != 0u)
++                    {
++                        servicePendingDmaInterrupts();
++                        servicePendingGuestCallbacks();
++                        timrman.serviceDue(totalCycles, *this);
++                    }
+                     IopThread *next = kernel.beginNextReady(totalCycles);
+                     if (!next)
+                     {
+@@ -795,6 +826,16 @@ namespace ps2x::iop::detail
+                     idleUntil = 0;
+                     const uint64_t before = totalCycles;
+                     runCpu(next->cpu, static_cast<uint32_t>(std::min<uint64_t>(kDefaultSlice, target - totalCycles)));
++                    // Patch 0082: a thread that keeps interrupts off for a whole second must not stop the IOP.
++                    interruptsOffCycles = memory.interruptControl() == 0u ? interruptsOffCycles + (totalCycles - before) : 0u;
++                    if (interruptsOffCycles > kIopClockHz)
++                    {
++                        std::ostringstream out;
++                        out << "[IOP] thread " << next->id << " kept interrupts off for 1 s at pc=0x" << std::hex << next->cpu.pc;
++                        log(LogLevel::Warning, out.str());
++                        memory.setInterruptControl(1u);
++                        interruptsOffCycles = 0u;
++                    }
+                     kernel.endTimeslice(*next, kThreadReturnSentinel);
+                     if (totalCycles == before)
+                         ++totalCycles;
+@@ -1124,6 +1165,7 @@ namespace ps2x::iop::detail
+         uint64_t eeCycleCarry = 0;
+         uint64_t eeClockIopCycles = 0; // patch 0064: the IOP time the EE clock has reached (EE cycles / 8)
+         uint64_t lastLead = 0;         // patch 0064: how far the IOP was ahead of the EE clock after the last EE batch
++        uint64_t interruptsOffCycles = 0; // patch 0082: IOP cycles in a row whose slices ended with interrupts off
+         CpuState *activeCpu = nullptr;
+         std::string lastError;
+         bool servicingDmaInterrupts = false;
+@@ -1150,18 +1192,21 @@ namespace ps2x::iop::detail
+ 
+     ModuleLoadResult IopEmulator::loadModule(std::string_view path, const void *arguments, uint32_t argumentSize)
+     {
++        m_impl->finishCriticalSection();
+         m_impl->idleUntil = 0;
+         return m_impl->loadModule(path, arguments, argumentSize);
+     }
+ 
+     ModuleLoadResult IopEmulator::loadModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
+     {
++        m_impl->finishCriticalSection();
+         m_impl->idleUntil = 0;
+         return m_impl->loadModuleBuffer(guestAddress, arguments, argumentSize);
+     }
+ 
+     bool IopEmulator::stopModule(int32_t moduleId, int32_t *result)
+     {
++        m_impl->finishCriticalSection();
+         m_impl->idleUntil = 0;
+         return m_impl->stopModule(moduleId, result);
+     }
+@@ -1187,6 +1232,7 @@ namespace ps2x::iop::detail
+ 
+     RpcResult IopEmulator::handleRpc(const RpcRequest &request)
+     {
++        m_impl->finishCriticalSection();
+         m_impl->idleUntil = 0;
+         return m_impl->rpc.handleRpc(request, *m_impl);
+     }
+diff --git a/ps2xIOP/tests/iop_critical_section_tests.cpp b/ps2xIOP/tests/iop_critical_section_tests.cpp
+new file mode 100644
+index 0000000..cb1d4ac
+--- /dev/null
++++ b/ps2xIOP/tests/iop_critical_section_tests.cpp
+@@ -0,0 +1,187 @@
++// Nothing may run inside another thread's CpuSuspendIntr section: not a more urgent thread, not an interrupt (hardware
++// timer), not a request from the EE (a SIF interrupt on a console). A guest module keeps entering and leaving such
++// sections while all three try to get in, and each records whether it ever saw the section open.
++#include "iop_compat_test_support.h"
++
++#include <initializer_list>
++
++namespace
++{
++    using namespace iop_test;
++
++    constexpr uint32_t kBase = 0x00010000u;
++    constexpr uint32_t kSid = 0x0001234Eu;
++
++    // Words in the module's image.
++    constexpr uint32_t kInside = 0x800u; // 1 while the low-priority thread has interrupts suspended
++    constexpr uint32_t kState = 0x804u;
++    constexpr uint32_t kSections = 0x808u;
++    constexpr uint32_t kThreadRuns = 0x810u, kThreadSaw = 0x814u;
++    constexpr uint32_t kTimerRuns = 0x818u, kTimerSaw = 0x81Cu;
++    constexpr uint32_t kRpcRuns = 0x820u, kRpcSaw = 0x824u;
++    constexpr uint32_t kServer = 0x880u, kBuffer = 0x900u;
++
++    constexpr uint32_t kThreadCode = 0x200u, kUrgentCode = 0x280u, kTimerCode = 0x300u, kRpcCode = 0x340u;
++    constexpr uint32_t kThreadParams = 0x3C0u, kUrgentParams = 0x3E0u;
++    constexpr uint32_t kSifcmd = 0x400u, kThbase = 0x440u, kIntrman = 0x480u, kTimrman = 0x4C0u;
++    constexpr uint32_t kFirstStub = 20u;
++
++    using Code = std::vector<uint32_t>;
++
++    uint32_t jal(uint32_t table, uint32_t index)
++    {
++        return 0x0C000000u | (((kBase + table + kFirstStub + index * 8u) >> 2u) & 0x03FFFFFFu);
++    }
++
++    void add(Code &code, std::initializer_list<uint32_t> words) { code.insert(code.end(), words); }
++
++    // Counts a run and stores the "inside" flag into `saw` when it is set. Uses t0-t2.
++    void addWitness(Code &code, uint32_t runs, uint32_t saw)
++    {
++        add(code, {
++                      0x3C080001u,                   // lui   t0, 1
++                      0x8D090000u | runs, 0u,        // lw    t1, runs(t0)
++                      0x25290001u,                   // addiu t1, t1, 1
++                      0xAD090000u | runs,            // sw    t1, runs(t0)
++                      0x8D0A0000u | kInside, 0u,     // lw    t2, inside(t0)
++                      0x11400002u, 0u,               // beqz  t2, +2
++                      0xAD0A0000u | saw,             // sw    t2, saw(t0)
++                  });
++    }
++
++    std::vector<uint8_t> buildModule()
++    {
++        std::vector<uint32_t> image(0xA00u / 4u, 0u);
++        const auto put = [&](uint32_t offset, const Code &code)
++        { std::copy(code.begin(), code.end(), image.begin() + offset / 4u); };
++        const auto imports = [&](uint32_t offset, uint32_t name0, uint32_t name1, std::initializer_list<uint32_t> ordinals)
++        {
++            Code table{0x41E00000u, 0u, 0x00000101u, name0, name1};
++            for (const uint32_t ordinal : ordinals)
++                add(table, {0x03E00008u, 0x24000000u | ordinal});
++            add(table, {0u, 0u});
++            put(offset, table);
++        };
++
++        Code start;
++        add(start, {
++                       0x27BDFFD0u, 0xAFBF002Cu, 0xAFB00028u, // frame; ra, s0
++                       0x3C040001u, 0x34840000u | kServer,    // a0 = server data
++                       0x3C050000u | (kSid >> 16u), 0x34A50000u | (kSid & 0xFFFFu),
++                       0x3C060001u, 0x34C60000u | kRpcCode, 0x3C070001u, 0x34E70000u | kBuffer,
++                       0xAFA00010u, 0xAFA00014u, 0xAFA00018u, jal(kSifcmd, 0u), 0u, // sceSifRegisterRpc
++                   });
++        for (const uint32_t params : {kThreadParams, kUrgentParams})
++            add(start, {
++                           0x3C040001u, 0x34840000u | params, jal(kThbase, 0u), 0u, // CreateThread
++                           0x00402021u, 0x00002821u, jal(kThbase, 1u), 0u,          // StartThread(id, 0)
++                       });
++        add(start, {
++                       0x24040001u, 0x24050020u, 0x24060001u, jal(kTimrman, 0u), 0u, // AllocHardTimer(1, 32, 1)
++                       0x00408021u,                                                  // s0 = timer
++                       0x02002021u, 0x240503E8u, 0x3C060001u, 0x34C60000u | kTimerCode, 0x00003821u,
++                       jal(kTimrman, 1u), 0u,                                                    // SetTimerHandler(t, 1000, fn, 0)
++                       0x02002021u, 0x24050001u, 0x00003021u, 0x24070001u, jal(kTimrman, 2u), 0u, // SetupHardTimer(t, 1, 0, 1)
++                       0x02002021u, jal(kTimrman, 3u), 0u,                                       // StartHardTimer(t)
++                       0x8FBF002Cu, 0x8FB00028u, 0x00001021u, 0x27BD0030u, 0x03E00008u, 0u,
++                   });
++        put(0u, start);
++
++        // Low priority: suspend, inside = 1, spin about 300 cycles, inside = 0, resume, spin about 100, again.
++        Code section{
++            0x3C040001u, 0x34840000u | kState, jal(kIntrman, 0u), 0u, // CpuSuspendIntr(&state)
++            0x3C080001u, 0x24090001u, 0xAD090000u | kInside,
++            0x240A0064u, 0x254AFFFFu, 0x1540FFFEu, 0u,
++            0x3C080001u, 0xAD000000u | kInside,
++            0x8D090000u | kSections, 0u, 0x25290001u, 0xAD090000u | kSections,
++            0x8D040000u | kState, 0u, jal(kIntrman, 1u), 0u, // CpuResumeIntr(state)
++            0x240A0020u, 0x254AFFFFu, 0x1540FFFEu, 0u,
++        };
++        add(section, {0x10000000u | ((0u - static_cast<uint32_t>(section.size()) - 1u) & 0xFFFFu), 0u}); // from the top
++        put(kThreadCode, section);
++
++        Code urgent{0x24040014u, jal(kThbase, 2u), 0u}; // DelayThread(20 us)
++        addWitness(urgent, kThreadRuns, kThreadSaw);
++        add(urgent, {0x10000000u | ((0u - static_cast<uint32_t>(urgent.size()) - 1u) & 0xFFFFu), 0u});
++        put(kUrgentCode, urgent);
++
++        Code timer;
++        addWitness(timer, kTimerRuns, kTimerSaw);
++        add(timer, {0x03E00008u, 0x240203E8u}); // return 1000: again in 1000 cycles
++        put(kTimerCode, timer);
++
++        Code server;
++        addWitness(server, kRpcRuns, kRpcSaw);
++        add(server, {0x3C020001u, 0x03E00008u, 0x34420000u | kBuffer});
++        put(kRpcCode, server);
++
++        put(kThreadParams, {0x02000000u, 0u, kBase + kThreadCode, 0x800u, 0x70u});
++        put(kUrgentParams, {0x02000000u, 0u, kBase + kUrgentCode, 0x800u, 0x10u});
++        imports(kSifcmd, 0x63666973u, 0x0000646Du, {17u});
++        imports(kThbase, 0x61626874u, 0x00006573u, {4u, 6u, 33u});
++        imports(kIntrman, 0x72746E69u, 0x006E616Du, {17u, 18u});
++        imports(kTimrman, 0x726D6974u, 0x006E616Du, {4u, 20u, 22u, 23u});
++
++        // ELF header and one program header, the image at 0x100.
++        std::vector<uint8_t> file(0x100u + image.size() * 4u, 0u);
++        const uint32_t size = static_cast<uint32_t>(image.size() * 4u);
++        const uint8_t ident[7] = {0x7Fu, 'E', 'L', 'F', 1u, 1u, 1u};
++        const uint16_t kind[2] = {2u, 8u};
++        const uint32_t head[] = {1u, kBase, 52u, 0u, 0u};
++        const uint16_t sizes[] = {52u, 32u, 1u, 0u, 0u, 0u};
++        const uint32_t program[] = {1u, 0x100u, kBase, kBase, size, size, 7u, 4u};
++        std::memcpy(file.data(), ident, sizeof(ident));
++        std::memcpy(file.data() + 16u, kind, sizeof(kind));
++        std::memcpy(file.data() + 20u, head, sizeof(head));
++        std::memcpy(file.data() + 40u, sizes, sizeof(sizes));
++        std::memcpy(file.data() + 52u, program, sizeof(program));
++        std::memcpy(file.data() + 0x100u, image.data(), size);
++        return file;
++    }
++}
++
++int main()
++{
++    try
++    {
++        Host host;
++        IopSubsystem iop(host);
++        const std::vector<uint8_t> module = buildModule();
++        require(host.writeGuest(0x1000u, module.data(), module.size()), "the module does not fit");
++        const ModuleLoadResult loaded = iop.loadModuleBuffer(0x1000u);
++        require(loaded.handled && loaded.startResult == 0, "the module did not start");
++
++        const auto word = [&](uint32_t offset)
++        {
++            uint32_t value = 0u;
++            require(iop.readMemory(kBase + offset, &value, sizeof(value)), "could not read the module's words");
++            return value;
++        };
++
++        // Small uneven steps, as the EE scheduler gives them, with a request after each hundred.
++        RpcRequest request{};
++        request.sid = kSid;
++        for (uint32_t i = 0; i < 20000u; ++i)
++        {
++            iop.runEeCycles(8u * (37u + i % 61u));
++            if (i % 100u == 0u)
++                require(iop.handleRpc(request).handled, "the request was not handled");
++        }
++
++        std::cout << "sections " << word(kSections) << ", thread " << word(kThreadRuns) << ", timer " << word(kTimerRuns)
++                  << ", rpc " << word(kRpcRuns) << "; ran inside a section: thread " << word(kThreadSaw) << ", timer "
++                  << word(kTimerSaw) << ", rpc " << word(kRpcSaw) << '\n';
++        require(word(kSections) > 1000u, "the low-priority thread hardly ran");
++        require(word(kThreadRuns) > 500u && word(kTimerRuns) > 500u && word(kRpcRuns) == 200u, "an intruder hardly ran");
++        require(word(kThreadSaw) == 0u, "a more urgent thread ran inside CpuSuspendIntr");
++        require(word(kTimerSaw) == 0u, "a timer interrupt ran inside CpuSuspendIntr");
++        require(word(kRpcSaw) == 0u, "an RPC server ran inside CpuSuspendIntr");
++    }
++    catch (const std::exception &error)
++    {
++        std::cerr << "FAILED: " << error.what() << '\n';
++        return 1;
++    }
++    std::cout << "ps2xIOP critical section tests passed\n";
++    return 0;
++}

@@ -118,7 +118,7 @@ everyone and what each did.
 
 ## Current state
 
-*Last update: 2026-12-23 (stop 86, after 0.1.4).* Chapters 1 and 2 play through. **0.1.4** (pre-release) brings the fixes made
+*Last update: 2026-12-24 (stop 87, after 0.1.4).* Chapters 1 and 2 play through. **0.1.4** (pre-release) brings the fixes made
 since 0.1.3: the logs players choose to send say more (how the port was installed, the screen's refresh rate, fields a
 second, and the last log lines after a crash or freeze); the 5-6 s "stall" logged at the SQUARE ENIX logo is gone (it
 was the game's own logo hold); the first build no longer needs Windows' tar.exe and waits out a virus scanner; and the
@@ -126,7 +126,8 @@ Controls tab can show a laptop keyboard and trackpad, with Ctrl+M opening the me
 7 and 0 stand for F1, F7 and F10). **Since then, not released yet:** the settings window and the Insert menu follow
 Windows' language (English, French, German, Spanish, Italian), and the European (PAL) disc builds and runs up to its
 first level at 50 Hz, in the language of Windows (the fade after its difficulty menu draws cleanly since stop 85). The settings window and the Insert menu now say what supersampling costs, and the game says when the graphics
-card falls behind (stop 86). From players' reports (fixes not yet confirmed by them): a full stick diagonal runs (issue
+card falls behind (stop 86). The music no longer gets stuck repeating a moment of itself for ever, with other sounds
+missing (stop 87; not yet confirmed in a long play session). From players' reports (fixes not yet confirmed by them): a full stick diagonal runs (issue
 #2), PlayStation pads that GLFW has no mapping for are mapped (issue #4), and the 0.1.4 build failures and the early
 crash on Windows 10 are fixed. The
 PAL build stays behind a developer switch until a person has played it

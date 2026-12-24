@@ -794,6 +794,9 @@ which CMake applies to the submodule at configure time:
 - `0079-ct24-transfer-bytes.patch` (ours, stop 85): 24-bit pictures (PSMCT24, PSMZ24) move 3 bytes a pixel between
   EE and GS, not 4; `sceGsSetDefLoadImage` had written an IMAGE size a third too large, which overflowed for the PAL
   game's 448x312 part of its faded menu picture.
+- `0082-iop-critical-sections.patch` (stop 87; partly from PS2Recomp #359 by David Alen, the rest ours): nothing runs
+  inside an IOP thread's CpuSuspendIntr section (threads, interrupts, timers, RPC). Fixes the music loop. Test:
+  `iop_critical_section_tests` (configure `ps2xIOP` alone with `-DPS2X_IOP_BUILD_TESTS=ON`).
 
 The numbering follows `ps2-recomp-toolkit`, whose 0003 is the stall watchdog;
 here the watchdog lives in `runtime/` instead.
