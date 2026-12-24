@@ -37,10 +37,10 @@
 // while the game runs, without a window, sees how it ended and sends the log. Without a mailbox address
 // (log_mailbox.h) it closes as soon as the game has started, as before.
 //
-// Updates (stop 79): at most once a day, before building or starting the game, the launcher asks GitHub for the port's
+// Updates (stop 79): at every start (once a day until 0.1.5), before building or starting the game, the launcher asks GitHub for the port's
 // releases (update_check.cpp). A newer one is offered with what is new and a warning that it rebuilds the game; on Yes
 // the new setup is downloaded into updates\, checked against the SHA-256 GitHub publishes for it, and run over this
-// install, keeping saves and settings. update_check=0 in settings.ini (a box in the settings window) turns the daily
+// install, keeping saves and settings. update_check=0 in settings.ini (a box in the settings window) turns the
 // question off; a copy installed by Quiver Launcher or RecompLauncher leaves updates to it. Nothing about the player or the PC is sent.
 // DOC_UPDATE_URL=<address>: ask there instead, for tests.
 // DOC_TOOLS_DOWNLOADS=<folder>: look there for the toolchain archives before downloading (checked by SHA-256 too),
@@ -1457,16 +1457,6 @@ namespace
         return fs::exists(g_app / L"unins000.exe", ec) ? "installer" : "zip";
     }
 
-    // Once a day: the last question's time, in seconds. A clock set back asks again.
-    bool checkedToday()
-    {
-        const long long last = std::strtoll(readText(lastCheckPath()).c_str(), nullptr, 10);
-        const long long now = std::chrono::duration_cast<std::chrono::seconds>(
-                                  std::chrono::system_clock::now().time_since_epoch())
-                                  .count();
-        return last > 0 && now >= last && now - last < 24 * 3600;
-    }
-
     void rememberCheck()
     {
         std::error_code ec;
@@ -1946,7 +1936,8 @@ namespace
     }
 
     // True when an update is being installed: this launcher has to close then. asked: the player pressed "Check for
-    // updates", so every answer is said; else only a newer version is, and only once a day.
+    // updates", so every answer is said; else only a newer version is (at every start since 0.1.5, the owner's
+    // choice; it was once a day).
     bool updateFirst(HINSTANCE inst, bool asked)
     {
         removeOldInstallers();
@@ -1958,7 +1949,7 @@ namespace
                             L"DoC Recomp: update", MB_ICONINFORMATION);
             return false;
         }
-        if (!asked && (!updateCheckOn() || checkedToday()))
+        if (!asked && !updateCheckOn())
             return false;
         std::string err;
         update::Release r;

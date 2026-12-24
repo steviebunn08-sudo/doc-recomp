@@ -41,10 +41,10 @@ what it thinks.
 
 ## Update
 
-The launcher looks on this GitHub page for a newer version, at most once a day, and asks before it does anything. **An
+The launcher looks on this GitHub page for a newer version each time it starts, and asks before it does anything. **An
 update builds the game again from your disc, which takes a few minutes**, so it tells you that first and you can say
 no. Saves, settings, texture packs and HD movies are kept. "Check for updates" in the settings window looks right
-away, and the box "Look for a newer version once a day" turns the daily look off. For this, GitHub sees an ordinary web
+away, and the box "Look for a newer version at every start" turns it off. For this, GitHub sees an ordinary web
 request with the launcher's version, and nothing else about you or your PC.
 
 Version 0.1.0 has no update check. Download the newest installer once and run it over your install.

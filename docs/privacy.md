@@ -42,7 +42,7 @@ stop floods of junk it keeps a scrambled form of it until the next day, apart fr
 
 ## Updates
 
-Once a day, if you leave the box ticked, the launcher asks GitHub for this project's releases. GitHub sees an ordinary web request, with
+Each time it starts, if you leave the box ticked, the launcher asks GitHub for this project's releases. GitHub sees an ordinary web request, with
 your internet address and the launcher's version.
 
 ## Bug reports

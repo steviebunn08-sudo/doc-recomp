@@ -242,7 +242,7 @@ namespace
     struct Settings
     {
         bool showAtStart = true;
-        bool updateCheck = true;            // stop 79: DoC Recomp.exe looks for a newer version, once a day
+        bool updateCheck = true;            // stop 79: DoC Recomp.exe looks for a newer version at every start
         bool widescreen = true;
         std::string display = "borderless"; // borderless / window
         std::string monitor;                // device name, empty = main screen
@@ -1402,8 +1402,8 @@ namespace
         {
             // Stop 80: the row is shared with the button about sending logs (the window is as tall as a screen allows).
             const bool logs = canSendLogs();
-            check(kUpdateCheck, logs ? L"Look for a newer version once a day"
-                                     : L"Look for a newer version once a day (asks GitHub; nothing about you is sent)", s.updateCheck, true);
+            check(kUpdateCheck, logs ? L"Look for a newer version at every start"
+                                     : L"Look for a newer version at every start (asks GitHub; nothing about you is sent)", s.updateCheck, true);
             if (logs)
             {
                 const int lw = px(190);
