@@ -359,6 +359,59 @@ void ps2tkOsdNote(const std::string &text, double seconds)
     g_noteSeconds = seconds;
     g_notePending = true;
 }
+// Stop 86: is the graphics card keeping up? Players' logs showed supersampling (GS scale 6-8) on mid-range cards
+// leaving 50-55 fields/s and 300-800 ms of every second waited on full GS queues. A second counts as slow when the
+// game thread waited 100 ms or more on full GS queues and under 58 fields were shown; 5 slow seconds in the last 10
+// mean "behind" (the Insert menu's Graphics tab says so). The first time in a run a note names the cure, and the log
+// gets one line. A slow CPU (the opening movie on Zen 3) shows no such waits, so it does not count.
+extern std::atomic<uint64_t> g_ps2tkGsBackpressureNs; // PS2Recomp patch 0071 (EeScheduler.cpp)
+namespace
+{
+    std::atomic<bool> g_gpuBehind{false};
+    void gpuBehindTick()
+    {
+        static auto last = std::chrono::steady_clock::now();
+        static uint64_t lastNs = g_ps2tkGsBackpressureNs.load(std::memory_order_relaxed);
+        static uint64_t lastPresents = dodpcsx2::presents();
+        static uint32_t slowBits = 0; // one bit a second, the newest lowest
+        static bool noted = false;
+        const auto now = std::chrono::steady_clock::now();
+        const double span = std::chrono::duration<double>(now - last).count();
+        if (span < 1.0)
+            return;
+        const uint64_t ns = g_ps2tkGsBackpressureNs.load(std::memory_order_relaxed);
+        const uint64_t presents = dodpcsx2::presents();
+        const double waitMs = (ns - lastNs) / 1e6 / span, fields = (presents - lastPresents) / span;
+        last = now;
+        lastNs = ns;
+        lastPresents = presents;
+        slowBits = ((slowBits << 1) | ((waitMs >= 100.0 && fields < 58.0) ? 1u : 0u)) & 0x3FFu;
+        int slow = 0;
+        for (uint32_t b = slowBits; b; b &= b - 1u)
+            ++slow;
+        const bool behind = slow >= 5;
+        if (behind && !g_gpuBehind.load())
+        {
+            const int aa = g_antiAlias.load();
+            std::fprintf(stderr, "[gpu] the graphics card is falling behind: GS scale %d%s, %.0f ms/s waited on full GS "
+                                 "queues, %.1f fields/s\n",
+                         imageScale(aa, g_baseScale.load()), aa >= 2 ? " (supersampling 2x)" : "", waitMs, fields);
+            if (!noted)
+            {
+                noted = true;
+                ps2tkOsdNote(ps2tkTr(aa >= 2 ? "The graphics card is falling behind: Insert > Graphics > Anti-aliasing, "
+                                               "FXAA or Off is lighter"
+                                             : "The graphics card is falling behind: a lower Resolution in the settings "
+                                               "window is lighter"),
+                             8.0);
+            }
+        }
+        g_gpuBehind.store(behind);
+    }
+}
+bool ps2tkGpuBehind() { return g_gpuBehind.load(); }
+int ps2tkGsScale() { return imageScale(g_antiAlias.load(), g_baseScale.load()); }
+
 void ps2tkReplaySave(int how); // bug_replay.cpp (stop 68): 0 F7, 1 the Insert menu
 
 // Stop 66: the Insert menu learns of an Alt+Enter switch (ingame_menu.cpp), settings.ini keeps it (launcher.cpp).
@@ -570,6 +623,7 @@ namespace
             }
             f8Was = f8;
         }
+        gpuBehindTick();
         static const auto sampleStart = std::chrono::steady_clock::now();
         static auto lastSample = sampleStart;
         const auto nowSample = std::chrono::steady_clock::now();

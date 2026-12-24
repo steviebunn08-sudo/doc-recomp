@@ -100,6 +100,10 @@ make is for the developer only. Keep it; if it is needed, you are asked for it i
 - Two things come from the original game and are not faults of the port: uneven vehicle movement in the chapter 2
   cutscenes, and a HUD drawn for 4:3 that widescreen makes wider.
 - The first seconds of a new area can stutter while the graphics card prepares.
+- The 7-minute opening movie needs a fast processor: on AMD Ryzen 5000 (Zen 3) CPUs it plays at 53-57 fields a
+  second instead of 60, whatever the graphics settings.
+- Supersampling 2x draws at twice the GS scale and needs about an RTX 4070 or RX 7800 XT; on slower cards it drops
+  fights below 60. The Insert menu says when the graphics card falls behind.
 
 ## How this is made
 
@@ -114,14 +118,15 @@ everyone and what each did.
 
 ## Current state
 
-*Last update: 2026-12-20 (stop 85, after 0.1.4).* Chapters 1 and 2 play through. **0.1.4** (pre-release) brings the fixes made
+*Last update: 2026-12-23 (stop 86, after 0.1.4).* Chapters 1 and 2 play through. **0.1.4** (pre-release) brings the fixes made
 since 0.1.3: the logs players choose to send say more (how the port was installed, the screen's refresh rate, fields a
 second, and the last log lines after a crash or freeze); the 5-6 s "stall" logged at the SQUARE ENIX logo is gone (it
 was the game's own logo hold); the first build no longer needs Windows' tar.exe and waits out a virus scanner; and the
 Controls tab can show a laptop keyboard and trackpad, with Ctrl+M opening the menu on keyboards without Insert (Ctrl+1,
 7 and 0 stand for F1, F7 and F10). **Since then, not released yet:** the settings window and the Insert menu follow
 Windows' language (English, French, German, Spanish, Italian), and the European (PAL) disc builds and runs up to its
-first level at 50 Hz, in the language of Windows (the fade after its difficulty menu draws cleanly since stop 85). It stays behind a developer switch until a person has played it
+first level at 50 Hz, in the language of Windows (the fade after its difficulty menu draws cleanly since stop 85). The settings window and the Insert menu now say what supersampling costs, and the game says when the graphics
+card falls behind (stop 86). It stays behind a developer switch until a person has played it
 ([plan](docs/plans/other-regions.md)). Every step so far is in [docs/roadmap.md](docs/roadmap.md), and building from source,
 all settings and the changes to PS2Recomp are in [docs/developer-notes.md](docs/developer-notes.md).
 

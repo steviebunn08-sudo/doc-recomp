@@ -338,6 +338,21 @@ Each stage is "done" when it has a checkable result, not just code.
   `installer/doc-recomp.iss`. **Art is ready (2026-11-25, `assets/branding/`):** `app_icon.ico` (the three heads) embedded in the exe and the
   installer; the revolver as Inno Setup's `WizardImageFile` (`installer_banner_*`) and the heads as its
   `WizardSmallImageFile` (`installer_small_*`), at 100 % and 250 %. All original art, made for the project.
+- **Done 2026-12-23 (stop 86): the two slowdowns in players' 0.1.4 logs measured; supersampling now warns (not
+  released yet).** Measured on an i9-12900KF and RTX 4070 SUPER (`out\s86`, scripted, window 1440p). *Supersampling 2x*
+  is the GS scale doubled and costs exactly that: in level 1 (prologue cutscene, then a fight) the card is busy 18-19 %
+  of the time (90th percentile) at scale 4, 32 % at 6 and 49-53 % at 8, peaks 22 / 38 / 58-67 %; the game thread is
+  unchanged (430-480 ms of every second), so this is the graphics card alone. A 4060 or 5060 has roughly 40-50 % of
+  that card, which is the 50-55 fields/s and "300-800 ms waited on full GS queues" players logged at scale 8. *The
+  opening movie* (id 11) is the CPU: it keeps the game thread 87 % busy (gameplay ~45 %), at 60.0 fields/s whether
+  scale 2 or 8 and vsync on, off or fast; held to the CPU's E-cores it drops to 35-37. In the logs every Zen 3 CPU
+  (5800X3D, 5950X, 5700X) played it at 53-57 and 13th/14th-gen Intel and Zen 4 at 60, at 120-240 Hz alike.
+  **Changed** (the owner's choice of three): the settings window's supersampling labels name the card it needs and 4K
+  says it is for 4K screens; the Insert menu's Graphics tab gives the GS scale supersampling draws at and, while the
+  card falls behind (5 of the last 10 seconds with 100 ms or more waited on full GS queues and under 58 fields), says
+  so; the first time in a run a note names the cure and the log gets a `[gpu]` line. **Left:** the movie on Zen 3, its
+  own stop (a build with symbols, then profile; the game thread also spends time in C++ unwinding and VU status
+  polling during it); the "Recommended for this PC" button.
 - **Done 2026-12-20 (stop 85): the PAL fade after the difficulty menu draws cleanly (not released yet).** The game
   sends its faded menu picture (448x512, 24-bit) back to the GS each field in two parts made by `sceGsSetDefLoadImage`;
   our stand-in counted 24-bit pixels as 4 bytes, and the 448x312 part's IMAGE size overflowed its 15-bit field, so only

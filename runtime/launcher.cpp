@@ -184,8 +184,8 @@ namespace
 
     // Stop 63: anti-aliasing (settings.ini / PS2TK_AA name, label), and the sharpening levels the lists offer.
     const char *const kAntiAlias[][2] = {{"off", "Off"}, {"fxaa", "FXAA (smooths edges, a little soft)"},
-                                         {"ss2", "Supersampling 2x (sharp, heavier on the GPU)"},
-                                         {"ss2_fxaa", "Supersampling 2x and FXAA"}};
+                                         {"ss2", "Supersampling 2x (sharp; needs an RTX 4070 or faster)"},
+                                         {"ss2_fxaa", "Supersampling 2x and FXAA (RTX 4070 or faster)"}};
     constexpr int kAntiAliasCount = static_cast<int>(std::size(kAntiAlias));
     int antiAliasFromName(const std::string &v)
     {
@@ -886,7 +886,7 @@ namespace
     Ui *g_ui = nullptr;
 
     const wchar_t *kResolutions[][2] = {{L"fit", L"Fit the screen"}, {L"1080p", L"1080p (1920x1080)"},
-                                        {L"1440p", L"1440p (2560x1440)"}, {L"4k", L"4K (3840x2160)"},
+                                        {L"1440p", L"1440p (2560x1440)"}, {L"4k", L"4K (3840x2160, for 4K screens)"},
                                         {L"native", L"Native (the PS2's own 640x448, scaled up)"}};
     constexpr int kResolutionCount = static_cast<int>(std::size(kResolutions));
 

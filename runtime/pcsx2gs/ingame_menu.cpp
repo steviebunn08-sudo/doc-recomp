@@ -45,6 +45,8 @@ int ps2tkDofStrength();
 bool ps2tkGlow();
 void ps2tkImageSet(int antiAlias, int sharpen); // pcsx2gs_glue.cpp (stop 63)
 int ps2tkAntiAlias();
+bool ps2tkGpuBehind(); // pcsx2gs_glue.cpp (stop 86)
+int ps2tkGsScale();
 int ps2tkSharpen();
 void ps2tkFovSetTenths(int tenths); // widescreen.cpp (stop 64)
 int ps2tkFovTenths();
@@ -443,6 +445,20 @@ namespace
         v.antiAlias = std::clamp(v.antiAlias, 0, 3);
         if (choose(ui, "Anti-aliasing", v.antiAlias, aa, 4, kHelpAntiAlias))
             applyLive(v);
+        // Stop 86: what supersampling costs, and a warning while the graphics card falls behind (players' logs).
+        if (v.antiAlias >= 2)
+        {
+            char line[200];
+            std::snprintf(line, sizeof(line),
+                          ps2tkTr("Draws at GS scale %d, twice the work of the same resolution without it: needs about "
+                                  "an RTX 4070 or RX 7800 XT."),
+                          ps2tkGsScale());
+            ui->note(line);
+        }
+        if (ps2tkGpuBehind())
+            ui->note(v.antiAlias >= 2 ? "The graphics card is falling behind: FXAA or Off is lighter."
+                                      : "The graphics card is falling behind: a lower Resolution in the settings window "
+                                        "is lighter.");
         ui->spacing();
         static const int sharpLevels[] = {0, 25, 50, 75, 100};
         static const char *const sharp[] = {"Off", "Light (25%)", "Medium (50%)", "Strong (75%)", "Strongest (100%)"};
